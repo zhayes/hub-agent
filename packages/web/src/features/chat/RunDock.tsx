@@ -93,7 +93,7 @@ export function RunDock(props: RunDockProps) {
 
   return (
     <section class="mx-auto mb-2 w-full max-w-[720px] px-0" aria-label={props.t('dockTitle')}>
-      <div class="rounded-panel border border-line bg-surface px-3 pt-2 pb-2.5">
+      <div class="rounded-panel bg-subtle px-3 pt-2 pb-2.5">
         <button
           type="button"
           class="flex w-full items-center gap-2 rounded-control px-1 py-0.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
@@ -116,6 +116,7 @@ export function RunDock(props: RunDockProps) {
           <div class="px-1 pb-1">
             <Show
               when={props.approvals[0]}
+              keyed
               fallback={
                 <Show
                   when={props.agents.length > 0}
@@ -165,7 +166,7 @@ export function RunDock(props: RunDockProps) {
             >
               {(item) => (
                 <DecisionBody
-                  item={item()}
+                  item={item}
                   t={props.t}
                   onApprove={props.onApprove}
                   onReject={props.onReject}

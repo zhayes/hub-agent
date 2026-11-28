@@ -7,10 +7,21 @@
  * 换色板是 ADR 级变更（ADR 0019 白名单不变，令牌语义不变），不要当微调改。 */
 
 :root {
-  /* Surfaces. Canvas 比 surface 略深，靠明度差分层，不靠投影。 */
-  --hx-bg-canvas: light-dark(#f6f7f9, #0b0c0e);
+  /* 工作纸（UI-SPEC §12 / ADR 0033）：纸外那 8px 桌面最暗，栏底是 zone，纸面是 surface。
+     阶梯 desk < zone < surface，明暗两套都单调递亮。 */
+  --hx-bg-desk: light-dark(#e8ebef, #08090b);
+  /* 左栏 / 右栏 / 设置弹框导航列：纸内的“低一档”区，靠色阶分区，不画线。 */
+  --hx-bg-zone: light-dark(#f1f3f6, #0e1114);
+  /* 纸面：对话区 / 设置内容。角色变更（原「卡片」升为「纸面」）。 */
   --hx-bg-surface: light-dark(#ffffff, #111316);
-  /* 卡片之上的“抬升面”：输入壳、用户气泡、激活页签（v2 的 --raised）。
+  /* 输入壳：唯一比纸面高一档、且允许带 1px 环的静置元素。 */
+  --hx-control-surface: light-dark(#ffffff, #1b1f24);
+  /* 输入壳与搜索框的 1px 环。控件可感知边界，不借用 --line-*。 */
+  --hx-control-ring: light-dark(rgb(18 21 26 / 10%), rgb(255 255 255 / 9%));
+  /* 其余旧角色收窄：canvas 只留给命令块/代码块，raised 只留给浮层。
+     Canvas 比 surface 略深，靠明度差分层，不靠投影。 */
+  --hx-bg-canvas: light-dark(#f6f7f9, #0b0c0e);
+  /* 卡片之上的“抬升面”：用户气泡、激活页签（v2 的 --raised）。
      暗色下它比 surface 再亮一档，否则卡片和输入框会糊在一起。 */
   --hx-bg-raised: light-dark(#ffffff, #171a1e);
   /* Highlighted block inside a surface (evidence, code, dock body). */
@@ -34,6 +45,11 @@
     0 1px 2px light-dark(rgb(11 12 14 / 6%), rgb(0 0 0 / 50%)),
     0 6px 16px -8px light-dark(rgb(11 12 14 / 14%), rgb(0 0 0 / 60%)),
     inset 0 1px 0 light-dark(rgb(255 255 255 / 0%), rgb(255 255 255 / 5%));
+
+  /* 输入壳「浮起一档」：只有它允许有静置投影（不动画、不装饰）。 */
+  --hx-shadow-field:
+    0 1px 2px light-dark(rgb(11 12 14 / 5%), rgb(0 0 0 / 40%)),
+    0 12px 28px -16px light-dark(rgb(11 12 14 / 18%), rgb(0 0 0 / 55%));
 
   /* 「需要你」= signal，9.59/5.53 */
   --hx-accent: light-dark(#8a5a00, #f5a524);

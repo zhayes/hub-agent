@@ -19,7 +19,6 @@
     line-height: 1.5;
     font-synthesis: none;
     text-rendering: optimizeLegibility;
-    -webkit-font-smoothing: antialiased;
     scrollbar-color: light-dark(#b3aea4, #4a525e) transparent;
   }
 
@@ -45,7 +44,8 @@
 
   body {
     margin: 0;
-    background: var(--hx-bg-canvas);
+    /* 纸外的 8px 桌面（UI-SPEC §12.1）：页面底就是 desk，纸面由 AppLayout 叠在上面。 */
+    background: var(--hx-bg-desk);
     color: var(--hx-fg-default);
     overflow: hidden;
     overflow-wrap: break-word;

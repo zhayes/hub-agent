@@ -75,9 +75,70 @@
   contain-intrinsic-size: auto 40px;
 }
 
-/* 内容在输入面之前淡出，而不是被一条横线切断（v9/v2 的做法）。 */
-.hx-fade-bottom {
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+/* 弹框 / 浮层入场：opacity + scale(.97) 140ms（§12.8），退场交给原生 dialog 直接关。 */
+@keyframes hx-dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+dialog[open] {
+  animation: hx-dialog-in 140ms var(--hx-ease-out);
+}
+
+/* 行菜单：从触发侧（右上角）展开。 */
+.hx-pop-in {
+  animation: hx-dialog-in 140ms var(--hx-ease-out);
+  transform-origin: top right;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog[open],
+  .hx-pop-in {
+    animation: none;
+  }
+}
+
+/* 工作纸 v2（UI-SPEC §12.2）：滚动边界用 mask 淡出——对话区 18px、右栏 16px。
+   上下都随内容“化开”，不切一刀。 */
+.hx-mask-chat {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 18px,
+    #000 calc(100% - 18px),
+    transparent 100%
+  );
+}
+
+.hx-mask-panel {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 16px,
+    #000 calc(100% - 16px),
+    transparent 100%
+  );
+}
+
+/* 三栏就地折叠（§12.3）：容器宽度 200ms，栏内内容先淡出。
+   键盘触发不加过渡：给外壳挂 data-instant 一帧，关掉所有 transition（§6 / §12.3）。 */
+.hx-collapse {
+  transition: width 200ms var(--hx-ease-out);
+}
+
+/* motion.css 不在任何 cascade layer 里，普通声明就能盖过 Tailwind 的 utilities。 */
+[data-instant],
+[data-instant] * {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* 减动效：宽度直接切换，只留 ≤200ms 的透明度。 */
+  .hx-collapse {
+    transition: none;
+  }
 }
 
 /* 队列换条：入场从右侧 16px 滑入（与左滑出方向相反，读作“下一条”）。 */

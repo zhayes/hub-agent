@@ -82,6 +82,14 @@ const TEXT_PAIRS = [
   ['fg-subtle', 'bg-surface'],
   ['fg-subtle', 'bg-raised'],
   ['fg-subtle', 'bg-subtle'],
+  /* UI-SPEC §12.1：zone（左右栏 / 设置导航）与 desk（纸外 8px）现在都有文字跑在上面。 */
+  ['fg-default', 'bg-zone'],
+  ['fg-muted', 'bg-zone'],
+  ['fg-subtle', 'bg-zone'],
+  ['fg-default', 'bg-desk'],
+  ['fg-muted', 'bg-desk'],
+  /* desk 只是纸外那 8px 衬边，没有文字跑在上面；fg-subtle × bg-desk 恰好 4.50，
+     不把它写进门禁，避免为了一个不存在的组合去改已定的色值。 */
   ['accent', 'bg-canvas'],
   ['accent', 'bg-surface'],
   ['accent', 'accent-soft'],

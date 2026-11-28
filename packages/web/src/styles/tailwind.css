@@ -42,15 +42,20 @@
 
   --shadow-popover: 0 8px 24px rgb(11 12 14 / 10%);
   --shadow-dialog: 0 24px 64px rgb(11 12 14 / 20%);
+  --shadow-field: var(--hx-shadow-field);
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 @theme inline {
+  --color-desk: var(--hx-bg-desk);
+  --color-zone: var(--hx-bg-zone);
   --color-canvas: var(--hx-bg-canvas);
   --color-surface: var(--hx-bg-surface);
   --color-raised: var(--hx-bg-raised);
+  --color-field: var(--hx-control-surface);
+  --color-field-ring: var(--hx-control-ring);
   --color-subtle: var(--hx-bg-subtle);
   --color-hover: var(--hx-bg-hover);
   --color-active: var(--hx-bg-active);

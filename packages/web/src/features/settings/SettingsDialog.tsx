@@ -1,4 +1,5 @@
 import { createSignal, For, onSettled, Show } from 'solid-js'
+import type { SettingsSection } from '../../app/settings'
 import { Button } from '../../components/ui/Button'
 import { Dialog } from '../../components/ui/Dialog'
 import { Field } from '../../components/ui/Field'
@@ -19,7 +20,7 @@ import {
   SUGGESTED_PRESET,
 } from './model-presets'
 
-export type SettingsSection = 'general' | 'model' | 'agents'
+export type { SettingsSection }
 
 const SECTIONS: ReadonlyArray<{ key: SettingsSection; icon: IconName; label: MessageKey }> = [
   { key: 'general', icon: 'settings', label: 'settingsGeneral' },
@@ -38,7 +39,7 @@ export interface SettingsDialogProps {
 }
 
 const navRow =
-  'flex h-[34px] w-full items-center gap-2.5 rounded-control px-2.5 text-meta transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+  'flex h-[32px] w-full items-center gap-2 rounded-control px-2 text-meta transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 const navIdle = 'font-medium text-ink-2 hover:bg-hover hover:text-ink'
 const navActive = 'bg-active font-semibold text-ink'
 
@@ -55,12 +56,12 @@ export function SettingsDialog(props: SettingsDialogProps) {
       title={props.t('settingsTitle')}
       closeLabel={props.t('close')}
       titleLevel={1}
-      panelClass="flex h-[min(760px,calc(100dvh-48px))] w-[min(900px,calc(100vw-32px))] flex-col"
+      panelClass="relative h-[380px] max-h-[calc(100dvh-48px)] w-[min(900px,calc(100vw-32px))] overflow-hidden rounded-shell"
       bodyClass="flex min-h-0 flex-1 overflow-hidden p-0"
     >
       <div class="flex min-h-0 w-full max-[720px]:flex-col">
         <nav
-          class="flex w-[196px] flex-none flex-col gap-px border-r border-line px-2 py-3 max-[720px]:w-full max-[720px]:flex-row max-[720px]:overflow-x-auto max-[720px]:border-r-0 max-[720px]:border-b max-[720px]:px-2 max-[720px]:py-2"
+          class="flex w-[196px] flex-none flex-col gap-0.5 bg-zone px-2 pt-0.5 pb-2 max-[720px]:w-full max-[720px]:flex-row max-[720px]:overflow-x-auto max-[720px]:px-2 max-[720px]:pt-2"
           aria-label={props.t('settingsTitle')}
         >
           <For each={SECTIONS}>
@@ -80,7 +81,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
           </For>
         </nav>
 
-        <div class="min-h-0 flex-1 overflow-y-auto px-7 py-4 max-[720px]:px-4">
+        <div class="min-h-0 flex-1 overflow-y-auto bg-surface px-6 pt-0.5 pb-6 max-[720px]:px-4">
           <Show when={props.section === 'general'}>
             <GeneralSettings
               theme={props.theme}
@@ -101,18 +102,19 @@ export function SettingsDialog(props: SettingsDialogProps) {
   )
 }
 
-/* 与全站同一条量度：720 居中。设置是表单，所以保留「标签列 + 控件列」的两栏。 */
-const section =
-  'grid grid-cols-[140px_minmax(0,1fr)] gap-x-6 gap-y-2.5 border-b border-line py-[22px] max-[860px]:grid-cols-1 max-[860px]:gap-y-2'
+/* P5 §3.5：内容上下布局——[图标 18] 标题 13/600 在上，控件在下并与标题文字同基线（缩进 26）。 */
+const section = 'pb-5 pt-[18px]'
+const sectionNext = 'pb-5 pt-0.5'
+const sectionHead = 'mb-2.5 flex items-center gap-2'
+const sectionBody = 'ml-[26px]'
 
 /* No preflight, so the fieldset's UA border/margin/padding must be reset here. */
-const segmented =
-  'm-0 inline-flex w-fit items-center gap-0.5 rounded-control border-0 bg-subtle p-0.5'
+const segmented = 'm-0 inline-flex w-fit items-center gap-0.5 rounded-control bg-subtle p-0.5'
 
 const segment =
-  'inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-control px-3 text-meta text-ink-2 transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+  'inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-control px-2.5 text-[12px] text-ink-2 transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 
-const segmentActive = 'bg-surface font-medium text-ink'
+const segmentActive = 'bg-surface font-medium text-ink shadow-card'
 
 const themeOptions: ThemePreference[] = ['system', 'light', 'dark']
 const localeOptions: Locale[] = ['en-US', 'zh-CN']
@@ -126,13 +128,11 @@ function GeneralSettings(props: {
   return (
     <div class="w-full">
       <section class={section}>
-        <div>
-          <div class="flex items-center gap-2">
-            <Icon name="sun" size={15} class="text-ink-3" />
-            <h2 class="text-section text-ink">{props.t('settingsAppearance')}</h2>
-          </div>
+        <div class={sectionHead}>
+          <Icon name="sun" size={18} class="text-ink-3" />
+          <h2 class="text-meta font-semibold text-ink">{props.t('settingsAppearance')}</h2>
         </div>
-        <div class="flex flex-col gap-2">
+        <div class={`${sectionBody} flex flex-col gap-2`}>
           <fieldset class={segmented} aria-label={props.t('theme')}>
             <For each={themeOptions}>
               {(theme) => (
@@ -158,14 +158,12 @@ function GeneralSettings(props: {
         </div>
       </section>
 
-      <section class={section}>
-        <div>
-          <div class="flex items-center gap-2">
-            <Icon name="globe" size={15} class="text-ink-3" />
-            <h2 class="text-section text-ink">{props.t('settingsLanguage')}</h2>
-          </div>
+      <section class={sectionNext}>
+        <div class={sectionHead}>
+          <Icon name="globe" size={18} class="text-ink-3" />
+          <h2 class="text-meta font-semibold text-ink">{props.t('settingsLanguage')}</h2>
         </div>
-        <div class="flex flex-col gap-2">
+        <div class={`${sectionBody} flex flex-col gap-2`}>
           <fieldset class={segmented} aria-label={props.t('language')}>
             <For each={localeOptions}>
               {(locale) => (
@@ -200,12 +198,13 @@ const thinkingOptions = ['', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh',
 
 const twoUp = 'grid grid-cols-2 gap-3 max-[560px]:grid-cols-1'
 const cardRow =
-  'flex items-center justify-between gap-3 rounded-panel border border-line px-4 py-3 transition-colors hover:border-line-strong'
-const badge = 'shrink-0 rounded-control px-1.5 py-0.5 text-badge'
-const badgeNeutral = `${badge} bg-subtle text-ink-3`
-const badgeAccent = `${badge} bg-accent-soft text-accent`
+  'flex min-h-[38px] items-center justify-between gap-2.5 rounded-control px-2.5 transition-colors hover:bg-hover'
+/* 状态（默认 / 已授权）用 10px accent 文本，不再铺灰块徽章（§3.5）。 */
+const statusText = 'shrink-0 text-[10px] font-semibold leading-none tracking-wide'
+const badgeNeutral = `${statusText} text-ink-3`
+const badgeAccent = `${statusText} text-accent`
 const addRow =
-  'flex w-full items-center justify-center gap-2 rounded-panel border border-dashed border-line-strong py-3 text-meta text-ink-2 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+  'flex h-[38px] w-full items-center gap-2 rounded-control px-2.5 text-left text-[12px] text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 
 function ModelSettings(props: { t: Translator }) {
   const [model, setModel] = createSignal<ModelConfigView>()
@@ -402,13 +401,11 @@ function ModelSettings(props: { t: Translator }) {
         </p>
       </Show>
       <section class={section}>
-        <div>
-          <div class="flex items-center gap-2">
-            <Icon name="key" size={15} class="text-ink-3" />
-            <h2 class="text-section text-ink">{props.t('settingsModel')}</h2>
-          </div>
+        <div class={sectionHead}>
+          <Icon name="key" size={18} class="text-ink-3" />
+          <h2 class="text-meta font-semibold text-ink">{props.t('settingsModel')}</h2>
         </div>
-        <div class="flex max-w-[520px] flex-col gap-2">
+        <div class="ml-4 flex max-w-[560px] flex-col gap-1">
           <Show
             when={listError() === ''}
             fallback={<p class="text-badge text-danger">{props.t('modelSaveFailed')}</p>}
@@ -420,8 +417,7 @@ function ModelSettings(props: { t: Translator }) {
                   <span class="truncate text-body font-medium text-ink">
                     {SUGGESTED_PRESET.label}
                   </span>
-                  <span class="inline-block size-2 shrink-0 rounded-full bg-line-strong" />
-                  <span class="visually-hidden">{props.t('modelApiKeyUnset')}</span>
+                  <span class={badgeNeutral}>{props.t('modelApiKeyUnset')}</span>
                 </div>
                 <Button variant="secondary" size="sm" onClick={() => openAdd()}>
                   {props.t('modelConfigure')}
@@ -444,11 +440,8 @@ function ModelSettings(props: { t: Translator }) {
                         <span class={badgeAccent}>{props.t('modelDefault')}</span>
                       </Show>
                       <span
-                        class={`inline-block size-2 shrink-0 rounded-full ${
-                          provider.apiKeySet ? 'bg-success' : 'bg-line-strong'
-                        }`}
-                      />
-                      <span class="visually-hidden">
+                        class={`${statusText} ${provider.apiKeySet ? 'text-accent' : 'text-ink-3'}`}
+                      >
                         {provider.apiKeySet
                           ? props.t('modelApiKeySet')
                           : props.t('modelApiKeyUnset')}
@@ -459,20 +452,21 @@ function ModelSettings(props: { t: Translator }) {
                       {provider.modelId === undefined ? '' : ` · ${provider.modelId}`}
                     </p>
                   </div>
-                  <div class="flex shrink-0 items-center gap-1">
-                    <Button variant="secondary" size="sm" onClick={() => openEdit(provider)}>
-                      {props.t('modelEdit')}
-                    </Button>
-                    <Button
-                      variant="danger-ghost"
-                      size="sm"
+                  <div class="flex shrink-0 items-center gap-0.5">
+                    <IconButton
+                      icon="edit"
+                      label={props.t('modelEdit')}
+                      onClick={() => openEdit(provider)}
+                    />
+                    <IconButton
+                      icon="trash"
+                      label={props.t('modelDelete')}
+                      class="hover:text-danger"
                       onClick={() => {
                         setDeleteError('')
                         setDeleteTarget(provider)
                       }}
-                    >
-                      {props.t('modelDelete')}
-                    </Button>
+                    />
                   </div>
                 </div>
               )}

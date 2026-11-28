@@ -14,7 +14,7 @@ export interface IconButtonProps {
 /* 32px hit area on tokens. No component CSS: the whole control is utilities so
    hover/active colours follow the same palette as the rest of the console. */
 const base =
-  'grid size-8 shrink-0 place-items-center rounded-control transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45'
+  'grid size-8 shrink-0 place-items-center rounded-control transition-[color,background-color,border-color,opacity,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45'
 
 const variants: Record<NonNullable<IconButtonProps['variant']>, string> = {
   ghost: 'text-ink-2 hover:bg-hover hover:text-ink',

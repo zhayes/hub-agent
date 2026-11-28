@@ -59,6 +59,7 @@ export function ChatSurface(props: { threadId?: string }) {
       agents={app.agents()}
       onOpenThread={(id) => navigate(`/chat/${id}`)}
       onRefreshThreads={app.refreshThreads}
+      onRefresh={app.refresh}
       onClearThread={() => navigate('/chat')}
     />
   )

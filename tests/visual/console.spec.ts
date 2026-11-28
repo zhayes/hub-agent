@@ -335,7 +335,8 @@ for (const theme of themes) {
         await mockApi(page)
 
         await page.goto(target.path)
-        await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+        /* 设置是覆盖在当前页上的全局弹框，底层页面也有自己的 h1：取第一个即可。 */
+        await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible()
         await page.evaluate(() => document.fonts.ready)
 
         await expect(page).toHaveScreenshot(`${target.name}-${theme}-${item.name}.png`, {
@@ -357,7 +358,8 @@ for (const target of [...pages, ...axeOnly]) {
     })
     await mockApi(page)
     await page.goto(target.path)
-    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    /* 设置是覆盖在当前页上的全局弹框，底层页面也有自己的 h1：取第一个即可。 */
+    await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible()
 
     const results = await new AxeBuilder({ page }).analyze()
     const blocking = results.violations.filter(

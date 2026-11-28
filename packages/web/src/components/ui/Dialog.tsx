@@ -1,6 +1,6 @@
 import type { JSX } from '@solidjs/web'
 import { Dynamic } from '@solidjs/web'
-import { createEffect, createUniqueId } from 'solid-js'
+import { createEffect, createUniqueId, Show } from 'solid-js'
 import { IconButton } from './IconButton'
 
 export interface DialogProps {
@@ -15,6 +15,8 @@ export interface DialogProps {
   bodyClass?: string
   /** Settings is a destination, so its own title is the page heading. */
   titleLevel?: 1 | 2
+  /** 面板自己画页头时（设置弹框）：标题只给读屏，不再画一条带关闭的横条。 */
+  hideHeader?: boolean
   children: JSX.Element
 }
 
@@ -55,8 +57,9 @@ export function Dialog(props: DialogProps) {
         node.tabIndex = -1
       }}
       aria-labelledby={titleId}
-      class={`m-auto rounded-panel border border-line-strong bg-surface p-0 text-ink shadow-dialog focus-visible:outline-none ${
-        props.panelClass ?? 'w-[min(520px,calc(100vw-32px))]'
+      class={`m-auto border-0 open:flex open:flex-col bg-surface p-0 text-ink shadow-dialog outline-none ${
+        props.panelClass ??
+        'h-fit max-h-[calc(100dvh-32px)] w-[min(520px,calc(100vw-32px))] rounded-panel'
       }`}
       onClose={() => props.onClose()}
       onClick={(event) => {
@@ -69,16 +72,25 @@ export function Dialog(props: DialogProps) {
         if (event.key === 'Escape') props.onClose()
       }}
     >
-      <div class="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
-        <Dynamic
-          component={props.titleLevel === 1 ? 'h1' : 'h2'}
-          id={titleId}
-          class="text-section text-ink"
-        >
-          {props.title}
-        </Dynamic>
-        <IconButton icon="x" label={props.closeLabel} onClick={() => props.onClose()} />
-      </div>
+      <Show
+        when={props.hideHeader !== true}
+        fallback={
+          <h1 id={titleId} class="visually-hidden">
+            {props.title}
+          </h1>
+        }
+      >
+        <div class="flex h-[56px] items-center justify-between gap-3 pr-3 pl-5">
+          <Dynamic
+            component={props.titleLevel === 1 ? 'h1' : 'h2'}
+            id={titleId}
+            class="text-[15px] font-semibold tracking-[-0.012em] text-ink"
+          >
+            {props.title}
+          </Dynamic>
+          <IconButton icon="x" label={props.closeLabel} onClick={() => props.onClose()} />
+        </div>
+      </Show>
       <div class={props.bodyClass ?? 'px-4 py-4'}>{props.children}</div>
     </dialog>
   )

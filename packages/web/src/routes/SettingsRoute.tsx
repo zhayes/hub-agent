@@ -1,14 +1,15 @@
 import { useNavigate, useParams } from '@solidjs/router'
-import { useApp } from '../app/store'
-import { SettingsDialog, type SettingsSection } from '../features/settings/SettingsDialog'
+import { createEffect } from 'solid-js'
+import { type SettingsSection, settings } from '../app/settings'
 
 /**
- * `/settings` 与 `/settings/:section`：设置是一条可深链的**浮层**，不是页面。
+ * `/settings` 与 `/settings/:section` 是**深链别名**，不是设置页面（ADR 0033 §2.5）。
  *
- * 关掉它回到对话，而不是落到一张空页上；URL 仍然是唯一事实，刷新能回到同一节。
+ * 设置是当前页面上的全局弹框：这里只打开弹框，再 replace 回上一个真实页面，
+ * 于是打开设置不会把底层页面换掉，也不会因为重挂载而闪。
+ * 从侧栏 / 命令面板进入时不经过路由（见 app/settings.ts）。
  */
 export function SettingsRoute() {
-  const app = useApp()
   const params = useParams()
   const navigate = useNavigate()
 
@@ -17,17 +18,13 @@ export function SettingsRoute() {
     return value === 'model' || value === 'agents' ? value : 'general'
   }
 
-  return (
-    <SettingsDialog
-      section={section()}
-      onSection={(next) =>
-        navigate(next === 'general' ? '/settings' : `/settings/${next}`, { replace: true })
-      }
-      onClose={() => navigate('/chat')}
-      theme={app.theme}
-      locale={app.locale()}
-      t={app.t}
-      onLocale={app.setLocale}
-    />
+  createEffect(
+    () => section(),
+    (value) => {
+      settings.show(value)
+      navigate(settings.previousPath(), { replace: true })
+    },
   )
+
+  return null
 }

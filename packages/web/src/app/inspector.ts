@@ -1,4 +1,5 @@
 import { createSignal } from 'solid-js'
+import { shell } from './shell'
 
 /**
  * 右栏（详情）的唯一状态源。
@@ -43,23 +44,37 @@ export const INSPECTOR_MAX = MAX_WIDTH
 export const inspector = {
   target,
   width,
-  /** 打开某次运行的详情；同一任务再次点击不重开。 */
+  /**
+   * 右栏收起到 0（§12.3）。与 `target` 分离：收起只是把宽度归零，观察面仍“开着”，
+   * 再展开能回到原来的运行，也能恢复上次拖出来的宽度。
+   */
+  collapsed: shell.rightCollapsed,
+  /** 打开某次运行的详情；同一任务再次点击不重开，但会把收起的右栏展开。 */
   openTask: (taskId: string): void => {
     const current = target()
-    if (current.kind === 'task' && current.taskId === taskId) return
+    if (current.kind === 'task' && current.taskId === taskId) {
+      if (shell.rightCollapsed()) shell.setRightCollapsed(false)
+      return
+    }
     setTarget({ kind: 'task', taskId })
+    if (shell.rightCollapsed()) shell.setRightCollapsed(false)
   },
   openFile: (taskId: string, path: string): void => {
     setTarget({ kind: 'file', taskId, path })
+    if (shell.rightCollapsed()) shell.setRightCollapsed(false)
   },
   close: (): void => {
     setTarget({ kind: 'closed' })
   },
-  /** 对话头部的开关：已开着就关，没开就展开本次运行的详情。 */
+  /** 页头右侧那颗面板图标：没开就打开，开着就收起 / 展开。 */
   toggleTask: (taskId: string): void => {
     const current = target()
-    if (current.kind !== 'closed' && current.taskId === taskId) setTarget({ kind: 'closed' })
-    else setTarget({ kind: 'task', taskId })
+    if (current.kind !== 'closed' && current.taskId === taskId) {
+      shell.toggleRight()
+      return
+    }
+    setTarget({ kind: 'task', taskId })
+    if (shell.rightCollapsed()) shell.setRightCollapsed(false)
   },
   setWidth: (value: number): void => {
     const next = clamp(value)

@@ -243,337 +243,320 @@ export function TaskDetailView(props: TaskDetailViewProps) {
   }
 
   return (
-    <div class="flex min-h-0 flex-1 flex-col">
-      <header class="flex-none px-5 pt-[18px] pb-3.5 max-[860px]:px-4 max-[860px]:pt-3.5 max-[860px]:pb-2.5">
-        <div class="mx-auto w-full max-w-[720px]">
-          <Show when={props.sourceThread}>
-            {(thread) => (
-              <a
-                class="inline-flex max-w-full items-center gap-1 rounded-control py-0.5 pr-1 pl-0.5 text-badge text-ink-3 transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                href={`/chat/${thread().id}`}
-              >
-                <span class="truncate">{props.t('taskSource', { title: thread().title })}</span>
-                <Icon name="chevronRight" size={11} class="shrink-0" />
-              </a>
-            )}
-          </Show>
-
-          {/* 运行详情住在右栏（`/tasks/:id` 也是打开它），页面的一级标题属于中栏，
-              所以这里只能是 h2：同一页出现两个 h1 会让读屏目录重复。 */}
-          <h2 class="mt-1 text-[17px] font-semibold leading-[1.35] tracking-[-0.006em] text-ink max-[860px]:text-[16px]">
-            {props.view.task.title}
-          </h2>
-
-          <Show
-            when={
-              props.view.task.description !== '' &&
-              props.view.task.description !== props.view.task.title
-            }
-          >
-            <p class="mt-1.5 max-w-[62ch] text-meta text-ink-2">{props.view.task.description}</p>
-          </Show>
-
-          <div class="mt-1.5 flex flex-wrap items-center gap-2 text-badge text-ink-3">
-            <span>{headerMeta()}</span>
-            <Show when={sha()}>
-              {(value) => (
-                <>
-                  <span class="text-line-strong">·</span>
-                  <span class="font-mono">{value()}</span>
-                </>
-              )}
-            </Show>
-          </div>
-        </div>
-      </header>
-
-      <div class="min-h-0 flex-1 overflow-y-auto px-5 pt-1 pb-10 max-[860px]:px-4">
-        <div class="mx-auto w-full max-w-[720px]">
-          {/* 判决：结论 + 紧挨着结论的证据（§5.4） */}
-          <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <span
-              class={`inline-flex items-center gap-1.5 text-body font-semibold ${verdictTone()}`}
+    <div class="hx-mask-panel min-h-0 flex-1 overflow-y-auto px-5 pt-[18px] pb-6 max-[860px]:px-4 max-[860px]:pt-4">
+      <div class="mx-auto w-full max-w-[720px]">
+        <Show when={props.sourceThread}>
+          {(thread) => (
+            <a
+              class="inline-flex max-w-full items-center gap-1 rounded-control py-0.5 pr-1 pl-0.5 text-badge text-ink-3 transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              href={`/chat/${thread().id}`}
             >
-              <Show when={phase() === 'failed'}>
-                <Icon name="x" size={14} />
-              </Show>
-              <Show when={phase() === 'waiting'}>
-                <span class="size-1.5 rounded-full bg-accent" aria-hidden="true" />
-              </Show>
-              <Show when={phase() === 'done' && checks().length > 0}>
-                <Icon name="check" size={14} />
-              </Show>
-              {verdictWord()}
-            </span>
-            <Show when={diff().added + diff().removed > 0}>
-              <span class="font-mono text-badge">
-                <span class="text-success">+{diff().added}</span>{' '}
-                <span class="text-danger">−{diff().removed}</span>
-              </span>
-            </Show>
-            <span class="flex-1" />
-            <span class={metaLine}>{verdictMeta()}</span>
-          </div>
+              <span class="truncate">{props.t('taskSource', { title: thread().title })}</span>
+              <Icon name="chevronRight" size={11} class="shrink-0" />
+            </a>
+          )}
+        </Show>
 
-          {/* 未通过时把“哪一条挂了”放在结论下面：不用展开，也不用点 */}
-          <Show when={phase() === 'failed' && failingCheck(props.view)}>
-            {(check) => (
-              <div class="mt-2.5 flex flex-wrap items-center gap-2 text-meta text-ink-2">
-                <span class="text-badge text-ink-3">{props.t('taskLatestFailure')}</span>
-                <code class="rounded-[5px] border border-line bg-subtle px-1.5 font-mono text-badge text-ink">
-                  {check().command ?? check().kind}
-                </code>
-                <Show when={check().exitCode !== undefined}>
-                  <span class="font-mono text-badge text-danger">
-                    {props.t('commandExit', { code: check().exitCode ?? 0 })}
-                  </span>
-                </Show>
-                <Show when={check().outputRef}>
-                  {(ref) => (
-                    <>
-                      <span class="text-line-strong">·</span>
-                      <span class={metaLine}>{props.t('taskOutput')}</span>
-                      <code class="truncate font-mono text-badge text-ink-3" title={ref()}>
-                        {ref()}
-                      </code>
-                    </>
-                  )}
-                </Show>
-              </div>
+        {/* 运行详情住在右栏（`/tasks/:id` 也是打开它），页面的一级标题属于中栏，
+              所以这里只能是 h2：同一页出现两个 h1 会让读屏目录重复。 */}
+        <h2 class="mt-1 text-[17px] font-semibold leading-[1.35] tracking-[-0.006em] text-ink max-[860px]:text-[16px]">
+          {props.view.task.title}
+        </h2>
+
+        <Show
+          when={
+            props.view.task.description !== '' &&
+            props.view.task.description !== props.view.task.title
+          }
+        >
+          <p class="mt-1.5 max-w-[62ch] text-meta text-ink-2">{props.view.task.description}</p>
+        </Show>
+
+        <div class="mt-1.5 flex flex-wrap items-center gap-2 text-badge text-ink-3">
+          <span>{headerMeta()}</span>
+          <Show when={sha()}>
+            {(value) => (
+              <>
+                <span class="text-line-strong">·</span>
+                <span class="font-mono">{value()}</span>
+              </>
             )}
           </Show>
+        </div>
+        {/* 判决：结论 + 紧挨着结论的证据（§5.4） */}
+        <div class="mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          <span class={`inline-flex items-center gap-1.5 text-body font-semibold ${verdictTone()}`}>
+            <Show when={phase() === 'failed'}>
+              <Icon name="x" size={14} />
+            </Show>
+            <Show when={phase() === 'waiting'}>
+              <span class="size-1.5 rounded-full bg-accent" aria-hidden="true" />
+            </Show>
+            <Show when={phase() === 'done' && checks().length > 0}>
+              <Icon name="check" size={14} />
+            </Show>
+            {verdictWord()}
+          </span>
+          <Show when={diff().added + diff().removed > 0}>
+            <span class="font-mono text-badge">
+              <span class="text-success">+{diff().added}</span>{' '}
+              <span class="text-danger">−{diff().removed}</span>
+            </span>
+          </Show>
+          <span class="flex-1" />
+          <span class={metaLine}>{verdictMeta()}</span>
+        </div>
 
-          {/* 判决通过后给「把改动拿走」这一步：交付是用户显式动作（PRD §6.12.4）。 */}
-          <Show
-            when={
-              phase() === 'done' &&
-              checks().length > 0 &&
-              failedChecks().length === 0 &&
-              (evidenceExecution(props.view)?.evidence?.diff ?? '') !== ''
-            }
-          >
-            <div class="mt-2 flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={delivering()}
-                onClick={() => void exportPatch()}
-              >
-                <Icon name="copy" size={13} />
-                {delivering() ? props.t('taskExporting') : props.t('taskExportPatch')}
-              </Button>
-              <Show when={delivered()}>
-                {(value) => (
-                  <span class={`${metaLine} truncate font-mono`} title={value().patchRef ?? ''}>
-                    {props.t('taskPatchExported', { path: value().patchRef ?? '' })}
-                  </span>
+        {/* 未通过时把“哪一条挂了”放在结论下面：不用展开，也不用点 */}
+        <Show when={phase() === 'failed' && failingCheck(props.view)}>
+          {(check) => (
+            <div class="mt-2.5 flex flex-wrap items-center gap-2 text-meta text-ink-2">
+              <span class="text-badge text-ink-3">{props.t('taskLatestFailure')}</span>
+              <code class="rounded-[5px] border border-line bg-subtle px-1.5 font-mono text-badge text-ink">
+                {check().command ?? check().kind}
+              </code>
+              <Show when={check().exitCode !== undefined}>
+                <span class="font-mono text-badge text-danger">
+                  {props.t('commandExit', { code: check().exitCode ?? 0 })}
+                </span>
+              </Show>
+              <Show when={check().outputRef}>
+                {(ref) => (
+                  <>
+                    <span class="text-line-strong">·</span>
+                    <span class={metaLine}>{props.t('taskOutput')}</span>
+                    <code class="truncate font-mono text-badge text-ink-3" title={ref()}>
+                      {ref()}
+                    </code>
+                  </>
                 )}
               </Show>
             </div>
-          </Show>
+          )}
+        </Show>
 
-          <ol class="mt-[18px] list-none p-0">
-            <EvidenceNode
-              state={planState()}
-              title={props.t('stepPlan')}
-              meta={planMeta()}
-              open={false}
+        {/* 判决通过后给「把改动拿走」这一步：交付是用户显式动作（PRD §6.12.4）。 */}
+        <Show
+          when={
+            phase() === 'done' &&
+            checks().length > 0 &&
+            failedChecks().length === 0 &&
+            (evidenceExecution(props.view)?.evidence?.diff ?? '') !== ''
+          }
+        >
+          <div class="mt-2 flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={delivering()}
+              onClick={() => void exportPatch()}
             >
-              <Show
-                when={props.view.subtasks.length > 0}
-                fallback={<p class="text-meta text-ink-2">{props.t('noSubtasks')}</p>}
-              >
-                <ul class="flex list-none flex-col gap-[7px] p-0">
-                  <For each={props.view.subtasks}>
-                    {(subtask) => (
-                      <li class="grid grid-cols-[16px_minmax(0,1fr)_auto_auto] items-center gap-2.5 text-meta">
-                        <span
-                          class={`${checkIcon} ${
-                            FAILED_STATUSES.has(subtask.status)
-                              ? 'text-danger'
-                              : DONE_STATUSES.has(subtask.status)
-                                ? 'text-success'
-                                : 'text-ink-3'
-                          }`}
-                        >
-                          <Icon
-                            name={
-                              FAILED_STATUSES.has(subtask.status)
-                                ? 'x'
-                                : DONE_STATUSES.has(subtask.status)
-                                  ? 'check'
-                                  : 'chevronRight'
-                            }
-                            size={13}
-                          />
-                        </span>
-                        <span class="truncate text-ink-2" title={subtask.title}>
-                          {subtask.title}
-                        </span>
-                        <span class="truncate font-mono text-badge text-ink-3 max-[860px]:hidden">
-                          {agentName(subtask.assignedAgentId)}
-                        </span>
-                        <span class="text-badge whitespace-nowrap text-ink-3">
-                          {props.t(statusKey(subtask.status))}
-                        </span>
-                      </li>
-                    )}
-                  </For>
-                </ul>
-              </Show>
-            </EvidenceNode>
-
-            {/* 「需要你」不是时间线上的一步，是卡在这里的那件事：常驻展开，并带上琥珀色 */}
-            <For each={pending()}>
-              {(item) => (
-                <EvidenceNode state="waiting" title={props.t('taskNeedsYou')} collapsible={false}>
-                  <div class="pb-4">
-                    <DecisionBody
-                      item={item}
-                      t={props.t}
-                      onApprove={props.onApprove}
-                      onReject={props.onReject}
-                    />
-                  </div>
-                </EvidenceNode>
+              <Icon name="copy" size={13} />
+              {delivering() ? props.t('taskExporting') : props.t('taskExportPatch')}
+            </Button>
+            <Show when={delivered()}>
+              {(value) => (
+                <span class={`${metaLine} truncate font-mono`} title={value().patchRef ?? ''}>
+                  {props.t('taskPatchExported', { path: value().patchRef ?? '' })}
+                </span>
               )}
-            </For>
+            </Show>
+          </div>
+        </Show>
 
-            <EvidenceNode
-              state={executeState()}
-              title={props.t('stepExecute')}
-              meta={executeMeta()}
+        <ol class="mt-[18px] list-none p-0">
+          <EvidenceNode
+            state={planState()}
+            title={props.t('stepPlan')}
+            meta={planMeta()}
+            open={false}
+          >
+            <Show
+              when={props.view.subtasks.length > 0}
+              fallback={<p class="text-meta text-ink-2">{props.t('noSubtasks')}</p>}
             >
-              <Show
-                when={props.view.executions.length > 0}
-                fallback={<p class="text-meta text-ink-2">{props.t('noEvidence')}</p>}
-              >
-                <For each={props.view.executions}>
-                  {(execution, index) => (
-                    <TaskAttempt
-                      execution={execution}
-                      agentName={agentName(execution.agentId)}
-                      t={props.t}
-                      first={index() === 0}
-                    />
+              <ul class="flex list-none flex-col gap-[7px] p-0">
+                <For each={props.view.subtasks}>
+                  {(subtask) => (
+                    <li class="grid grid-cols-[16px_minmax(0,1fr)_auto_auto] items-center gap-2.5 text-meta">
+                      <span
+                        class={`${checkIcon} ${
+                          FAILED_STATUSES.has(subtask.status)
+                            ? 'text-danger'
+                            : DONE_STATUSES.has(subtask.status)
+                              ? 'text-success'
+                              : 'text-ink-3'
+                        }`}
+                      >
+                        <Icon
+                          name={
+                            FAILED_STATUSES.has(subtask.status)
+                              ? 'x'
+                              : DONE_STATUSES.has(subtask.status)
+                                ? 'check'
+                                : 'chevronRight'
+                          }
+                          size={13}
+                        />
+                      </span>
+                      <span class="truncate text-ink-2" title={subtask.title}>
+                        {subtask.title}
+                      </span>
+                      <span class="truncate font-mono text-badge text-ink-3 max-[860px]:hidden">
+                        {agentName(subtask.assignedAgentId)}
+                      </span>
+                      <span class="text-badge whitespace-nowrap text-ink-3">
+                        {props.t(statusKey(subtask.status))}
+                      </span>
+                    </li>
                   )}
                 </For>
-              </Show>
-            </EvidenceNode>
+              </ul>
+            </Show>
+          </EvidenceNode>
 
-            <EvidenceNode
-              state={verifyState()}
-              title={props.t('stepVerify')}
-              meta={verifyMeta()}
-              collapsible={checks().length > 0}
+          {/* 「需要你」不是时间线上的一步，是卡在这里的那件事：常驻展开，并带上琥珀色 */}
+          <For each={pending()}>
+            {(item) => (
+              <EvidenceNode state="waiting" title={props.t('taskNeedsYou')} collapsible={false}>
+                <div class="pb-4">
+                  <DecisionBody
+                    item={item}
+                    t={props.t}
+                    onApprove={props.onApprove}
+                    onReject={props.onReject}
+                  />
+                </div>
+              </EvidenceNode>
+            )}
+          </For>
+
+          <EvidenceNode state={executeState()} title={props.t('stepExecute')} meta={executeMeta()}>
+            <Show
+              when={props.view.executions.length > 0}
+              fallback={<p class="text-meta text-ink-2">{props.t('noEvidence')}</p>}
             >
-              <Show when={checks().length > 0}>
-                <ul class="flex list-none flex-col gap-[7px] p-0">
-                  <For each={checks()}>
-                    {(check) => (
-                      <li class="grid grid-cols-[16px_84px_minmax(0,1fr)_auto] items-center gap-2.5 text-meta max-[860px]:grid-cols-[16px_minmax(0,1fr)_auto]">
-                        <span
-                          class={`${checkIcon} ${check.passed ? 'text-success' : 'text-danger'}`}
+              <For each={props.view.executions}>
+                {(execution, index) => (
+                  <TaskAttempt
+                    execution={execution}
+                    agentName={agentName(execution.agentId)}
+                    t={props.t}
+                    first={index() === 0}
+                  />
+                )}
+              </For>
+            </Show>
+          </EvidenceNode>
+
+          <EvidenceNode
+            state={verifyState()}
+            title={props.t('stepVerify')}
+            meta={verifyMeta()}
+            collapsible={checks().length > 0}
+          >
+            <Show when={checks().length > 0}>
+              <ul class="flex list-none flex-col gap-[7px] p-0">
+                <For each={checks()}>
+                  {(check) => (
+                    <li class="grid grid-cols-[16px_84px_minmax(0,1fr)_auto] items-center gap-2.5 text-meta max-[860px]:grid-cols-[16px_minmax(0,1fr)_auto]">
+                      <span class={`${checkIcon} ${check.passed ? 'text-success' : 'text-danger'}`}>
+                        <Icon name={check.passed ? 'check' : 'x'} size={13} />
+                      </span>
+                      <span class="truncate text-ink-2 max-[860px]:hidden">{check.kind}</span>
+                      <span
+                        class="truncate font-mono text-badge text-ink-3"
+                        title={check.command ?? check.outputRef ?? ''}
+                      >
+                        {check.command ?? check.outputRef ?? '—'}
+                      </span>
+                      <span
+                        class={`font-mono text-badge whitespace-nowrap ${
+                          check.passed ? 'text-ink-3' : 'text-danger'
+                        }`}
+                      >
+                        <Show
+                          when={check.exitCode !== undefined}
+                          fallback={check.passed ? '' : '—'}
                         >
-                          <Icon name={check.passed ? 'check' : 'x'} size={13} />
-                        </span>
-                        <span class="truncate text-ink-2 max-[860px]:hidden">{check.kind}</span>
-                        <span
-                          class="truncate font-mono text-badge text-ink-3"
-                          title={check.command ?? check.outputRef ?? ''}
-                        >
-                          {check.command ?? check.outputRef ?? '—'}
-                        </span>
-                        <span
-                          class={`font-mono text-badge whitespace-nowrap ${
-                            check.passed ? 'text-ink-3' : 'text-danger'
-                          }`}
-                        >
-                          <Show
-                            when={check.exitCode !== undefined}
-                            fallback={check.passed ? '' : '—'}
-                          >
-                            {props.t('commandExit', { code: check.exitCode ?? 0 })}
-                          </Show>
-                        </span>
-                      </li>
+                          {props.t('commandExit', { code: check.exitCode ?? 0 })}
+                        </Show>
+                      </span>
+                    </li>
+                  )}
+                </For>
+              </ul>
+
+              {/* 失败节点就地给动作：不新开页面，也不藏到菜单里 */}
+              <Show when={phase() === 'failed'}>
+                <div class="mt-3 flex flex-wrap items-center gap-2">
+                  <Show
+                    when={props.sourceThread}
+                    fallback={<span class={metaLine}>{props.t('taskNoConversation')}</span>}
+                  >
+                    {(thread) => (
+                      <a class={buttonClass({ size: 'sm' })} href={`/chat/${thread().id}`}>
+                        {props.t('taskContinueInChat')}
+                      </a>
                     )}
-                  </For>
-                </ul>
-
-                {/* 失败节点就地给动作：不新开页面，也不藏到菜单里 */}
-                <Show when={phase() === 'failed'}>
-                  <div class="mt-3 flex flex-wrap items-center gap-2">
-                    <Show
-                      when={props.sourceThread}
-                      fallback={<span class={metaLine}>{props.t('taskNoConversation')}</span>}
-                    >
-                      {(thread) => (
-                        <a class={buttonClass({ size: 'sm' })} href={`/chat/${thread().id}`}>
-                          {props.t('taskContinueInChat')}
-                        </a>
-                      )}
-                    </Show>
-                    <Button size="sm" variant="secondary" onClick={() => void copyFailure()}>
-                      {props.t('taskCopyFailure')}
-                    </Button>
-                  </div>
-                </Show>
-              </Show>
-            </EvidenceNode>
-
-            <EvidenceNode
-              state="done"
-              quiet
-              title={props.t('taskRecords')}
-              meta={recordsMeta()}
-              open={false}
-              last
-            >
-              <Show
-                when={props.decisions.length > 0}
-                fallback={<p class="text-meta text-ink-2">{props.t('noDecisions')}</p>}
-              >
-                <ul class="flex list-none flex-col gap-2.5 p-0">
-                  <For each={props.decisions}>
-                    {(decision) => (
-                      <li class="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3">
-                        <span class="truncate font-mono text-badge text-ink-2">
-                          {decision.type}
-                        </span>
-                        <time class="font-mono text-badge text-ink-3" datetime={decision.decidedAt}>
-                          {relativeTime(props.locale, decision.decidedAt)}
-                        </time>
-                        <p class="col-span-full mt-0.5 max-w-[62ch] text-meta text-ink-3">
-                          {decision.rationale}
-                        </p>
-                      </li>
-                    )}
-                  </For>
-                </ul>
-              </Show>
-
-              <Show when={taskEvents().length > 0}>
-                <div class="mt-3 border-t border-line pt-2.5">
-                  <p class="mb-1 text-badge text-ink-3">{props.t('taskRecentEvents')}</p>
-                  <ul class="flex list-none flex-col gap-[3px] p-0">
-                    <For each={taskEvents()}>
-                      {(event) => (
-                        <li class={fileRow}>
-                          <span class="font-mono text-badge text-ink-2">{event.type}</span>
-                          <span class="flex-1 border-b border-dotted border-line-strong" />
-                          <span class="font-mono text-badge text-ink-3">
-                            {event.at === '' ? '' : relativeTime(props.locale, event.at)}
-                          </span>
-                        </li>
-                      )}
-                    </For>
-                  </ul>
+                  </Show>
+                  <Button size="sm" variant="secondary" onClick={() => void copyFailure()}>
+                    {props.t('taskCopyFailure')}
+                  </Button>
                 </div>
               </Show>
-            </EvidenceNode>
-          </ol>
-        </div>
+            </Show>
+          </EvidenceNode>
+
+          <EvidenceNode
+            state="done"
+            quiet
+            title={props.t('taskRecords')}
+            meta={recordsMeta()}
+            open={false}
+            last
+          >
+            <Show
+              when={props.decisions.length > 0}
+              fallback={<p class="text-meta text-ink-2">{props.t('noDecisions')}</p>}
+            >
+              <ul class="flex list-none flex-col gap-2.5 p-0">
+                <For each={props.decisions}>
+                  {(decision) => (
+                    <li class="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3">
+                      <span class="truncate font-mono text-badge text-ink-2">{decision.type}</span>
+                      <time class="font-mono text-badge text-ink-3" datetime={decision.decidedAt}>
+                        {relativeTime(props.locale, decision.decidedAt)}
+                      </time>
+                      <p class="col-span-full mt-0.5 max-w-[62ch] text-meta text-ink-3">
+                        {decision.rationale}
+                      </p>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+
+            <Show when={taskEvents().length > 0}>
+              <div class="mt-3 border-t border-line pt-2.5">
+                <p class="mb-1 text-badge text-ink-3">{props.t('taskRecentEvents')}</p>
+                <ul class="flex list-none flex-col gap-[3px] p-0">
+                  <For each={taskEvents()}>
+                    {(event) => (
+                      <li class={fileRow}>
+                        <span class="font-mono text-badge text-ink-2">{event.type}</span>
+                        <span class="flex-1 border-b border-dotted border-line-strong" />
+                        <span class="font-mono text-badge text-ink-3">
+                          {event.at === '' ? '' : relativeTime(props.locale, event.at)}
+                        </span>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </div>
+            </Show>
+          </EvidenceNode>
+        </ol>
       </div>
     </div>
   )

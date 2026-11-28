@@ -5,11 +5,12 @@ import type { CommandPaletteProps, PaletteGroup } from '../components/ui/Command
 import { Icon } from '../components/ui/Icon'
 import { IconButton } from '../components/ui/IconButton'
 import { Toaster } from '../components/ui/Toaster'
-import { InboxPanel } from '../features/inbox/InboxPanel'
-import { deriveAttention } from '../shared/attention'
+import { SettingsDialog } from '../features/settings/SettingsDialog'
 import { InspectorPanel } from './InspectorPanel'
 import { inspector } from './inspector'
 import { Sidebar } from './Sidebar'
+import { settings } from './settings'
+import { shell } from './shell'
 import { useApp } from './store'
 
 /* The palette drags the SDK's command + dialog + popup foundation (~180 kB) into
@@ -32,7 +33,6 @@ export function AppLayout(props: { children?: JSX.Element }) {
   const path = () => location.pathname
   const [paletteOpen, setPaletteOpen] = createSignal(false)
   const [paletteLoaded, setPaletteLoaded] = createSignal(false)
-  const [inboxOpen, setInboxOpen] = createSignal(false)
   const [sidebarOpen, setSidebarOpen] = createSignal(false)
   let drawerEl: HTMLDivElement | undefined
 
@@ -52,10 +52,6 @@ export function AppLayout(props: { children?: JSX.Element }) {
 
   const isChat = (): boolean => path() === '/' || path().startsWith('/chat')
 
-  /* 注意力只有一个口径：审批 + 等你输入的任务，由 shared/attention 派生。 */
-  const attentionItems = () => deriveAttention({ approvals: app.approvals(), tasks: app.tasks() })
-  const attentionCount = (): number => attentionItems().length
-
   const title = (): string => {
     if (path().startsWith('/agents') || path().startsWith('/registry')) return app.t('agents')
     if (path().startsWith('/approvals')) return app.t('approvals')
@@ -69,20 +65,49 @@ export function AppLayout(props: { children?: JSX.Element }) {
   createEffect(
     () => path(),
     (current) => {
-      setInboxOpen(false)
       setPaletteOpen(false)
       setSidebarOpen(false)
+      /* 记住“真实页面”，供 /settings 深链 replace 回来；settings 与 registry 本身不算。 */
+      if (!current.startsWith('/settings') && current !== '/registry')
+        settings.rememberPath(current)
       if (!current.startsWith('/tasks/')) inspector.close()
     },
   )
 
-  /* Cmd/Ctrl+K anywhere in the console; the dialog owns Escape and focus return. */
+  /* 弹框关闭后把焦点还给打开它的控件（设置不再是一个页面，没有路由级焦点处理）。 */
+  let settingsTrigger: HTMLElement | undefined
+  createEffect(
+    () => settings.open(),
+    (isOpen) => {
+      if (isOpen) {
+        settingsTrigger =
+          document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+      } else if (settingsTrigger !== undefined) {
+        settingsTrigger.focus()
+        settingsTrigger = undefined
+      }
+    },
+  )
+
+  /* Cmd/Ctrl+K anywhere in the console; the dialog owns Escape and focus return.
+     Cmd/Ctrl+B 折叠左栏，加 Alt 折叠右栏（§12.3：键盘触发不加过渡）。 */
   onSettled(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey)) {
         event.preventDefault()
         setPaletteLoaded(true)
         setPaletteOpen((open) => !open)
+        return
+      }
+      if (event.code === 'KeyB' && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault()
+        if (event.altKey) {
+          shell.toggleRight(true)
+          return
+        }
+        /* 窄屏的左栏是抽屉（≤960px）：快捷键召回它，而不是折叠一个看不见的栏。 */
+        if (window.matchMedia('(max-width: 960px)').matches) setSidebarOpen(true)
+        else shell.toggleLeft(true)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -116,6 +141,11 @@ export function AppLayout(props: { children?: JSX.Element }) {
 
   const runPalette = (value: string): void => {
     onFlush(() => setPaletteOpen(false))
+    /* 设置是弹框，不是目的地：不导航，直接在当前的页面上打开。 */
+    if (value === 'nav:/settings') {
+      settings.show()
+      return
+    }
     if (value.startsWith('nav:')) {
       navigate(value.slice(4))
       return
@@ -127,110 +157,116 @@ export function AppLayout(props: { children?: JSX.Element }) {
   }
 
   return (
-    <div class="flex h-dvh min-h-0 overflow-hidden">
+    <div class="h-dvh bg-desk" style={{ padding: '8px' }}>
       <Toaster />
-      <Show when={paletteLoaded()}>
-        <LazyCommandPalette
-          open={paletteOpen()}
-          onOpenChange={setPaletteOpen}
-          title={app.t('command')}
-          placeholder={app.t('palettePlaceholder')}
-          empty={app.t('paletteEmpty')}
-          groups={paletteGroups()}
-          onRun={runPalette}
-        />
-      </Show>
+      {/* 整窗是一张圆角纸（§12）：纸外只露 8px 桌面，纸内三栏靠色阶分区，一条分栏线都不画。 */}
+      <div
+        class="hx-shell relative flex h-full min-h-0 overflow-hidden rounded-shell bg-surface"
+        data-instant={shell.instant() ? '' : undefined}
+      >
+        <Show when={paletteLoaded()}>
+          <LazyCommandPalette
+            open={paletteOpen()}
+            onOpenChange={setPaletteOpen}
+            title={app.t('command')}
+            placeholder={app.t('palettePlaceholder')}
+            empty={app.t('paletteEmpty')}
+            groups={paletteGroups()}
+            onRun={runPalette}
+          />
+        </Show>
 
-      <InboxPanel
-        open={inboxOpen()}
-        items={attentionItems()}
-        onClose={() => setInboxOpen(false)}
-        onApprove={(id) => void app.decide(id, 'approve')}
-        onReject={(id) => void app.decide(id, 'reject')}
-        t={app.t}
-      />
+        {/* ≥961px 常驻左栏；再窄就变成可召回的抽屉（拇指区，不抢正文宽度）。 */}
+        <div class="hidden min-h-0 min-[961px]:flex">
+          <Sidebar locale={app.locale()} t={app.t} collapsed={shell.leftCollapsed()} />
+        </div>
 
-      {/* ≥961px 常驻左栏；再窄就变成可召回的抽屉（拇指区，不抢正文宽度）。 */}
-      <div class="hidden min-h-0 min-[961px]:flex">
-        <Sidebar
+        <Show when={sidebarOpen()}>
+          <div
+            class="absolute inset-0 z-40 bg-ink/25"
+            aria-hidden="true"
+            onClick={() => setSidebarOpen(false)}
+          />
+          <div
+            ref={(node) => {
+              drawerEl = node
+            }}
+            tabindex="-1"
+            class="hx-drawer absolute inset-y-0 left-0 z-50 flex max-w-[88vw] flex-col bg-zone focus:outline-none"
+            role="dialog"
+            aria-label={app.t('primaryNavigation')}
+          >
+            <Sidebar
+              locale={app.locale()}
+              t={app.t}
+              collapsed={false}
+              onNavigate={() => setSidebarOpen(false)}
+            />
+          </div>
+        </Show>
+
+        <div class="relative flex min-h-0 min-w-0 flex-1">
+          <main class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
+            {/* 窄屏才有的条：左栏收进抽屉后，需要一个召回入口与当前页面名。 */}
+            <div class="flex h-12 flex-none items-center gap-1.5 px-2 min-[961px]:hidden">
+              <IconButton
+                icon="panelLeft"
+                label={app.t('toggleSidebar')}
+                onClick={() => setSidebarOpen(true)}
+              />
+              <span class="min-w-0 flex-1 truncate text-meta font-semibold text-ink">
+                {title()}
+              </span>
+            </div>
+
+            <Show when={app.error() !== ''}>
+              <div
+                class="mx-3 mb-2 flex flex-none items-center gap-2 rounded-panel bg-danger-soft px-3 py-2 text-meta text-danger"
+                role="alert"
+              >
+                <span class="shrink-0">
+                  <Icon name="alert" size={15} />
+                </span>
+                <span class="min-w-0">
+                  {app.t('errorPrefix')}: {app.error()}
+                </span>
+              </div>
+            </Show>
+
+            {/* 页面没有拿到注入的 token，说明它不是 daemon 托管的：给出唯一可执行的动作。 */}
+            <Show when={app.token() === '' && !isChat()}>
+              <div
+                class="mx-3 mb-2 flex flex-none items-center gap-2 rounded-panel bg-subtle px-3 py-2"
+                role="status"
+              >
+                <Icon name="key" size={15} class="shrink-0 text-ink-3" />
+                <span class="min-w-0 flex-1 truncate text-meta text-ink-2">
+                  <strong class="font-semibold text-ink">{app.t('daemonOfflineTitle')}</strong>
+                  {' — '}
+                  {app.t('daemonOfflineHint')}
+                </span>
+              </div>
+            </Show>
+
+            <div class="flex min-h-0 flex-1 flex-col">{props.children}</div>
+          </main>
+
+          <InspectorPanel locale={app.locale()} t={app.t} />
+        </div>
+      </div>
+
+      {/* 全局设置弹框：挂在壳层上，不卸载底层页面，也不跟着路由走。 */}
+      <Show when={settings.open()}>
+        <SettingsDialog
+          section={settings.section()}
+          onSection={(next) => settings.setSection(next)}
+          onClose={() => settings.close()}
+          theme={app.theme}
           locale={app.locale()}
           t={app.t}
-          attentionCount={attentionCount()}
-          onOpenInbox={() => setInboxOpen(true)}
+          onLocale={app.setLocale}
         />
-      </div>
-
-      <Show when={sidebarOpen()}>
-        <div
-          class="fixed inset-0 z-40 bg-ink/25"
-          aria-hidden="true"
-          onClick={() => setSidebarOpen(false)}
-        />
-        <div
-          ref={(node) => {
-            drawerEl = node
-          }}
-          tabindex="-1"
-          class="hx-drawer fixed inset-y-0 left-0 z-50 flex max-w-[88vw] flex-col border-r border-line bg-canvas focus:outline-none"
-          role="dialog"
-          aria-label={app.t('primaryNavigation')}
-        >
-          <Sidebar
-            locale={app.locale()}
-            t={app.t}
-            attentionCount={attentionCount()}
-            onOpenInbox={() => setInboxOpen(true)}
-            onNavigate={() => setSidebarOpen(false)}
-          />
-        </div>
       </Show>
-
-      <div class="relative flex min-h-0 min-w-0 flex-1">
-        <main class="flex min-h-0 min-w-0 flex-1 flex-col">
-          {/* 窄屏才有的条：左栏收进抽屉后，需要一个召回入口与当前页面名。 */}
-          <div class="flex h-12 flex-none items-center gap-1.5 border-b border-line px-2 min-[961px]:hidden">
-            <IconButton
-              icon="panelLeft"
-              label={app.t('toggleSidebar')}
-              onClick={() => setSidebarOpen(true)}
-            />
-            <span class="min-w-0 flex-1 truncate text-meta font-semibold text-ink">{title()}</span>
-          </div>
-
-          <Show when={app.error() !== ''}>
-            <div
-              class="mx-3 mb-2 flex flex-none items-center gap-2 rounded-panel bg-danger-soft px-3 py-2 text-meta text-danger"
-              role="alert"
-            >
-              <span class="shrink-0">
-                <Icon name="alert" size={15} />
-              </span>
-              <span class="min-w-0">
-                {app.t('errorPrefix')}: {app.error()}
-              </span>
-            </div>
-          </Show>
-
-          {/* 页面没有拿到注入的 token，说明它不是 daemon 托管的：给出唯一可执行的动作。 */}
-          <Show when={app.token() === '' && !isChat()}>
-            <div
-              class="mx-3 mb-2 flex flex-none items-center gap-2 rounded-panel border border-line bg-surface px-3 py-2"
-              role="status"
-            >
-              <Icon name="key" size={15} class="shrink-0 text-ink-3" />
-              <span class="min-w-0 flex-1 truncate text-meta text-ink-2">
-                <strong class="font-semibold text-ink">{app.t('daemonOfflineTitle')}</strong>
-                {' — '}
-                {app.t('daemonOfflineHint')}
-              </span>
-            </div>
-          </Show>
-
-          <div class="flex min-h-0 flex-1 flex-col">{props.children}</div>
-        </main>
-
-        <InspectorPanel locale={app.locale()} t={app.t} />
-      </div>
     </div>
   )
 }

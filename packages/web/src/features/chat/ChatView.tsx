@@ -56,6 +56,8 @@ export interface ChatViewProps {
   onOpenThread: (id: string) => void
   /** 会话列表变了（发送、改名、归档）时让侧栏与全局快照重新取一次。 */
   onRefreshThreads: () => Promise<void>
+  /** 就地拍板后立刻刷新全局快照：dock 的下一条不该等 SSE 才出现。 */
+  onRefresh: () => Promise<void>
   /** 当前 thread 被删除/归档后回到空态。 */
   onClearThread: () => void
 }
@@ -345,6 +347,8 @@ export function ChatView(props: ChatViewProps) {
     try {
       await (action === 'approve' ? api.approve(approvalId) : api.reject(approvalId))
       toast(props.t(action))
+      /* 先把全局快照刷新掉：下一条待批不应等 SSE（或外部的 resume）才出现。 */
+      await props.onRefresh()
       const current = thread()
       if (current !== undefined) {
         if (action === 'approve') {
@@ -471,16 +475,6 @@ export function ChatView(props: ChatViewProps) {
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
   }
 
-  /* 权限档 → 文案：头部与输入框下方的 chip 共用。 */
-  const permissionKey = (
-    mode: PermissionMode,
-  ): 'permissionReadOnly' | 'permissionWorkspaceWrite' | 'permissionFull' =>
-    mode === 'read-only'
-      ? 'permissionReadOnly'
-      : mode === 'full'
-        ? 'permissionFull'
-        : 'permissionWorkspaceWrite'
-
   const contextTask = (): TaskRow | undefined => {
     const id = thread()?.taskId
     return id === undefined ? undefined : props.tasks.find((task) => task.id === id)
@@ -528,7 +522,7 @@ export function ChatView(props: ChatViewProps) {
   }
   const panelOpen = (taskId: string): boolean => {
     const value = inspector.target()
-    return value.kind !== 'closed' && value.taskId === taskId
+    return value.kind !== 'closed' && value.taskId === taskId && !inspector.collapsed()
   }
 
   /* `/` at the start of the box lists commands; a trailing `@word` mentions a task.
@@ -796,10 +790,11 @@ export function ChatView(props: ChatViewProps) {
 
   return (
     <div class="flex min-h-0 flex-1">
-      <section class="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas" aria-label={props.t('chat')}>
-        {/* 中栏的头只回答“这是哪条对话、在哪个目录、什么权限”，并且留着右栏的开关。
-            换会话在左栏，重命名/归档在左栏的行菜单里——这里不再放第二套入口。 */}
-        <header class="flex h-11 flex-none items-center gap-2 border-b border-line px-4">
+      <section class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface" aria-label={props.t('chat')}>
+        {/* 中栏的头只回答“这是哪条对话、在哪个目录”，并且留着右栏的开关。
+            权限不再在页头重复（§12.6）：它是输入壳控件行里的可点触发器。
+            不画下划线：内容在页头下“化开”（§12.2）。 */}
+        <header class="flex h-[48px] flex-none items-center gap-2 px-4">
           <h1 class="min-w-0 shrink truncate text-meta font-semibold text-ink">
             {thread() === undefined ? props.t('newThread') : displayTitle(thread()?.title ?? '')}
           </h1>
@@ -811,25 +806,22 @@ export function ChatView(props: ChatViewProps) {
               {shortPath(currentWorkspace())}
             </span>
           </Show>
-          <span class="shrink-0 text-badge text-ink-3">
-            {props.t(permissionKey(thread()?.permissionMode ?? permissionMode()))}
-          </span>
           <span class="flex-1" />
           <Show when={thread()?.taskId}>
             {(taskId) => (
               <button
                 type="button"
-                class={`inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-control px-2 text-badge font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
+                class={`inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-control transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
                   panelOpen(taskId())
                     ? 'bg-accent-soft text-accent'
                     : 'text-ink-2 hover:bg-hover hover:text-ink'
                 }`}
                 aria-pressed={panelOpen(taskId()) ? 'true' : 'false'}
+                aria-label={props.t('chatTaskView')}
                 title={props.t('chatTaskView')}
                 onClick={() => inspector.toggleTask(taskId())}
               >
                 <Icon name="panelRight" size={14} />
-                <span class="max-[1100px]:hidden">{props.t('chatTaskView')}</span>
               </button>
             )}
           </Show>
@@ -842,7 +834,7 @@ export function ChatView(props: ChatViewProps) {
         </Show>
 
         <div
-          class="hx-fade-bottom flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pt-1 pb-7"
+          class="hx-mask-chat flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pt-1 pb-7"
           role="log"
           aria-live="polite"
           ref={(el) => {
@@ -1049,8 +1041,8 @@ export function ChatView(props: ChatViewProps) {
               </div>
             </Show>
             {/* 工作区不在输入框里选：新建走抽屉的「+」，已建会话用它自己的 worktree。 */}
-            {/* 一个输入壳（v9）：textarea + 控件行同属一块，不再分成三行。 */}
-            <div class="rounded-[16px] border border-line-strong bg-raised px-3 pt-3 pb-[9px] shadow-[0_1px_2px_rgb(18_21_26/5%),0_12px_28px_-14px_rgb(18_21_26/18%)] transition-[border-color,box-shadow] focus-within:border-[color-mix(in_oklab,var(--hx-accent)_45%,var(--hx-line-default))]">
+            {/* 一个输入壳（§12.6）：`control-surface` + 1px `control-ring`，只“浮起一档”。 */}
+            <div class="rounded-panel bg-field px-3 pt-3 pb-[9px] shadow-field ring-1 ring-field-ring transition-shadow focus-within:ring-2 focus-within:ring-ring/35">
               <textarea
                 id="chat-composer"
                 rows="2"
@@ -1069,13 +1061,14 @@ export function ChatView(props: ChatViewProps) {
                 }}
                 onKeyDown={submitOnEnter}
               />
-              <div class="flex items-center gap-1.5 pt-2">
-                {/* 权限：无边框的下拉（v9 控件行的降噪）。原生 select 保留语义与键盘。 */}
+              <div class="mt-2 flex h-[22px] items-center gap-1">
+                {/* 权限：可点触发器（盾 11 + 文案 + chevron），不是说明文字（§12.6）。
+                    原生 select 保留语义与键盘。 */}
                 <label
-                  class="relative inline-flex h-6 items-center gap-[5px] text-badge font-medium text-ink-3 transition-colors hover:text-ink focus-within:text-ink"
+                  class="relative inline-flex h-[22px] items-center gap-[5px] rounded-control px-1 text-badge font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-within:bg-hover focus-within:text-ink"
                   title={props.t('workspace')}
                 >
-                  <Icon name="shield" size={12} class="shrink-0" />
+                  <Icon name="shield" size={11} class="shrink-0" />
                   <select
                     id="chat-permission"
                     class="cursor-pointer appearance-none border-0 bg-transparent pr-4 text-badge font-medium text-ink-3 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
@@ -1102,21 +1095,21 @@ export function ChatView(props: ChatViewProps) {
                   </select>
                   <Icon
                     name="chevronDown"
-                    size={11}
+                    size={10}
                     class="pointer-events-none absolute right-0 shrink-0"
                   />
                 </label>
-                {/* 运行设置：只给图标（ADR 0029 §2.4）。
+                {/* 限制可用 Agent：只给一个漏斗图标（§12.6），点开是另一层弹框。
                     非默认时带一个小圆点，否则没人记得自己改过。 */}
                 <button
                   type="button"
-                  class="relative inline-flex size-6 items-center justify-center text-ink-3 transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:opacity-45"
+                  class="relative inline-flex size-6 items-center justify-center rounded-control text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:opacity-45"
                   title={props.t('runSettings')}
                   aria-label={props.t('runSettings')}
                   disabled={thread() === undefined}
                   onClick={() => setRunSettingsOpen(true)}
                 >
-                  <Icon name="settings" size={13} />
+                  <Icon name="funnel" size={12} />
                   <Show when={runSettingsDirty()}>
                     <span
                       class="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-ink-2"
@@ -1563,7 +1556,7 @@ function MessageRow(props: {
           <ClarificationCard message={props.message} t={props.t} onAnswer={props.onAnswer} />
         </Show>
         <Show when={props.message.kind === 'approval' && props.message.approvalId !== undefined}>
-          <div class="rounded-panel border border-line bg-canvas p-3">
+          <div class="rounded-panel bg-subtle p-3">
             <div class="flex items-center gap-2 text-meta font-medium text-warning">
               <Icon name="alert" size={14} />
               <span>{props.message.content}</span>
@@ -1582,7 +1575,7 @@ function MessageRow(props: {
           </div>
         </Show>
         <Show when={props.message.kind === 'task' && props.message.taskId !== undefined}>
-          <div class="rounded-panel border border-line bg-canvas p-3">
+          <div class="rounded-panel bg-subtle p-3">
             <div class="flex items-center gap-2 text-meta font-medium text-ink">
               <Icon name="tasks" size={14} />
               <span>{props.message.content}</span>
@@ -1796,7 +1789,7 @@ function AuthCard(props: {
   })
 
   return (
-    <div class="rounded-panel border border-line bg-canvas p-3">
+    <div class="rounded-panel bg-subtle p-3">
       <div class="flex items-center gap-2 text-meta font-medium text-warning">
         <Icon name="key" size={14} />
         <span>{props.t('chatAuthTitle')}</span>
@@ -1907,7 +1900,7 @@ function ClarificationCard(props: {
   }
 
   return (
-    <div class="mt-2 rounded-panel border border-line bg-canvas p-3">
+    <div class="mt-2 rounded-panel bg-subtle p-3">
       <div class="flex items-center gap-2 text-meta font-medium text-ink">
         <Icon name="message" size={14} />
         <span>{props.t('clarification')}</span>

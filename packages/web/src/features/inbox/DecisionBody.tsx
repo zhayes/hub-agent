@@ -1,5 +1,5 @@
 import { Show } from 'solid-js'
-import { Button } from '../../components/ui/Button'
+import { Icon } from '../../components/ui/Icon'
 import type { AttentionItem } from '../../shared/attention'
 import type { Translator } from '../../shared/i18n'
 
@@ -103,42 +103,47 @@ export function DecisionBody(props: DecisionBodyProps) {
         </Show>
       </dl>
 
-      <div class="mt-3.5 flex items-center gap-2">
-        <Show
-          when={item.kind === 'approval'}
-          fallback={
-            <Show when={item.taskId}>
-              {(taskId) => (
-                <a
-                  class="inline-flex h-8 shrink-0 items-center justify-center rounded-control bg-ink px-3 text-meta font-medium text-canvas transition-colors hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                  href={`/tasks/${taskId()}`}
-                >
-                  {props.t('openTask')}
-                </a>
-              )}
-            </Show>
-          }
-        >
-          <Button
-            variant="primary"
-            onClick={() => props.onApprove(item.approvalId ?? '')}
-            disabled={item.approvalId === undefined}
-          >
-            {allowLabel()}
-          </Button>
-          <Button
-            variant="ghost"
-            onClick={() => props.onReject(item.approvalId ?? '')}
-            disabled={item.approvalId === undefined}
-          >
-            {props.t('reject')}
-          </Button>
+      <div class="mt-3.5 flex items-center justify-end gap-1.5">
+        <Show when={item.kind !== 'approval' && item.taskId}>
+          {(taskId) => (
+            <a
+              class="inline-flex h-8 shrink-0 items-center justify-center rounded-control bg-ink px-3 text-meta font-medium text-canvas transition-colors hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              href={`/tasks/${taskId()}`}
+            >
+              {props.t('openTask')}
+            </a>
+          )}
         </Show>
-        <span class="flex-1" />
+
         <Show when={(props.remaining ?? 0) > 0}>
-          <span class="text-badge tabular-nums text-ink-3">
+          <span class="mr-auto text-badge tabular-nums text-ink-3">
             {props.t('approvalRemaining', { count: props.remaining ?? 0 })}
           </span>
+        </Show>
+
+        {/* 判决用图标（§12.4）：✓ 实心 ink 圆 = 批准，✕ 描边 = 拒绝，30px、gap 6、靠右。
+            aria-label + title 两样都要。 */}
+        <Show when={item.kind === 'approval'}>
+          <button
+            type="button"
+            class="grid size-[30px] shrink-0 place-items-center rounded-full bg-ink text-canvas transition-transform duration-150 ease-[var(--ease-out)] hover:opacity-90 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45"
+            aria-label={allowLabel()}
+            title={allowLabel()}
+            disabled={item.approvalId === undefined}
+            onClick={() => props.onApprove(item.approvalId ?? '')}
+          >
+            <Icon name="check" size={15} />
+          </button>
+          <button
+            type="button"
+            class="grid size-[30px] shrink-0 place-items-center rounded-full text-ink-2 ring-1 ring-line-strong transition-transform duration-150 ease-[var(--ease-out)] hover:bg-hover active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45"
+            aria-label={props.t('reject')}
+            title={props.t('reject')}
+            disabled={item.approvalId === undefined}
+            onClick={() => props.onReject(item.approvalId ?? '')}
+          >
+            <Icon name="x" size={15} />
+          </button>
         </Show>
       </div>
     </div>

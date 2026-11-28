@@ -187,10 +187,11 @@ test('route-based chat, tasks navigation, theme and language controls', async ({
   await expect(page).toHaveURL(/\/tasks$/)
   await expect(page.getByRole('heading', { name: 'Tasks' })).toBeVisible()
 
-  /* Theme and language live in Settings only. */
+  /* Theme and language live in Settings only. 设置是当前页上的弹框：URL 不变。 */
   await expect(page.getByRole('button', { name: /^Theme:/ })).toHaveCount(0)
-  await page.getByRole('link', { name: 'Settings' }).click()
-  await expect(page).toHaveURL(/\/settings$/)
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
+  await expect(page).toHaveURL(/\/tasks$/)
 
   const before = await page.locator('meta[name="color-scheme"]').getAttribute('content')
   await page.getByRole('button', { name: 'Dark' }).click()
@@ -201,9 +202,15 @@ test('route-based chat, tasks navigation, theme and language controls', async ({
   // The locale switch renames the controls; the shell must stay mounted and usable.
   await expect(page.getByRole('heading', { name: '设置' })).toBeVisible()
   await expect(page.getByRole('button', { name: '通用' })).toBeVisible()
+
+  /* 切分区不改路由：弹框在当前页上就地换内容，底层页面不重挂载。 */
+  await page.getByRole('button', { name: '模型' }).click()
+  await expect(page).toHaveURL(/\/tasks$/)
+  await page.getByRole('button', { name: '通用' }).click()
+  await expect(page).toHaveURL(/\/tasks$/)
 })
 
-test('attention control opens the decision queue and resolves in place', async ({ page }) => {
+test('a pending approval resolves in place from the run dock', async ({ page }) => {
   await page.unroute('**/api/v1/**')
   const pending = {
     id: 'ap1',
@@ -238,26 +245,22 @@ test('attention control opens the decision queue and resolves in place', async (
       return route.fulfill({ json: { ok: true, threads: [{ ...thread, messageCount: 2 }] } })
     if (path === '/api/v1/chat/threads/t1')
       return route.fulfill({ json: { ok: true, thread, messages } })
+    if (path === '/api/v1/chat/threads/t1/resume')
+      return route.fulfill({ json: { ok: true, thread, messages } })
     return route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } })
   })
 
+  /* 注意力不再占一个导航位（UI-SPEC §12.4）：判决就在这一次运行的 dock 里就地做。 */
   await page.goto('/chat/t1')
-  await expect(page.getByRole('button', { name: '2 waiting on you' })).toBeVisible()
-  await page.getByRole('button', { name: '2 waiting on you' }).click()
+  const dock = page.getByRole('region', { name: 'Run status' })
+  await expect(dock.getByRole('heading', { name: 'Push the fix to origin' })).toBeVisible()
+  await expect(dock.getByText('git push origin fix/auth-redirect-loop')).toBeVisible()
+  await expect(dock.getByText(/Approving resumes the same execution/)).toBeVisible()
 
-  const sheet = page.getByRole('dialog', { name: 'Waiting on you' })
-  await expect(sheet).toBeVisible()
-  /* 五个问题里的四问（是什么/在哪/为什么/后果）都要在卡上。 */
-  await expect(sheet.getByRole('heading', { name: 'Push the fix to origin' })).toBeVisible()
-  await expect(sheet.getByText('git push origin fix/auth-redirect-loop')).toBeVisible()
-  await expect(sheet.getByText(/Approving resumes the same execution/)).toBeVisible()
-  await expect(sheet.getByText('1 more')).toBeVisible()
-
-  await sheet.getByRole('button', { name: 'Approve' }).click()
+  await dock.getByRole('button', { name: 'Approve' }).click()
   await expect.poll(() => decided).toEqual(['ap1'])
-  /* 处理完一条，下一条接上，剩余数不再显示。 */
-  await expect(sheet.getByRole('heading', { name: 'Run the acceptance suite' })).toBeVisible()
-  await expect(sheet.getByText('1 more')).toHaveCount(0)
+  /* 下一条待批接着出现在同一个 dock，不需要离开对话。 */
+  await expect(dock.getByRole('heading', { name: 'Run the acceptance suite' })).toBeVisible()
 })
 
 test('task evidence opens in the run detail pane, not in the header', async ({ page }) => {
@@ -304,7 +307,9 @@ test('task evidence opens in the run detail pane, not in the header', async ({ p
   await expect(panel).toBeVisible()
   await expect(panel.getByRole('heading', { name: 'Fix login redirect loop', level: 2 })).toBeVisible()
 
-  await panel.getByRole('button', { name: 'Close details' }).click()
+  /* 右栏没有关闭图标（UI-SPEC §12.4）：收起靠页头右侧那颗面板开关。 */
+  await page.getByRole('button', { name: 'Task progress' }).click()
+  await expect(panel).toBeHidden()
   await expect(
     page.getByRole('textbox', { name: 'Ask anything, or describe the work…' }),
   ).toBeVisible()
@@ -598,8 +603,9 @@ test('registry scans the built-in catalog and adopts an agent', async ({ page })
   })
 
   await page.goto('/registry')
-  /* `/registry` 是旧地址：会 replace 到设置里的「Agent 接入」一节。 */
-  await expect(page).toHaveURL(/\/settings\/agents$/)
+  /* `/registry` 只是深链别名：直接打开“Agent 接入”弹框，再 replace 回当前页（这里是 /chat）。 */
+  await expect(page).toHaveURL(/\/chat$/)
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Connect' })).toBeVisible()
   await expect(page.getByText('DSH')).toBeVisible()

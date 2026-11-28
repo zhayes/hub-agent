@@ -8,6 +8,7 @@ import Check from '@lucide/solid/icons/check'
 import ChevronDown from '@lucide/solid/icons/chevron-down'
 import ChevronLeft from '@lucide/solid/icons/chevron-left'
 import ChevronRight from '@lucide/solid/icons/chevron-right'
+import ChevronsLeft from '@lucide/solid/icons/chevrons-left'
 import ClipboardCheck from '@lucide/solid/icons/clipboard-check'
 import Clock from '@lucide/solid/icons/clock'
 import Copy from '@lucide/solid/icons/copy'
@@ -17,6 +18,7 @@ import Eye from '@lucide/solid/icons/eye'
 import EyeOff from '@lucide/solid/icons/eye-off'
 import FileCode from '@lucide/solid/icons/file-code'
 import Folder from '@lucide/solid/icons/folder'
+import Funnel from '@lucide/solid/icons/funnel'
 import Globe from '@lucide/solid/icons/globe'
 import KeyRound from '@lucide/solid/icons/key-round'
 import ListTodo from '@lucide/solid/icons/list-todo'
@@ -62,6 +64,7 @@ export type IconName =
   | 'chevronDown'
   | 'chevronLeft'
   | 'chevronRight'
+  | 'chevronsLeft'
   | 'clock'
   | 'copy'
   | 'edit'
@@ -70,6 +73,7 @@ export type IconName =
   | 'eyeOff'
   | 'file'
   | 'folder'
+  | 'funnel'
   | 'globe'
   | 'key'
   | 'message'
@@ -104,6 +108,7 @@ const icons: Record<IconName, LucideIcon> = {
   chevronDown: ChevronDown,
   chevronLeft: ChevronLeft,
   chevronRight: ChevronRight,
+  chevronsLeft: ChevronsLeft,
   clock: Clock,
   copy: Copy,
   edit: Pencil,
@@ -112,6 +117,7 @@ const icons: Record<IconName, LucideIcon> = {
   eyeOff: EyeOff,
   file: FileCode,
   folder: Folder,
+  funnel: Funnel,
   globe: Globe,
   key: KeyRound,
   message: MessageSquare,
