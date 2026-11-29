@@ -7,7 +7,7 @@ import { createSignal } from 'solid-js'
  * 底层页面（对话、任务、Agent 现场）原样留在后面。`/settings` 与 `/settings/:section`
  * 只作为深链别名：打开弹框后 replace 回上一个真实页面（见 routes/SettingsRoute）。
  */
-export type SettingsSection = 'general' | 'model' | 'agents'
+export type SettingsSection = 'general' | 'model' | 'agents' | 'connections'
 
 const [open, setOpen] = createSignal(false)
 const [section, setSection] = createSignal<SettingsSection>('general')

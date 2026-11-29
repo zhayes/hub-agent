@@ -7,6 +7,7 @@ import type { Db } from '../storage/db'
 import { enqueueDecisionPoint } from './decision-queue'
 import type { RemoteArtifactForm } from './remote-artifact'
 import type { ConnectRemote, ResolvePeerEndpoint } from './remote-dispatch'
+import { DEFAULT_REMOTE_TASK_TIMEOUT_MS } from './remote-dispatch'
 import {
   ensureRemoteExecution,
   type RemoteSettlementArtifact,
@@ -31,6 +32,8 @@ export interface ReconcileRemotesOptions {
   now?: Date
   limit?: number
   staleAfterMs?: number
+  /** 远端任务截止时间（毫秒）；旧行 `deadline_at` 为空时按 `created_at + 默认值` 计算。 */
+  remoteTaskTimeoutMs?: number
   /**
    * 本地验收钩子（会做 I/O：应用 patch、跑命令），因此**在事务外**执行。
    * 不传 → 远端完成一律 `manual_required`（fail-closed）。
@@ -50,6 +53,8 @@ export interface ReconcileReport {
   terminal: string[]
   /** 远端已无此任务、被关单的关联。 */
   closed: string[]
+  /** 超过截止时间、被收口为 `unknown` 的关联。 */
+  timedOut: string[]
   failed: Array<{ id: string; error: string }>
 }
 
@@ -79,10 +84,33 @@ export async function reconcileRemoteTasks(
     ...(options.limit === undefined ? {} : { limit: options.limit }),
   })
 
-  const report: ReconcileReport = { polled: [], terminal: [], closed: [], failed: [] }
+  const report: ReconcileReport = { polled: [], terminal: [], closed: [], timedOut: [], failed: [] }
   const clients = new Map<string, RemoteAgentClient>()
+  const timeoutMs = options.remoteTaskTimeoutMs ?? DEFAULT_REMOTE_TASK_TIMEOUT_MS
+  const nowIso = now.toISOString()
 
   for (const ref of refs) {
+    /* 截止时间先于一切：过期就不再联系对端，也不重发（PRD §7.6.4）。 */
+    const deadline = ref.deadlineAt ?? fallbackDeadline(ref, timeoutMs)
+    if (deadline !== undefined && deadline <= nowIso) {
+      try {
+        options.db.transaction(() => {
+          closeRemoteTask(options.db, { id: ref.id, observedState: 'unknown', now })
+          settleRemoteExecution(options.db, { ref, observed: 'unknown', now })
+          enqueueDecisionPoint(options.db, {
+            goalId: ref.goalId,
+            reason: 'remote_timeout',
+            dedupeKey: `remote:${ref.id}:timeout`,
+            payload: refPayload(ref, 'unknown'),
+          })
+        })()
+        report.timedOut.push(ref.id)
+      } catch (error) {
+        report.failed.push({ id: ref.id, error: messageOf(error) })
+      }
+      continue
+    }
+
     const endpoint = options.resolvePeer(ref.peerId)
     if (endpoint === undefined) {
       report.failed.push({ id: ref.id, error: `未配置的 peer：${ref.peerId}` })
@@ -268,4 +296,11 @@ function refPayload(ref: RemoteTaskRef, observedState: string): Record<string, u
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** 旧行没有 `deadline_at`：按 `created_at + 默认超时` 推算，**不重发**。 */
+function fallbackDeadline(ref: RemoteTaskRef, timeoutMs: number): string | undefined {
+  const created = new Date(ref.createdAt)
+  if (Number.isNaN(created.getTime())) return undefined
+  return new Date(created.getTime() + timeoutMs).toISOString()
 }

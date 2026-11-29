@@ -534,3 +534,158 @@ export interface AgentPresenceResponse {
   asOf: string
   agents: AgentPresence[]
 }
+
+/* --- Cross-machine connections (PLAN-A2A-CONNECTIONS §5.3) ------------------ */
+
+export type A2aRemoteStatus =
+  | 'unknown'
+  | 'ok'
+  | 'auth_required'
+  | 'untrusted'
+  | 'version'
+  | 'unreachable'
+  | 'disabled'
+
+/** 与后端 `A2aRemoteView` 同构；**没有 token 字段**。 */
+export interface A2aRemote {
+  id: string
+  displayName: string
+  url: string
+  source: 'ui' | 'config'
+  enabled: boolean
+  trustMode: 'system' | 'pinned'
+  certFingerprint: string
+  status: A2aRemoteStatus
+  lastCheckedAt?: string
+  lastOkAt?: string
+  lastError?: string
+  cardName?: string
+  cardVersion?: string
+}
+
+export interface A2aProbeTls {
+  systemTrusted: boolean
+  fingerprint: string
+  subject: string
+  issuer: string
+  validTo?: string
+  chainPem?: string
+}
+
+export interface A2aProbeCard {
+  name: string
+  description?: string
+  version?: string
+  streaming: boolean
+  protocolVersion: string
+  protocolBinding: string
+  skillCount: number
+}
+
+export interface A2aProbeResult {
+  ok: boolean
+  address: string
+  url: string
+  tls?: A2aProbeTls
+  card?: A2aProbeCard
+  error?: { code: string; message: string }
+}
+
+export interface A2aCertificate {
+  subject?: string
+  validTo?: string
+  fingerprint: string
+}
+
+export interface A2aListenerStatus {
+  running: boolean
+  enabled: boolean
+  url?: string
+  host?: string
+  port?: number
+  tls: { configured: boolean; requireClientCert: boolean; certificate?: A2aCertificate }
+  authorizedPeers: number
+  lastError?: string
+}
+
+export interface A2aPeer {
+  id: string
+  displayName: string
+  status: 'trusted' | 'revoked'
+  createdAt: string
+  revokedAt?: string
+  certFingerprint?: string
+  lastSeenAt?: string
+}
+
+export interface A2aInboundSettings {
+  agentName: string
+  repoRoot: string
+  commands: string[]
+}
+
+export interface A2aCheckResult {
+  ok: boolean
+  status: A2aRemoteStatus
+  error?: { code: string; message: string }
+  durationMs: number
+}
+
+export const a2aApi = {
+  status: () => request<{ ok: boolean; status: A2aListenerStatus }>('/api/v1/a2a/status'),
+  startListener: () =>
+    request<{ ok: boolean; status: A2aListenerStatus }>('/api/v1/a2a/listener/start', {
+      method: 'POST',
+    }),
+  stopListener: () =>
+    request<{ ok: boolean; status: A2aListenerStatus }>('/api/v1/a2a/listener/stop', {
+      method: 'POST',
+    }),
+  remotes: () => request<{ ok: boolean; remotes: A2aRemote[] }>('/api/v1/a2a/remotes'),
+  probe: (address: string) =>
+    request<{ ok: boolean; probe: A2aProbeResult }>('/api/v1/a2a/remotes/probe', {
+      method: 'POST',
+      body: JSON.stringify({ address }),
+    }),
+  addRemote: (input: {
+    displayName?: string
+    address: string
+    token: string
+    fingerprint?: string
+  }) =>
+    request<{ ok: boolean; remote: A2aRemote }>('/api/v1/a2a/remotes', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  patchRemote: (id: string, patch: { displayName?: string; enabled?: boolean }) =>
+    request<{ ok: boolean; remote: A2aRemote }>(`/api/v1/a2a/remotes/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  removeRemote: (id: string) =>
+    request<{ ok: boolean; remotes: A2aRemote[] }>(`/api/v1/a2a/remotes/${id}`, {
+      method: 'DELETE',
+    }),
+  checkRemote: (id: string) =>
+    request<{ ok: boolean; result: A2aCheckResult; remotes: A2aRemote[] }>(
+      `/api/v1/a2a/remotes/${id}/check`,
+      { method: 'POST' },
+    ),
+  peers: () => request<{ ok: boolean; peers: A2aPeer[] }>('/api/v1/a2a/peers'),
+  createPeer: (displayName: string) =>
+    request<{ ok: boolean; peer: A2aPeer; token: string }>('/api/v1/a2a/peers', {
+      method: 'POST',
+      body: JSON.stringify({ displayName }),
+    }),
+  revokePeer: (id: string) =>
+    request<{ ok: boolean; peers: A2aPeer[] }>(`/api/v1/a2a/peers/${id}`, {
+      method: 'DELETE',
+    }),
+  inboundSettings: () =>
+    request<{ ok: boolean; settings: A2aInboundSettings }>('/api/v1/a2a/inbound-settings'),
+  saveInboundSettings: (input: A2aInboundSettings) =>
+    request<{ ok: boolean; settings: A2aInboundSettings }>('/api/v1/a2a/inbound-settings', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+}

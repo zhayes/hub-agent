@@ -1,12 +1,13 @@
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import type { Server } from 'node:http'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
 import { AgentHost } from '../../agent-host/agent-host'
+import { createRemoteRegistry } from '../../runtime/a2a-connections'
+import { createA2aListener } from '../../runtime/a2a-listener'
 import { createChatService } from '../../runtime/chat/chat-service'
 import { type RecoveryReport, scanRecovery } from '../../runtime/recovery/scan'
-import { loadRemotePeers } from '../../runtime/remote-endpoints'
 import type { ReconcileRemotesOptions } from '../../runtime/remote-reconcile'
 import { createRemoteVerifier } from '../../runtime/remote-verify'
 import { createLocalAcpExecutor } from '../../runtime/scheduler/local-executor'
@@ -59,6 +60,8 @@ export interface StartHubOptions {
     port?: number
     host?: string
     publicUrl?: string
+    /** 对外显示的机器名（Agent Card）。 */
+    displayName?: string
     peers?: Array<{ displayName: string; token: string; certFingerprint?: string }>
     /**
      * TLS / mTLS 配置。**非回环 host 必填**，否则 A2A 面拒绝启动（ADR 0026）。
@@ -150,19 +153,30 @@ export async function startHub(options: StartHubOptions): Promise<HubHandle> {
   const webBuilt = existsSync(webIndex)
   const webBuiltAt = webBuilt ? statSync(webIndex).mtime.toISOString() : undefined
   const provider = createSrtProvider()
-  /* 出站对端：证书文件启动时一次性读取，缺失即启动失败（fail-fast）。 */
-  const remote =
-    a2aConfig.remotePeers.length === 0 ? undefined : loadRemotePeers(a2aConfig.remotePeers)
-  const remoteHost: AgentHost | undefined =
-    remote === undefined ? undefined : new AgentHost({ provider })
+  /* 出站对端：**数据库为准**，config.remotePeers 只补数据库里没有的 id（兼容旧配置）。 */
+  const registry = createRemoteRegistry({ db, configEntries: a2aConfig.remotePeers })
+  /* getter：每次 Brain 回合都拿最新快照，网页新增的对端立即可见。 */
+  const remote = {
+    get peers() {
+      return registry.peers()
+    },
+    resolvePeer: registry.resolvePeer,
+    timeoutMs: a2aConfig.remoteTaskTimeoutMs,
+  }
+  const remoteHost = new AgentHost({ provider })
+  /* 监听面：证书/端口仍来自配置，开关可来自网页（持久化在库）。 */
+  const listener = createA2aListener({
+    db,
+    provider,
+    version: options.version,
+    config: a2aConfig,
+  })
   const chat = createChatService({
     db,
     provider,
     clientVersion: options.version,
     worktree: options.worktree ?? process.cwd(),
-    ...(remote === undefined
-      ? {}
-      : { remote: { peers: remote.peers, resolvePeer: remote.resolvePeer } }),
+    remote,
   })
   const app = createHttpApp({
     db,
@@ -173,6 +187,7 @@ export async function startHub(options: StartHubOptions): Promise<HubHandle> {
     provider,
     home,
     modelDir: resolvePiAgentDir(),
+    a2a: { db, listener, registry },
   })
 
   const basePort =
@@ -207,34 +222,53 @@ export async function startHub(options: StartHubOptions): Promise<HubHandle> {
   const keepAlive = setInterval(() => undefined, 60_000)
   keepAlive.unref?.()
 
-  /* A2A 入站面：默认关；显式开启后是**独立监听器 + 独立鉴权**（ADR 0026）。
-     开启失败就不启动 daemon——运营者明确要求了它，静默降级比启动失败更危险。
-     测试可以显式传 `options.a2a` 覆盖配置，生产走配置文件。 */
-  const a2aOptions = options.a2a ?? (a2aConfig.enabled ? a2aFromConfig(a2aConfig) : undefined)
+  /* A2A 入站面：**独立监听器 + 独立鉴权**（ADR 0026）。
+     两条路径：
+     - 嵌入式/测试传 `options.a2a`：直接起（保留原行为）；
+     - 其余：由 `a2a_listener_settings` / 配置决定，网页可启停。
+     启动失败就停下整个 daemon——运营者要求了它，静默降级比启动失败更危险。 */
+  const legacyA2a = options.a2a
   let a2a: A2aServerHandle | undefined
-  if (a2aOptions?.enabled === true) {
+  /* 启动失败时的回滚：不留下半开的监听器/数据库/锁。 */
+  const shutdownFailedStart = async (): Promise<void> => {
+    clearInterval(keepAlive)
+    await new Promise<void>((resolve) => listening?.server.close(() => resolve()))
+    await provider.dispose().catch(() => undefined)
+    db.close()
+    await lock.release()
+  }
+  if (legacyA2a?.enabled === true) {
     try {
       a2a = await startA2aServer({
         db,
         provider,
         version: options.version,
         worktree: options.worktree ?? process.cwd(),
-        ...(a2aOptions.port === undefined ? {} : { port: a2aOptions.port }),
-        ...(a2aOptions.host === undefined ? {} : { host: a2aOptions.host }),
-        ...(a2aOptions.publicUrl === undefined ? {} : { publicUrl: a2aOptions.publicUrl }),
-        ...(a2aOptions.peers === undefined ? {} : { peers: a2aOptions.peers }),
-        ...(a2aOptions.tls === undefined ? {} : { tls: a2aOptions.tls }),
+        ...(legacyA2a.port === undefined ? {} : { port: legacyA2a.port }),
+        ...(legacyA2a.host === undefined ? {} : { host: legacyA2a.host }),
+        ...(legacyA2a.publicUrl === undefined ? {} : { publicUrl: legacyA2a.publicUrl }),
+        ...(legacyA2a.displayName === undefined ? {} : { displayName: legacyA2a.displayName }),
+        ...(legacyA2a.peers === undefined ? {} : { peers: legacyA2a.peers }),
+        ...(legacyA2a.tls === undefined ? {} : { tls: legacyA2a.tls }),
       })
     } catch (error) {
-      clearInterval(keepAlive)
-      await new Promise<void>((resolve) => listening?.server.close(() => resolve()))
-      await provider.dispose().catch(() => undefined)
-      db.close()
-      await lock.release()
+      await shutdownFailedStart()
       throw new HubError(
         'CONFIG_INVALID',
         `A2A 入站面启动失败：${error instanceof Error ? error.message : String(error)}`,
       )
+    }
+  } else {
+    try {
+      await listener.startIfEnabled()
+    } catch (error) {
+      await shutdownFailedStart()
+      throw error instanceof HubError
+        ? error
+        : new HubError(
+            'A2A_LISTENER_FAILED',
+            `A2A 入站面启动失败：${error instanceof Error ? error.message : String(error)}`,
+          )
     }
   }
 
@@ -242,16 +276,14 @@ export async function startHub(options: StartHubOptions): Promise<HubHandle> {
      首轮异步启动，不拖延监听；单次失败只记不抛，不能把 daemon 带下去。
      关闭时要等在途 tick 收尾——否则它可能在 db 关掉之后才回来。 */
   const localExecutor = createLocalAcpExecutor({ db, provider })
-  /* 远端对账：只有配了出站对端才启用；验收器带 AgentHost（因此经 SandboxProvider）。 */
-  const reconcile =
-    remote === undefined || remoteHost === undefined
-      ? undefined
-      : {
-          resolvePeer: remote.resolvePeer,
-          verify: remoteVerifyHook({
-            verifier: createRemoteVerifier({ db, host: remoteHost }),
-          }),
-        }
+  /* 远端对账：注册表读库，所以即使启动时没有对端，运行中新增的也能对账。 */
+  const reconcile = {
+    resolvePeer: registry.resolvePeer,
+    remoteTaskTimeoutMs: a2aConfig.remoteTaskTimeoutMs,
+    verify: remoteVerifyHook({
+      verifier: createRemoteVerifier({ db, host: remoteHost }),
+    }),
+  }
   let closing = false
   let inFlight: Promise<void> | undefined
   const tick = async (): Promise<void> => {
@@ -259,7 +291,7 @@ export async function startHub(options: StartHubOptions): Promise<HubHandle> {
     try {
       await runSchedulerTick(db, {
         createExecutor: () => localExecutor,
-        ...(reconcile === undefined ? {} : { reconcile }),
+        reconcile,
       })
     } catch {
       // 调度失败留给下一轮重试；持久化状态本身是完整的。
@@ -290,12 +322,28 @@ export async function startHub(options: StartHubOptions): Promise<HubHandle> {
     /* 等在途 tick 结束：它可能正在写库，不能让 db 先关。 */
     await inFlight?.catch(() => undefined)
     await a2a?.close().catch(() => undefined)
+    /* 关闭监听器，但**不改持久化开关**：daemon 退出不等于用户关掉了跨机接入。 */
+    await listener
+      .current()
+      ?.close()
+      .catch(() => undefined)
     await new Promise<void>((resolve) => listening?.server.close(() => resolve()))
-    await remoteHost?.dispose().catch(() => undefined)
+    await remoteHost.dispose().catch(() => undefined)
     await provider.dispose().catch(() => undefined)
     db.close()
     await lock.release()
   }
+
+  const listenerStatus = listener.status()
+  const a2aInfo =
+    a2a !== undefined
+      ? { url: a2a.url, port: a2a.port, host: a2a.host }
+      : listenerStatus.running &&
+          listenerStatus.url !== undefined &&
+          listenerStatus.port !== undefined &&
+          listenerStatus.host !== undefined
+        ? { url: listenerStatus.url, port: listenerStatus.port, host: listenerStatus.host }
+        : undefined
 
   return {
     url: `http://127.0.0.1:${listening.port}`,
@@ -307,59 +355,8 @@ export async function startHub(options: StartHubOptions): Promise<HubHandle> {
     webBuilt,
     webDist,
     ...(webBuiltAt === undefined ? {} : { webBuiltAt }),
-    ...(a2a === undefined ? {} : { a2a: { url: a2a.url, port: a2a.port, host: a2a.host } }),
+    ...(a2aInfo === undefined ? {} : { a2a: a2aInfo }),
     close,
-  }
-}
-
-/**
- * 配置里的 a2a 段 → 监听面参数（证书从文件读）。
- *
- * 只在这里做一次读取：文件缺失时启动失败，与“开启失败就不启动 daemon”一致。
- */
-function a2aFromConfig(config: {
-  port?: number | undefined
-  host?: string | undefined
-  publicUrl?: string | undefined
-  peers: ReadonlyArray<{ displayName: string; token: string; certFingerprint?: string }>
-  tls?:
-    | {
-        keyFile: string
-        certFile: string
-        caFile?: string | undefined
-        requireClientCert?: boolean | undefined
-      }
-    | undefined
-}): NonNullable<StartHubOptions['a2a']> {
-  return {
-    enabled: true,
-    ...(config.port === undefined ? {} : { port: config.port }),
-    ...(config.host === undefined ? {} : { host: config.host }),
-    ...(config.publicUrl === undefined ? {} : { publicUrl: config.publicUrl }),
-    peers: [...config.peers],
-    ...(config.tls === undefined
-      ? {}
-      : {
-          tls: {
-            key: readTlsFile(config.tls.keyFile, 'a2a.tls.keyFile'),
-            cert: readTlsFile(config.tls.certFile, 'a2a.tls.certFile'),
-            ...(config.tls.caFile === undefined
-              ? {}
-              : { ca: readTlsFile(config.tls.caFile, 'a2a.tls.caFile') }),
-            ...(config.tls.requireClientCert === true ? { requireClientCert: true } : {}),
-          },
-        }),
-  }
-}
-
-function readTlsFile(path: string, key: string): Buffer {
-  try {
-    return readFileSync(path)
-  } catch (error) {
-    throw new HubError('CONFIG_INVALID', `${key} 读不到：${path}`, {
-      path,
-      message: error instanceof Error ? error.message : String(error),
-    })
   }
 }
 

@@ -215,6 +215,6 @@ describe('远端任务对账', () => {
     })
 
     expect(called).toBe(0)
-    expect(report).toEqual({ polled: [], terminal: [], closed: [], failed: [] })
+    expect(report).toEqual({ polled: [], terminal: [], closed: [], timedOut: [], failed: [] })
   })
 })

@@ -613,6 +613,8 @@ interfaces/a2a（组合根）→ 创建 adapter 的编解码器
 
 ### A2A 剩余待办（按优先级，2026-11-27 盘点）
 
+控制台连接管理（列表 / 添加 / 监听 / 接收设置）与入站执行修正已单独成文：[PLAN-A2A-CONNECTIONS.md](PLAN-A2A-CONNECTIONS.md)。下表 P1 的「Web 接受/拒绝按钮」落在该计划的 P3；CLI `peer add` 仍是本表 P1。
+
 已完成的主链路（不在下表）：mTLS 前置、Brain 选远程目标、远端结果→本地 Execution、交付物 manifest + 应用/验收、配置驱动 daemon、人工验收（HTTP + 澄清答案）。
 
 | 优先级 | 待办 | 现状 / 为什么现在是这个状态 | 完成判据 |

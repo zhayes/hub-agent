@@ -37,6 +37,12 @@ export const ConfigSchema = z.object({
     .object({
       /** 默认关闭；启用后是独立端口 + 独立鉴权。 */
       enabled: z.boolean().default(false),
+      /** 对外显示的机器名（Agent Card）；缺省用 os.hostname()。 */
+      displayName: z.string().min(1).optional(),
+      /** 远端任务截止时间（毫秒）；默认 2h（PLAN-A2A-CONNECTIONS §4.9）。 */
+      remoteTaskTimeoutMs: z.number().int().positive().default(7_200_000),
+      /** 入站并发上限；超限直接 A2A_BUSY，不排队。 */
+      maxInboundConcurrency: z.number().int().min(1).default(2),
       /** 0 = 由系统分配（测试/临时环境用）。 */
       port: z.number().int().min(0).max(65535).optional(),
       host: z.string().min(1).optional(),

@@ -1,18 +1,20 @@
 import type { Server } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
+import { hostname } from 'node:os'
 import type { AgentCard } from '@a2a-js/sdk'
 import { DefaultRequestHandler } from '@a2a-js/sdk/server'
 import { serve } from '@hono/node-server'
 import { buildAgentCard } from '../../adapters/a2a/card'
 import { createSqliteTaskStore } from '../../adapters/a2a/task-store'
-import type { VerificationCheck } from '../../domain/entities'
 import { createA2aExecutor, type InboundTaskRunner } from '../../runtime/a2a-executor'
 import {
   bearerOf,
   ensurePeer,
+  touchPeer,
   verifyPeerCertificate,
   verifyPeerToken,
 } from '../../runtime/a2a-peers'
+import { failInterruptedA2aTasks } from '../../runtime/a2a-recovery'
 import { createInboundTaskRunner } from '../../runtime/a2a-runner'
 import type { SandboxProvider } from '../../sandbox/types'
 import { HubError } from '../../shared/errors'
@@ -38,7 +40,15 @@ export interface A2aServerOptions {
   db: Db
   provider: SandboxProvider
   version: string
-  worktree: string
+  /**
+   * 兼容旧调用；入站任务一律用「接收设置」里的仓库目录建 worktree，
+   * 不再用 daemon 的启动目录（PLAN-A2A-CONNECTIONS §4.8）。
+   */
+  worktree?: string
+  /** 对外显示的机器名（写入 Agent Card）；缺省 `os.hostname()`。 */
+  displayName?: string
+  /** 入站并发上限；缺省 2。 */
+  maxInboundConcurrency?: number
   /** 默认 127.0.0.1。绑定非回环必须显式传，且应由 ADR 0026 的启用流程确认。 */
   host?: string
   /** 0 = 系统分配；默认 7789。 */
@@ -52,7 +62,6 @@ export interface A2aServerOptions {
    * 需要 mTLS 时同时给 `ca` 与 `requireClientCert: true`。
    */
   tls?: A2aTlsOptions
-  checks?: readonly VerificationCheck[]
   /** 覆盖入站执行器（嵌入或测试用）；缺省用 `createInboundTaskRunner`。 */
   runner?: InboundTaskRunner
 }
@@ -65,6 +74,12 @@ export interface A2aServerHandle {
 }
 
 const DEFAULT_A2A_PORT = 7789
+
+/** 卡片名字：配置里给了就用，否则用机器名——列表里不能每台都叫 HubAgent。 */
+function defaultDisplayName(): string {
+  const name = hostname().trim()
+  return name === '' ? 'HubAgent' : name
+}
 
 /**
  * A2A 入站服务（独立端口，默认回环）。
@@ -93,10 +108,13 @@ export async function startA2aServer(options: A2aServerOptions): Promise<A2aServ
     ensurePeer(options.db, peer)
   }
 
+  /* 上一个进程没跑完的入站任务必须收敛，否则对端会永远看到 WORKING。 */
+  failInterruptedA2aTasks(options.db)
+
   /* 端口为 0 时监听前拿不到真实端口，所以先建卡、监听后再回填 URL。 */
   const scheme = options.tls === undefined ? 'http' : 'https'
   const card: AgentCard = buildAgentCard({
-    name: 'HubAgent',
+    name: options.displayName ?? defaultDisplayName(),
     description: '本地优先的多 Agent 编排器（A2A 入站面）',
     version: options.version,
     url: options.publicUrl ?? `${scheme}://${host}:${port}/a2a`,
@@ -108,8 +126,9 @@ export async function startA2aServer(options: A2aServerOptions): Promise<A2aServ
     createInboundTaskRunner({
       db: options.db,
       provider: options.provider,
-      worktree: options.worktree,
-      ...(options.checks === undefined ? {} : { checks: options.checks }),
+      ...(options.maxInboundConcurrency === undefined
+        ? {}
+        : { maxConcurrency: options.maxInboundConcurrency }),
     })
 
   const handler = new DefaultRequestHandler(
@@ -124,13 +143,16 @@ export async function startA2aServer(options: A2aServerOptions): Promise<A2aServ
     identify: ({ authorization, certificateFingerprint }) => {
       /* mTLS 模式：只认客户端证书，绝不回退到 token（防降级）。 */
       if (requireCertificate) {
-        return certificateFingerprint === undefined
-          ? undefined
-          : verifyPeerCertificate(options.db, certificateFingerprint)
+        if (certificateFingerprint === undefined) return undefined
+        const peerId = verifyPeerCertificate(options.db, certificateFingerprint)
+        if (peerId !== undefined) touchPeer(options.db, peerId)
+        return peerId
       }
       /* token 模式（A2 现状）：mTLS 关闭时才看 Authorization。 */
       const token = bearerOf(authorization)
-      return token === undefined ? undefined : verifyPeerToken(options.db, token)
+      const peerId = token === undefined ? undefined : verifyPeerToken(options.db, token)
+      if (peerId !== undefined) touchPeer(options.db, peerId)
+      return peerId
     },
   })
 

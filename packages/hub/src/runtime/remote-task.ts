@@ -32,6 +32,8 @@ export interface RemoteTaskRef {
   lastSeenAt: string
   /** 非空表示已停止对账（远端已无此任务或本地已放弃）；不代表成功。 */
   closedAt?: string
+  /** 远端任务的截止时间（提交时写入）；超时即收口为 `unknown`，不重发。 */
+  deadlineAt?: string
 }
 
 interface RemoteTaskRefRow {
@@ -50,6 +52,7 @@ interface RemoteTaskRefRow {
   created_at: string
   last_seen_at: string
   closed_at: string | null
+  deadline_at: string | null
 }
 
 function toRef(row: RemoteTaskRefRow): RemoteTaskRef {
@@ -69,6 +72,7 @@ function toRef(row: RemoteTaskRefRow): RemoteTaskRef {
     createdAt: row.created_at,
     lastSeenAt: row.last_seen_at,
     ...(row.closed_at === null ? {} : { closedAt: row.closed_at }),
+    ...(row.deadline_at === null ? {} : { deadlineAt: row.deadline_at }),
   }
 }
 
@@ -83,6 +87,8 @@ export interface RememberRemoteTaskInput {
   messageId: string
   observedState: RemoteObservedState
   eventCursor?: string
+  /** 提交时的远端截止时间；缺省不写（旧行/测试）。 */
+  deadlineAt?: string
   now?: Date
 }
 
@@ -105,10 +111,10 @@ export function rememberRemoteTask(
     .prepare(
       `INSERT OR IGNORE INTO remote_task_refs (
          id, goal_id, task_id, subtask_id, peer_id, idempotency_key, remote_task_id,
-         context_id, message_id, observed_state, event_cursor, created_at, last_seen_at
+         context_id, message_id, observed_state, event_cursor, created_at, last_seen_at, deadline_at
        ) VALUES (
          @id, @goalId, @taskId, @subtaskId, @peerId, @idempotencyKey, @remoteTaskId,
-         @contextId, @messageId, @observedState, @eventCursor, @createdAt, @lastSeenAt
+         @contextId, @messageId, @observedState, @eventCursor, @createdAt, @lastSeenAt, @deadlineAt
        )`,
     )
     .run({
@@ -125,6 +131,7 @@ export function rememberRemoteTask(
       eventCursor: input.eventCursor ?? null,
       createdAt: now,
       lastSeenAt: now,
+      deadlineAt: input.deadlineAt ?? null,
     })
 
   const byKey = findRemoteTaskByIdempotencyKey(db, input.idempotencyKey)

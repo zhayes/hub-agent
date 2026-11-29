@@ -40,6 +40,7 @@ import {
 import { listEventsSince } from '../../storage/queries/events'
 import { getTaskEvidence } from '../../storage/queries/evidence'
 import { listTasks } from '../../storage/queries/tasks'
+import { type A2aHttpDeps, mountA2aRoutes } from './a2a'
 
 export interface HttpAppOptions {
   db: Db
@@ -60,6 +61,8 @@ export interface HttpAppOptions {
    * 注意：它**不接受路径参数**，只能返回用户在系统框里选的目录。
    */
   pickDirectory?: (options?: { prompt?: string }) => Promise<PickDirectoryOutcome>
+  /** 跨机连接端点；不传时相关路由不存在（测试与嵌入场景）。 */
+  a2a?: A2aHttpDeps
 }
 
 export function createHttpApp(options: HttpAppOptions): Hono {
@@ -752,6 +755,8 @@ export function createHttpApp(options: HttpAppOptions): Hono {
       },
     })
   })
+
+  if (options.a2a !== undefined) mountA2aRoutes(app, options.a2a)
 
   if (options.webDist !== undefined) {
     const root = resolve(options.webDist)

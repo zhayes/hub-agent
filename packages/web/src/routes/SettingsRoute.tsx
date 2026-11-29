@@ -15,7 +15,7 @@ export function SettingsRoute() {
 
   const section = (): SettingsSection => {
     const value = params.section
-    return value === 'model' || value === 'agents' ? value : 'general'
+    return value === 'model' || value === 'agents' || value === 'connections' ? value : 'general'
   }
 
   createEffect(

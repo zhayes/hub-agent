@@ -4,7 +4,7 @@ import {
   DefaultAgentCardResolver,
   JsonRpcTransportFactory,
 } from '@a2a-js/sdk/client'
-import { createMutualTlsFetch, type MutualTlsMaterial } from './mtls'
+import { createMutualTlsFetch, createPinnedFetch, type MutualTlsMaterial } from './mtls'
 
 export interface RemoteAgentOptions {
   /** 对端地址（origin 或已带路径均可；`createFromUrl` 会去取 well-known 卡片）。 */
@@ -18,6 +18,11 @@ export interface RemoteAgentOptions {
    * 而不是全局 fetch——全局 fetch 无法携带客户端证书（除非引入 undici）。
    */
   tls?: MutualTlsMaterial
+  /**
+   * 固定证书（TOFU）。探测时确认过指纹后用它建连；
+   * 与 `tls` 互斥（本期网页只支持令牌 + 固定证书，不上传私钥）。
+   */
+  pinned?: { chainPem: string; fingerprint: string; serverName?: string }
 }
 
 export interface RemoteSendResult {
@@ -46,9 +51,13 @@ export interface RemoteAgentClient {
  *    自动发 `A2A-Version`，我们不再手写（手写反而可能与卡片不一致）。
  */
 export async function connectRemoteAgent(options: RemoteAgentOptions): Promise<RemoteAgentClient> {
-  /* mTLS 优先：需要客户端证书时必须用 https fetch，全局 fetch 带不了证书。 */
+  /* 固定证书优先于 mTLS：两者的 fetch 都是 node:https 实现，不会互相叠加。 */
   const baseFetch: typeof fetch =
-    options.tls !== undefined ? createMutualTlsFetch(options.tls) : (options.fetchImpl ?? fetch)
+    options.pinned !== undefined
+      ? createPinnedFetch(options.pinned)
+      : options.tls !== undefined
+        ? createMutualTlsFetch(options.tls)
+        : (options.fetchImpl ?? fetch)
   const token = options.token
   const authedFetch: typeof fetch = (input, init) => {
     const headers = new Headers(init?.headers)

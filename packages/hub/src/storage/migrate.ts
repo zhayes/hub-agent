@@ -25,6 +25,7 @@ import { MIGRATION_023_A2A_PEER_CERT } from './migrations/023-a2a-peer-cert'
 import { MIGRATION_024_REMOTE_EXECUTION_ARTIFACTS } from './migrations/024-remote-execution-artifacts'
 import { MIGRATION_025_CHAT_THREAD_WORKSPACE } from './migrations/025-chat-thread-workspace'
 import { MIGRATION_026_CHAT_RUN_SETTINGS } from './migrations/026-chat-run-settings'
+import { MIGRATION_027_A2A_CONNECTIONS } from './migrations/027-a2a-connections'
 
 /** 迁移按顺序追加；只增不改。 */
 export const MIGRATIONS: readonly Migration[] = [
@@ -54,6 +55,7 @@ export const MIGRATIONS: readonly Migration[] = [
   MIGRATION_024_REMOTE_EXECUTION_ARTIFACTS,
   MIGRATION_025_CHAT_THREAD_WORKSPACE,
   MIGRATION_026_CHAT_RUN_SETTINGS,
+  MIGRATION_027_A2A_CONNECTIONS,
 ]
 
 export interface MigrateResult {

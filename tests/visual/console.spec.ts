@@ -294,6 +294,83 @@ async function mockApi(page: Page): Promise<void> {
       })
     if (path === '/api/v1/approvals')
       return route.fulfill({ json: { ok: true, approvals: [approval] } })
+    if (path === '/api/v1/a2a/status')
+      return route.fulfill({
+        json: {
+          ok: true,
+          status: {
+            running: true,
+            enabled: true,
+            url: 'https://192.168.1.20:7789/a2a',
+            host: '0.0.0.0',
+            port: 7789,
+            tls: {
+              configured: true,
+              requireClientCert: false,
+              certificate: {
+                subject: 'CN=192.168.1.20',
+                validTo: '2027-01-01T00:00:00Z',
+                fingerprint: '9f2c41ad8123',
+              },
+            },
+            authorizedPeers: 1,
+          },
+        },
+      })
+    if (path === '/api/v1/a2a/remotes')
+      return route.fulfill({
+        json: {
+          ok: true,
+          remotes: [
+            {
+              id: 'r1',
+              displayName: 'Studio Mac',
+              url: 'https://192.168.1.20:7789',
+              source: 'ui',
+              enabled: true,
+              trustMode: 'pinned',
+              certFingerprint: '9f2c41ad8123',
+              status: 'ok',
+              lastCheckedAt: '2026-01-01T11:59:00Z',
+              lastOkAt: '2026-01-01T11:59:00Z',
+            },
+            {
+              id: 'r2',
+              displayName: 'Office iMac',
+              url: 'https://10.0.0.7:7789',
+              source: 'ui',
+              enabled: true,
+              trustMode: 'pinned',
+              certFingerprint: '71aa02bc9d10',
+              status: 'unreachable',
+              lastCheckedAt: '2026-01-01T11:58:00Z',
+              lastError: 'A2A_UNREACHABLE',
+            },
+          ],
+        },
+      })
+    if (path === '/api/v1/a2a/peers')
+      return route.fulfill({
+        json: {
+          ok: true,
+          peers: [
+            {
+              id: 'p1',
+              displayName: 'A machine',
+              status: 'trusted',
+              createdAt: '2025-11-28T09:00:00Z',
+              lastSeenAt: '2026-01-01T11:58:00Z',
+            },
+          ],
+        },
+      })
+    if (path === '/api/v1/a2a/inbound-settings')
+      return route.fulfill({
+        json: {
+          ok: true,
+          settings: { agentName: '', repoRoot: '/Users/me/project', commands: [] },
+        },
+      })
     return route.fulfill({ json: { ok: true } })
   })
 }
@@ -310,6 +387,7 @@ const pages = [
   { name: 'task-list', path: '/tasks' },
   { name: 'approvals', path: '/approvals' },
   { name: 'settings', path: '/settings' },
+  { name: 'settings-connections', path: '/settings/connections' },
   { name: 'registry', path: '/registry' },
   /* 现场是 WebGL 画布，像素比对不稳；截图用阻断态（确定性 DOM），3D 现场只做 axe。 */
   { name: 'agents-unsupported', path: '/agents?unsupported=1' },

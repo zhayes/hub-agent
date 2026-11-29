@@ -760,6 +760,20 @@ COMMIT
 - 幂等：A2A 任务 ID ↔ 内部 `remote_task_ref`，重复投递不重复执行。
 - **禁用 push notification 回调**（无公网入口），只用请求/响应 + 流。
 
+**跨机连接（控制台可管理，ADR 0034 / ADR 0035）**
+
+| 关注点 | 落点 |
+|---|---|
+| 出站对端（数据库为准） | `runtime/a2a-connections.ts`（`createRemoteRegistry` 每次读库；config 只补库里没有的 id）、`storage/{queries,write}/a2a-remotes.ts` |
+| 凭据 | `shared/secret-box.ts`（AES-256-GCM，AAD=行 id，key 0600） |
+| 探测与固定证书 | `adapters/a2a/probe.ts`，`adapters/a2a/mtls.ts` 的 `createPinnedFetch` |
+| 入站执行 | `runtime/a2a-runner.ts`（每任务 worktree、默认 `diffScope`、`A2A_BUSY`） |
+| 恢复与截止 | `runtime/a2a-recovery.ts`、`remote-reconcile.ts` 的 `deadline_at` |
+| 监听生命周期 | `runtime/a2a-listener.ts`（证书/端口来自配置，开关可来自库） |
+| HTTP | `interfaces/http/a2a.ts`（沿用 `/api/v1` Bearer，只回环） |
+
+迁移 `027-a2a-connections` 为加法：`a2a_remotes` / `a2a_inbound_settings` / `a2a_listener_settings`，并给 `a2a_peers`、`remote_task_refs`、`workspace_leases` 补列。
+
 ### 7.3 Relay（V1.2）
 
 - 出站 WSS 长连接，TLS + 短期凭证 + 可撤销。

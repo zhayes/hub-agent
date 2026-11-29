@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { normalizeFingerprint } from '../adapters/a2a/fingerprint'
 import { HubError } from '../shared/errors'
 import { newId } from '../shared/id'
+import { newPeerToken } from '../shared/secret-box'
 import type { Db } from '../storage/db'
 
 export interface Peer {
@@ -12,6 +13,8 @@ export interface Peer {
   revokedAt?: string
   /** 绑定的客户端证书指纹（DER 的 sha256 hex）；token 模式下可空。 */
   certFingerprint?: string
+  /** 最近一次成功鉴权的时间（界面显示“最近请求”）。 */
+  lastSeenAt?: string
 }
 
 interface PeerRow {
@@ -22,6 +25,7 @@ interface PeerRow {
   created_at: string
   revoked_at: string | null
   cert_fingerprint: string | null
+  last_seen_at: string | null
 }
 
 function hashToken(token: string): string {
@@ -38,7 +42,7 @@ export function registerPeer(
   db: Db,
   input: { displayName: string; token?: string; certFingerprint?: string },
 ): { peer: Peer; token: string } {
-  const token = input.token ?? newId() + newId()
+  const token = input.token ?? newPeerToken()
   const id = newId()
   const createdAt = new Date().toISOString()
   const certFingerprint = normalizeFingerprint(input.certFingerprint)
@@ -168,7 +172,13 @@ export function listPeers(db: Db): Peer[] {
     createdAt: row.created_at,
     ...(row.revoked_at === null ? {} : { revokedAt: row.revoked_at }),
     ...(row.cert_fingerprint === null ? {} : { certFingerprint: row.cert_fingerprint }),
+    ...(row.last_seen_at === null ? {} : { lastSeenAt: row.last_seen_at }),
   }))
+}
+
+/** 记录一次成功鉴权；界面据此显示“最近请求”。 */
+export function touchPeer(db: Db, peerId: string, now: Date = new Date()): void {
+  db.prepare('UPDATE a2a_peers SET last_seen_at = ? WHERE id = ?').run(now.toISOString(), peerId)
 }
 
 /** 未配置任何 Peer 时，入站一律拒绝（fail-closed）。 */

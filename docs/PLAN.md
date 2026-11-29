@@ -58,6 +58,8 @@ pnpm typecheck && pnpm lint && pnpm test:unit
 
 M11（Web Console）、M12（Agent Office 3D 舞台，见 `docs/PLAN-AGENT-OFFICE.md`）、A2A 与 Relay 的详细实施顺序见 [`docs/PLAN-A2A.md`](PLAN-A2A.md)。跨机器 A2A 是项目必做能力；开工前必须先完成 Runtime 唤醒/租约/outbox（见该文档 §5.1 / §5.1.1），路径为“先直接 HTTPS，再 Relay 穿透”。
 
+控制台侧的连接管理（列表 / 添加对端 / 监听开关 / 接收设置 / 入站执行修正）见 [`docs/PLAN-A2A-CONNECTIONS.md`](PLAN-A2A-CONNECTIONS.md)。其中 P0（入站默认验收、按任务 worktree、指定 Agent、重启恢复）是 A2A “连上就能用”的前置，必须先于 UI 落地。
+
 **两条口径变更（ADR 0029，2026-11-27）：**
 
 1. **下表与各里程碑里出现的 `pnpm hubagent run "…"` 一律按诊断入口阅读**：它需要显式 `--allow-task-create`，默认拒绝。生产入口是控制台对话。历史记录不改写，只在本处统一说明。

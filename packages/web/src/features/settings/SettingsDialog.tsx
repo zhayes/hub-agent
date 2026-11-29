@@ -1,4 +1,4 @@
-import { createSignal, For, onSettled, Show } from 'solid-js'
+import { createEffect, createSignal, For, onSettled, Show } from 'solid-js'
 import type { SettingsSection } from '../../app/settings'
 import { Button } from '../../components/ui/Button'
 import { Dialog } from '../../components/ui/Dialog'
@@ -11,6 +11,7 @@ import { toast } from '../../components/ui/Toaster'
 import { type ModelConfigView, type ProviderSummary, settingsApi } from '../../shared/api'
 import type { Locale, MessageKey, Translator } from '../../shared/i18n'
 import type { ThemeController, ThemePreference } from '../../shared/theme'
+import { ConnectionsView } from '../connections/ConnectionsView'
 import { RegistryView } from '../registry/RegistryView'
 import {
   isCustomProvider,
@@ -26,6 +27,7 @@ const SECTIONS: ReadonlyArray<{ key: SettingsSection; icon: IconName; label: Mes
   { key: 'general', icon: 'settings', label: 'settingsGeneral' },
   { key: 'model', icon: 'key', label: 'settingsModel' },
   { key: 'agents', icon: 'plug', label: 'settingsAgents' },
+  { key: 'connections', icon: 'globe', label: 'settingsConnections' },
 ]
 
 export interface SettingsDialogProps {
@@ -49,6 +51,26 @@ const navActive = 'bg-active font-semibold text-ink'
  * 它属于「配置」，不属于「现场」。
  */
 export function SettingsDialog(props: SettingsDialogProps) {
+  /* 窄屏时导航变横向可滚动：切分区（包括深链进入）必须把当前项滚进视野。 */
+  let nav: HTMLElement | undefined
+  createEffect(
+    () => props.section,
+    (key) => {
+      /* 等一帧：弹框刚 showModal()，此时元素还没布局完，量 offsetLeft 会得到 0。 */
+      requestAnimationFrame(() => {
+        const container = nav
+        const active = container?.querySelector<HTMLElement>(`[data-section="${key}"]`)
+        if (container === undefined || active === null || active === undefined) return
+        const left = active.offsetLeft
+        const right = left + active.offsetWidth
+        if (left < container.scrollLeft) container.scrollLeft = left - 8
+        else if (right > container.scrollLeft + container.clientWidth) {
+          container.scrollLeft = right - container.clientWidth + 8
+        }
+      })
+    },
+  )
+
   return (
     <Dialog
       open
@@ -56,11 +78,16 @@ export function SettingsDialog(props: SettingsDialogProps) {
       title={props.t('settingsTitle')}
       closeLabel={props.t('close')}
       titleLevel={1}
-      panelClass="relative h-[380px] max-h-[calc(100dvh-48px)] w-[min(900px,calc(100vw-32px))] overflow-hidden rounded-shell"
+      panelClass={`relative max-h-[calc(100dvh-48px)] w-[min(900px,calc(100vw-32px))] overflow-hidden rounded-shell max-[720px]:h-[460px] ${
+        props.section === 'connections' ? 'h-[560px]' : 'h-[380px]'
+      }`}
       bodyClass="flex min-h-0 flex-1 overflow-hidden p-0"
     >
       <div class="flex min-h-0 w-full max-[720px]:flex-col">
         <nav
+          ref={(node) => {
+            nav = node
+          }}
           class="flex w-[196px] flex-none flex-col gap-0.5 bg-zone px-2 pt-0.5 pb-2 max-[720px]:w-full max-[720px]:flex-row max-[720px]:overflow-x-auto max-[720px]:px-2 max-[720px]:pt-2"
           aria-label={props.t('settingsTitle')}
         >
@@ -68,6 +95,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
             {(item) => (
               <button
                 type="button"
+                data-section={item.key}
                 class={`${navRow} max-[720px]:w-auto max-[720px]:whitespace-nowrap ${
                   props.section === item.key ? navActive : navIdle
                 }`}
@@ -95,6 +123,9 @@ export function SettingsDialog(props: SettingsDialogProps) {
           </Show>
           <Show when={props.section === 'agents'}>
             <RegistryView />
+          </Show>
+          <Show when={props.section === 'connections'}>
+            <ConnectionsView />
           </Show>
         </div>
       </div>

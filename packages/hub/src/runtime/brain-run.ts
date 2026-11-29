@@ -79,6 +79,8 @@ export interface RunGoalWithBrainOptions
     resolvePeer: ResolvePeerEndpoint
     /** 测试注入；缺省用真实 SDK 客户端 */
     connect?: ConnectRemote
+    /** 远端任务截止时间（毫秒）；缺省 2h。 */
+    timeoutMs?: number
   }
   /** 共享工作区完成即落 Task completed；worktree 由交付/merge 后 finalize */
   completeOnSuccess?: boolean
@@ -162,6 +164,11 @@ export async function runGoalWithBrain(
   const agentById = new Map<string, AgentRecord>(
     agentPool.map((agent) => [String(agent.id), agent]),
   )
+  /* 进度文案用对端**显示名**；内部 peerId 不该出现在用户面前。 */
+  const peersById = new Map<string, string>(
+    (remote?.peers ?? []).map((peer) => [peer.id, peer.displayName]),
+  )
+  const peerLabel = (peerId: string): string => peersById.get(peerId) ?? peerId
   const pickSubtaskAgent = (
     _subtask: { requiredCapabilities: readonly string[] },
     requestedId: string | undefined,
@@ -310,6 +317,7 @@ export async function runGoalWithBrain(
           db: options.db,
           resolvePeer: remote.resolvePeer,
           ...(remote.connect === undefined ? {} : { connect: remote.connect }),
+          ...(remote.timeoutMs === undefined ? {} : { remoteTaskTimeoutMs: remote.timeoutMs }),
         })
 
   while (roundIndex < 20) {
@@ -458,7 +466,10 @@ export async function runGoalWithBrain(
             peerId,
           })
         }
-        report({ stage: 'dispatching', text: `委托远程对端 ${peerId}：${subtask.title}` })
+        report({
+          stage: 'dispatching',
+          text: `委托远程对端 ${peerLabel(peerId)}：${subtask.title}`,
+        })
         const remoteKey = deriveIdempotencyKey({
           goalId,
           subtaskId: subtask.id,
@@ -496,7 +507,7 @@ export async function runGoalWithBrain(
           executor: remoteExecutor,
         })
         if (drained.failed.length > 0) {
-          report({ stage: 'failed', text: `远程委托提交失败：${peerId}` })
+          report({ stage: 'failed', text: `远程委托提交失败：${peerLabel(peerId)}` })
           throw new HubError('ACTION_REJECTED', '远程委托提交失败', {
             goalId,
             subtaskId: subtask.id,

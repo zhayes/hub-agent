@@ -17,6 +17,8 @@ export interface PeerEndpoint {
   url: string
   token?: string
   tls?: MutualTlsMaterial
+  /** 固定证书（TOFU）：UI 添加的对端用它建连，与 `tls` 互斥。 */
+  pinned?: { chainPem: string; fingerprint: string; serverName?: string }
 }
 
 export type ResolvePeerEndpoint = (peerId: string) => PeerEndpoint | undefined
@@ -29,8 +31,13 @@ export interface RemoteDispatchExecutorOptions {
   resolvePeer: ResolvePeerEndpoint
   /** 缺省用真实 SDK 客户端；测试注入假实现。 */
   connect?: ConnectRemote
+  /** 远端任务截止时间（毫秒）；缺省 2h（PLAN-A2A-CONNECTIONS §4.9）。 */
+  remoteTaskTimeoutMs?: number
   now?: Date
 }
+
+/** 远端任务没有配置截止时间时的默认值。 */
+export const DEFAULT_REMOTE_TASK_TIMEOUT_MS = 2 * 60 * 60_000
 
 /** 远程派发意图的载荷：只放“派给谁”，其余语义复用 intent 自身字段。 */
 export interface RemoteDispatchSpec {
@@ -94,6 +101,10 @@ export function createRemoteDispatchExecutor(
       contextId: sent.contextId,
       messageId,
       observedState: fromTaskState(sent.state),
+      deadlineAt: new Date(
+        (options.now ?? new Date()).getTime() +
+          (options.remoteTaskTimeoutMs ?? DEFAULT_REMOTE_TASK_TIMEOUT_MS),
+      ).toISOString(),
       ...(options.now === undefined ? {} : { now: options.now }),
     })
 

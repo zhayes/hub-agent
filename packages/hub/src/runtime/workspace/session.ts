@@ -5,7 +5,7 @@ import type { SandboxNetworkMode, SandboxProvider } from '../../sandbox/types'
 import { HubError } from '../../shared/errors'
 import { newId } from '../../shared/id'
 import { hubDir } from '../../shared/paths'
-import { type Db } from '../../storage/db'
+import type { Db } from '../../storage/db'
 import { completeTaskAfterDelivery } from './finalize'
 import {
   addWorktree,
@@ -14,7 +14,7 @@ import {
   removeWorktree,
   revParse,
 } from './git'
-import { acquireLease, leasesForExecution, releaseLease } from './lease'
+import { acquireLease, leasesForExecution, leasesForTask, releaseLease } from './lease'
 import { ensureProject, getProject } from './project'
 
 export interface WorktreeSession {
@@ -169,7 +169,11 @@ export async function cleanTaskWorkspace(
   const executions = db
     .prepare('SELECT id FROM executions WHERE task_id = ?')
     .all(taskId) as Array<{ id: string }>
-  const targets = executions.flatMap((execution) => leasesForExecution(db, execution.id))
+  const targets = [
+    ...executions.flatMap((execution) => leasesForExecution(db, execution.id)),
+    /* 入站 A2A 任务的租约另有 task_id 绑定（executionId 是 worktree 专用 id）。 */
+    ...leasesForTask(db, taskId),
+  ].filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index)
   const removed: string[] = []
   const released: string[] = []
   if (targets.length === 0) return { removed, released }

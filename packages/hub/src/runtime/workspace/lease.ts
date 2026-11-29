@@ -13,6 +13,7 @@ interface LeaseRow {
   id: string
   project_id: string
   execution_id: string
+  task_id: string | null
   mode: string
   path: string
   branch: string | null
@@ -31,6 +32,7 @@ function toLease(row: LeaseRow): WorkspaceLease {
     id: row.id,
     projectId: row.project_id,
     executionId: row.execution_id,
+    ...(row.task_id === null ? {} : { taskId: row.task_id }),
     mode: row.mode as WorkspaceMode,
     path: row.path,
     ...(row.branch === null ? {} : { branch: row.branch }),
@@ -185,4 +187,24 @@ export function activeLeases(db: Db, projectId: string): WorkspaceLease[] {
 
 export function leasesForExecution(db: Db, executionId: string): WorkspaceLease[] {
   return listLeases(db).filter((lease) => lease.executionId === executionId)
+}
+
+/**
+ * 把一个租约绑定到本地 Task。
+ *
+ * 入站 A2A 任务在 `onTaskCreated` 之后才知道本地 taskId，而租约在起 worktree 时就已建好；
+ * 回填是为了让 `task clean` 能按 task 找到并清理这个 worktree。
+ */
+export function setLeaseTaskId(db: Db, leaseId: string, taskId: string): boolean {
+  const info = db
+    .prepare('UPDATE workspace_leases SET task_id = ? WHERE id = ? AND task_id IS NULL')
+    .run(taskId, leaseId)
+  return info.changes > 0
+}
+
+export function leasesForTask(db: Db, taskId: string): WorkspaceLease[] {
+  const rows = db
+    .prepare('SELECT * FROM workspace_leases WHERE task_id = ? ORDER BY acquired_at ASC, id ASC')
+    .all(taskId) as LeaseRow[]
+  return rows.map(toLease)
 }
