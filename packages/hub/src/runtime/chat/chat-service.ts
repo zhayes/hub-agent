@@ -32,7 +32,7 @@ import { loadState } from '../../storage/queries/state'
 import { appendEvent } from '../../storage/write/events'
 import { runAcpWithRetry } from '../acp-retry'
 import { listAgents, resolveAgent, setAgentStatus } from '../agent-registry'
-import type { RunGoalWithBrainOptions } from '../brain-run'
+import type { RunGoalWithBrainOptions, RunProgressStep } from '../brain-run'
 import { runGoalWithBrain } from '../brain-run'
 import { answerClarification } from '../clarify'
 import { stopReasonLabel, verdictLabel } from '../labels'
@@ -167,6 +167,16 @@ function toolLabel(raw: unknown): string {
     default:
       return '工具调用'
   }
+}
+
+function serializeProgressDetail(step: RunProgressStep): string | undefined {
+  const payload: Record<string, unknown> = {}
+  if (step.subtaskId !== undefined) payload.subtaskId = step.subtaskId
+  if (step.executionId !== undefined) payload.executionId = step.executionId
+  if (step.peer !== undefined) payload.peer = step.peer
+  if (step.verdict !== undefined) payload.verdict = step.verdict
+  if (step.plan !== undefined) payload.plan = step.plan
+  return Object.keys(payload).length === 0 ? undefined : JSON.stringify(payload)
 }
 
 export class ChatService {
@@ -1047,6 +1057,7 @@ export class ChatService {
         ...(historyTaskIds.length === 0 ? {} : { historyTaskIds }),
         ...(this.options.remote === undefined ? {} : { remote: this.options.remote }),
         onProgress: (step) => {
+          const detail = serializeProgressDetail(step)
           appendChatMessage(db, {
             threadId,
             role: 'assistant',
@@ -1054,6 +1065,7 @@ export class ChatService {
             content: step.text,
             stage: step.stage,
             ...(step.agent === undefined ? {} : { agentName: step.agent }),
+            ...(detail === undefined ? {} : { detail }),
           })
         },
         onAgentEvent: (event, name) => sinkFor(name).onEvent(event),

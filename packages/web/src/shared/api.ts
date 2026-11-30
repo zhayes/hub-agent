@@ -390,9 +390,32 @@ export interface ChatMessage {
     | 'tool'
     | 'thought'
     | 'output'
+  /**
+   * 这一行的结构化明细（JSON）。两种形态同住一列：
+   * 工具行是 `command/path/output`，步骤行是 `subtaskId/executionId/peer/verdict/plan`。
+   */
   detail?: string
   updatedAt?: string
   createdAt: string
+}
+
+/** `ChatMessage.detail` 解析后的形状；所有字段都可选，消费方按需取。 */
+export interface ChatMessageDetail {
+  /** 工具行 */
+  command?: string
+  path?: string
+  output?: string
+  kind?: string
+  /** 步骤行：并行分轨的唯一稳定依据 */
+  subtaskId?: string
+  /** 步骤行：失败时直接定位证据 */
+  executionId?: string
+  /** 步骤行：跨机派单的目标标签（这类行没有 agentName） */
+  peer?: string
+  /** 步骤行：仅 completed / failed */
+  verdict?: string
+  /** 步骤行：仅 planned，列表里是已落库的子任务 */
+  plan?: { id: string; title: string }[]
 }
 
 export interface ChatThreadDetail {

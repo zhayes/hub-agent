@@ -120,7 +120,10 @@ export interface ChatMessage {
   agentName?: string
   /** progress 步骤的类型：thinking / tool / thought / output / plan ... */
   stage?: ChatProgressStage
-  /** 工具调用的结构化明细（JSON：command/output/kind），供前端展开。 */
+  /**
+   * 这一行的结构化明细（JSON）。工具行存 `command/path/output`；
+   * 步骤行存 `subtaskId/executionId/peer/verdict/plan`。
+   */
   detail?: string
   updatedAt?: Timestamp
   createdAt: Timestamp

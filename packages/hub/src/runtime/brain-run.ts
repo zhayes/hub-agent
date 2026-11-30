@@ -66,6 +66,21 @@ export interface RunProgressStep {
   stage: RunProgressStage
   text: string
   agent?: string
+  /**
+   * 这一步属于哪个子任务（派单 / 完成 / 失败 / 等待审批都带得上）。
+   *
+   * 并行调度的唯一稳定分组依据：同一个 Agent 可以同时跑两个子任务，
+   * 所以按 agent 名字分组只能当降级兜底。
+   */
+  subtaskId?: string
+  /** 完成 / 失败时指向具体执行，UI 可直接定位证据。 */
+  executionId?: string
+  /** 跨机派单的目标标签；这类步骤没有 agent 名。 */
+  peer?: string
+  /** 仅 completed / failed 带判定（没跑检查时是 `not_run`）。 */
+  verdict?: NonNullable<RunAcpTaskResult['verdict']>
+  /** 仅 planned：本次计划里的子任务（id 已落库），供 UI 排出尚未开跑的轨道。 */
+  plan?: readonly { id: string; title: string }[]
 }
 
 export interface RunGoalWithBrainOptions
@@ -264,7 +279,11 @@ export async function runGoalWithBrain(
        而不是把一整轮对话判成失败。 */
     const human = decompose.actions.find((action) => action.type === 'request_human')
     if (human !== undefined) {
-      report({ stage: 'waiting', text: `需要你确认：${human.question.slice(0, 120)}` })
+      report({
+        stage: 'waiting',
+        text: `需要你确认：${human.question.slice(0, 120)}`,
+        ...(human.executionId === undefined ? {} : { executionId: human.executionId }),
+      })
       return waitingResult({
         goalId,
         agent: { id: options.agent.id, name: options.agent.name },
@@ -308,13 +327,6 @@ export async function runGoalWithBrain(
   if (decompose.record.rationale !== '') {
     report({ stage: 'thinking', text: decompose.record.rationale.slice(0, 240) })
   }
-  report({
-    stage: 'planned',
-    text: `计划 ${drafts.length} 个步骤：${drafts
-      .map((draft) => draft.title)
-      .join(' / ')
-      .slice(0, 120)}`,
-  })
   let createdPlan = createTaskPlan({
     db: options.db,
     goalId,
@@ -327,6 +339,18 @@ export async function runGoalWithBrain(
   let draftSubtasks = createdPlan.subtasks
   for (const id of createdPlan.readOnlySubtaskIds) readOnlySubtasks.add(id)
   onTaskCreated?.({ goalId, taskId })
+  /*
+   * 计划行上报放在建计划之后：这时子任务 id 已经落库，
+   * UI 才能把「排队中」的步骤排进轨道，而不是等派单时才第一次出现。
+   */
+  report({
+    stage: 'planned',
+    text: `计划 ${drafts.length} 个步骤：${drafts
+      .map((draft) => draft.title)
+      .join(' / ')
+      .slice(0, 120)}`,
+    plan: draftSubtasks.map((subtask) => ({ id: String(subtask.id), title: subtask.title })),
+  })
 
   const executions: RunAcpTaskResult[] = []
   let lastResult: RunAcpTaskResult | undefined
@@ -410,7 +434,11 @@ export async function runGoalWithBrain(
 
     const human = round.actions.find((action) => action.type === 'request_human')
     if (human !== undefined) {
-      report({ stage: 'waiting', text: `需要你确认：${human.question.slice(0, 120)}` })
+      report({
+        stage: 'waiting',
+        text: `需要你确认：${human.question.slice(0, 120)}`,
+        ...(human.executionId === undefined ? {} : { executionId: human.executionId }),
+      })
       const clarification = createClarification(options.db, {
         goalId,
         kind: human.kind ?? (human.executionId === undefined ? 'decide' : 'clarify'),
@@ -551,6 +579,8 @@ export async function runGoalWithBrain(
       report({
         stage: 'dispatching',
         text: `委托远程对端 ${peerLabel(peerId)}：${subtask.title}`,
+        subtaskId: subtask.id,
+        peer: peerLabel(peerId),
       })
       const remoteKey = deriveIdempotencyKey({
         goalId,
@@ -589,7 +619,12 @@ export async function runGoalWithBrain(
         executor: remoteExecutor,
       })
       if (drained.failed.length > 0) {
-        report({ stage: 'failed', text: `远程委托提交失败：${peerLabel(peerId)}` })
+        report({
+          stage: 'failed',
+          text: `远程委托提交失败：${peerLabel(peerId)}`,
+          subtaskId: subtask.id,
+          peer: peerLabel(peerId),
+        })
         throw new HubError('ACTION_REJECTED', '远程委托提交失败', {
           goalId,
           subtaskId: subtask.id,
@@ -629,6 +664,7 @@ export async function runGoalWithBrain(
         stage: 'dispatching',
         text: `派给 ${chosen.name}：${subtask.title}`,
         agent: chosen.name,
+        subtaskId: subtask.id,
       })
 
       /* 意图先落库再执行（ADR 0027 D4）；幂等键与 acp-run 首轮一致（attempt=1），
@@ -692,6 +728,7 @@ export async function runGoalWithBrain(
             failure instanceof Error ? failure.message : String(failure)
           }`,
           agent: chosen.name,
+          subtaskId: subtask.id,
         })
         throw failure
       }
@@ -726,11 +763,17 @@ export async function runGoalWithBrain(
               stage: 'completed',
               text: `${chosen.name} 执行完成（${detail}）`,
               agent: chosen.name,
+              subtaskId: subtask.id,
+              executionId: result.executionId,
+              ...(result.verdict === undefined ? {} : { verdict: result.verdict }),
             }
           : {
               stage: 'failed',
               text: `${chosen.name} 执行未完成（${detail}）`,
               agent: chosen.name,
+              subtaskId: subtask.id,
+              executionId: result.executionId,
+              ...(result.verdict === undefined ? {} : { verdict: result.verdict }),
             },
       )
       return result
@@ -784,7 +827,13 @@ export async function runGoalWithBrain(
         })
       }
       if (lastResult.approval !== undefined || lastResult.stopReason === 'waiting_approval') {
-        report({ stage: 'waiting', text: '等待你批准后继续', agent: agentLabel })
+        report({
+          stage: 'waiting',
+          text: '等待你批准后继续',
+          agent: agentLabel,
+          subtaskId: lastResult.subtaskId,
+          executionId: lastResult.executionId,
+        })
         return { ...lastResult, executions, decisions }
       }
       if (lastResult.replanRequired === true && replans < 2) {

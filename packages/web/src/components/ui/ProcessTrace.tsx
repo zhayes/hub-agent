@@ -4,8 +4,15 @@ import { Icon } from './Icon'
 export interface ProcessTraceProps {
   /** 这一段是什么，例如「执行过程」。已经翻译好。 */
   title: string
-  /** 「7 步 · 用时 1:12」。状态字样不在这里——那是 dock 的事。 */
+  /** 「7 步 · 用时 1:12」或「2/3 · 1:12」。 */
   meta?: string
+  /**
+   * 标题右侧的槽位（身份位）。
+   *
+   * 渲染在弹性空隙**之前**：身份跟在同一行文字后面，
+   * 而不是被推到行尾——「状态 → 进度 → 谁在跑」从左到右读一次就够。
+   */
+  trailing?: JSX.Element
   /**
    * 是否展开。**受控**：状态由调用方保存。
    *
@@ -46,6 +53,7 @@ export function ProcessTrace(props: ProcessTraceProps) {
         {props.meta === undefined ? null : (
           <span class="shrink-0 text-badge tabular-nums text-ink-3">{props.meta}</span>
         )}
+        {props.trailing}
         <span class="flex-1" />
       </button>
       {props.open ? (

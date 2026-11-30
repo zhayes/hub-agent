@@ -36,6 +36,7 @@ import {
   ToastTitle,
 } from '@ui-sdk/solid/toast'
 import { createSignal, For, onCleanup, Show } from 'solid-js'
+import { AgentAvatar } from '../components/ui/AgentAvatar'
 import { ApprovalCard, type ApprovalState } from '../components/ui/ApprovalCard'
 import { Button, buttonClass } from '../components/ui/Button'
 import { DiffPatch } from '../components/ui/DiffPatch'
@@ -524,6 +525,60 @@ export function DevUiView() {
               <Button variant="ghost" class="mt-3" onClick={() => setApproval('pending')}>
                 Reset decision
               </Button>
+            </div>
+          </div>
+        </Section>
+
+        <Section
+          title="Agent identity"
+          note="Official marks where they exist (claude-code, dsh, qwen, codex, workbuddy, qoder, opencode, hermes); anything else falls back to initials. Colour comes from currentColor or the brand fill, so both themes need no extra asset."
+        >
+          <div class="flex flex-wrap items-start gap-6">
+            <div class="rounded-panel border border-line bg-surface p-4">
+              <p class={label}>Marks</p>
+              <div class="mt-3 flex flex-col gap-2">
+                <For
+                  each={[
+                    'claude-code',
+                    'dsh',
+                    'qwen',
+                    'codex',
+                    'workbuddy',
+                    'qoder',
+                    'opencode',
+                    'hermes',
+                  ]}
+                >
+                  {(name) => (
+                    <div class="flex items-center gap-2 text-meta text-ink-2">
+                      <AgentAvatar name={name} size={18} />
+                      <span class="font-mono text-badge">{name}</span>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </div>
+            <div class="rounded-panel border border-line bg-surface p-4">
+              <p class={label}>States</p>
+              <div class="mt-3 flex flex-col gap-2">
+                <For each={['idle', 'running', 'done', 'failed'] as const}>
+                  {(state) => (
+                    <div class="flex items-center gap-2 text-meta text-ink-2">
+                      <AgentAvatar name="claude-code" size={18} state={state} />
+                      <AgentAvatar name="hermes" size={18} state={state} />
+                      <span class="font-mono text-badge">{state}</span>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </div>
+            <div class="rounded-panel border border-line bg-surface p-4">
+              <p class={label}>Stacked</p>
+              <div class="mt-3 flex -space-x-1">
+                <AgentAvatar name="claude-code" size={18} stacked />
+                <AgentAvatar name="dsh" size={18} stacked />
+                <AgentAvatar name="qwen" size={18} stacked />
+              </div>
             </div>
           </div>
         </Section>

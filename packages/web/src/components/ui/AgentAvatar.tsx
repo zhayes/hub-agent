@@ -1,23 +1,29 @@
 import { createMemo, Show } from 'solid-js'
+import { agentGlyph } from './agent-glyphs'
 
 /**
- * Agent 的身份标记：字母徽标。
+ * Agent 的身份标记。
  *
- * 为什么不做"品牌 logo"：仓库里没有任何品牌资源，catalog 也没有 icon 字段
- * （`packages/hub/catalog/builtin.json`）。自己画第三方商标既没必要也不合适，
- * 而从网络拉图标与「本地优先、零外网」冲突。所以统一用**首字母徽标**：
- * 同一台机器上的同一个 Agent 永远得到同一个色，扫一眼就能分辨谁是谁。
+ * 有官方图形（`agent-glyphs.ts`）就画图形，没有就回退**首字母徽标**——
+ * 第三方 Agent 本来就没有图标，凭空画别家的标是不该做的事。
  *
- * 配色刻意落在灰阶（Graphite 原则：颜色只留给「判决」与「需要你」），
- * 靠字母 + 深浅区分身份，不引入第二套语义色。
+ * 图形用 **CSS mask**，颜色由 `currentColor` 或品牌色决定：
+ * 暗/明两套主题不用维护两份资源，也不引入新依赖（ADR 0004 / ADR 0019）。
+ *
+ * 配色仍守 Graphite：品牌色只出现在图形本身，底始终是中性一档；
+ * 徽标回退路径继续用灰阶，靠字母 + 深浅区分身份。
  */
 
+/** 身份位的运行状态；只影响描边，不改底色（避免盖掉品牌色）。 */
+export type AgentAvatarState = 'running' | 'done' | 'failed' | 'idle'
+
 export interface AgentAvatarProps {
-  /** 用于取首字母与稳定配色的标识（Agent 名 id）。 */
+  /** 用于取图形 / 首字母与稳定配色的标识（Agent 名）。 */
   name: string
   size?: number
-  /** 叠在别人身上时描一圈画布色边，避免两个字母糊在一起。 */
+  /** 叠在别人身上时描一圈画布色边，避免两个标糊在一起。 */
   stacked?: boolean
+  state?: AgentAvatarState
   class?: string
 }
 
@@ -50,28 +56,67 @@ function initialsOf(name: string): string {
     return `${first}${second}`.toUpperCase()
   }
   const chars = [...(words[0] ?? name)]
-  const clipped = /[\u4e00-\u9fff]/.test(chars[0] ?? '') ? chars.slice(0, 2) : chars.slice(0, 2)
-  return clipped.join('').toUpperCase()
+  return chars.slice(0, 2).join('').toUpperCase()
 }
 
 export function AgentAvatar(props: AgentAvatarProps) {
   const size = (): number => props.size ?? 18
+  const glyph = createMemo(() => agentGlyph(props.name))
   const label = createMemo(() => initialsOf(props.name))
+
+  /* 只描边、不换底色：反色会把品牌色盖掉，而状态词在行内已经有文字。 */
+  const stateRing = (): string =>
+    props.state === 'running'
+      ? glyph() === undefined
+        ? 'ring-1 ring-ink-3'
+        : ''
+      : props.state === 'failed'
+        ? 'ring-1 ring-danger'
+        : ''
+
+  /* 在跑：底亮一档 + 一圈描边。不用反色（会盖掉品牌色），也不靠动画（静止帧也要能分辨）。 */
+  const tile = (): string => {
+    if (glyph() === undefined) return toneOf(props.name)
+    return props.state === 'running' ? 'bg-hover ring-1 ring-ink-3' : 'bg-subtle ring-1 ring-line'
+  }
+
+  const maskStyle = (mask: string): Record<string, string> => ({
+    width: '72%',
+    height: '72%',
+    background: 'currentColor',
+    'mask-image': `url("${mask}")`,
+    'mask-size': 'contain',
+    'mask-repeat': 'no-repeat',
+    'mask-position': 'center',
+    '-webkit-mask-image': `url("${mask}")`,
+    '-webkit-mask-size': 'contain',
+    '-webkit-mask-repeat': 'no-repeat',
+    '-webkit-mask-position': 'center',
+  })
+
   return (
     <span
-      class={`inline-grid shrink-0 place-items-center rounded-control font-semibold leading-none select-none ${toneOf(
-        props.name,
-      )} ${props.stacked === true ? 'ring-2 ring-surface' : ''} ${props.class ?? ''}`}
+      class={`inline-grid shrink-0 place-items-center rounded-control font-semibold leading-none select-none ${tile()} ${
+        props.stacked === true ? 'ring-2 ring-surface' : ''
+      } ${stateRing()} ${props.class ?? ''}`}
       style={{
         width: `${size()}px`,
         height: `${size()}px`,
         'font-size': `${Math.max(8, Math.round(size() * 0.42))}px`,
+        ...(glyph()?.color === undefined ? {} : { color: glyph()?.color }),
       }}
       aria-hidden="true"
       title={props.name}
     >
-      <Show when={label() !== ''} fallback={<span>·</span>}>
-        {label()}
+      <Show
+        when={glyph()}
+        fallback={
+          <Show when={label() !== ''} fallback={<span>·</span>}>
+            {label()}
+          </Show>
+        }
+      >
+        {(mark) => <span class="block shrink-0" style={maskStyle(mark().mask)} />}
       </Show>
     </span>
   )

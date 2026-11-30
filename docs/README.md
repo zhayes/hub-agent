@@ -24,6 +24,7 @@
 | [PLAN-AGENT-OFFICE.md](PLAN-AGENT-OFFICE.md) | 3D Agent 舞台（presence、场景、动效） | 舞台数据或交互变化时 |
 | [PLAN-CHAT-UX.md](PLAN-CHAT-UX.md) | **对话页体验**：状态保持、消息层级、执行过程、授权卡片 | 对话页交互/数据源变化时 |
 | [PLAN-CHAT-TURNS.md](PLAN-CHAT-TURNS.md) | 对话回合视图、右侧资源阅读器、流式与精确续跑 | 回合布局/资源预览/续跑语义变化时 |
+| [PLAN-CHAT-ORCHESTRATION-UX.md](PLAN-CHAT-ORCHESTRATION-UX.md) | **多 Agent 调度的对话呈现**：按子任务分 lane、身份位、产物归属 | `RunProgressStep` 字段或过程流分组变化时 |
 | [WEB-CONSOLE-PLAN.md](WEB-CONSOLE-PLAN.md) | 控制台前端的分阶段实施 | 控制台范围变化时 |
 | [PLAN-CONSOLE-INTERACTION.md](PLAN-CONSOLE-INTERACTION.md) | **控制台交互重构**：信息架构、注意力模型、运行详情、分阶段门禁 | 控制台导航/交互口径变化时 |
 | [PLAN-CROSS-MACHINE-WORKSPACE.md](PLAN-CROSS-MACHINE-WORKSPACE.md) | **跨机工作区（C 方案）**：快照随请求走、对端沙箱内执行、diff 回传落地；分阶段计划与失败矩阵 | 跨机委托的工作区来源/隔离/回收语义变化时 |

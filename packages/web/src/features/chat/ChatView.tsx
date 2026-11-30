@@ -30,7 +30,8 @@ import { shortenId } from '../../shared/format'
 import { type Locale, type MessageKey, statusKey, type Translator } from '../../shared/i18n'
 import { AgentPicker } from './AgentPicker'
 import { draft } from './draft'
-import { agentBadge, type DockAgent, type DockStep, RunDock, type RunPhase } from './RunDock'
+import { RunDock } from './RunDock'
+import { buildRunView, type RunLane, type RunState } from './run-model'
 import {
   readCachedThread,
   readPermissionMode,
@@ -988,11 +989,23 @@ export function ChatView(props: ChatViewProps) {
     steps.some((step) => step.kind === 'auth' || step.kind === 'clarification')
   const processIsOpen = (turn: TurnView): boolean => {
     const override = processOpen()[turn.key]
-    return override ?? hasDecisionStep(turn.steps)
+    if (override !== undefined) return override
+    if (hasDecisionStep(turn.steps)) return true
+    /* 在跑的这一轮默认展开：lane 就是「现在」，折起来等于没有。 */
+    return active() && lastTurnKey() === turn.key
   }
   const toggleProcess = (turn: TurnView): void => {
     const next = !processIsOpen(turn)
     setProcessOpen((previous) => ({ ...previous, [turn.key]: next }))
+  }
+
+  /* 单条 lane 的展开状态：与过程区同理，必须存在回合块外面（回合块会被重建）。 */
+  const [laneOpen, setLaneOpen] = createSignal<Record<string, boolean>>({})
+  const laneIsOpen = (turnKey: string, laneKey: string): boolean =>
+    laneOpen()[`${turnKey}:${laneKey}`] === true
+  const toggleLane = (turnKey: string, laneKey: string): void => {
+    const key = `${turnKey}:${laneKey}`
+    setLaneOpen((previous) => ({ ...previous, [key]: previous[key] !== true }))
   }
 
   const turnElapsed = (turn: TurnView): number => {
@@ -1018,79 +1031,19 @@ export function ChatView(props: ChatViewProps) {
     )
   }
 
-  const dockPhase = (): RunPhase => {
-    if (dockApprovals().length > 0) return 'waiting'
-    if (active()) return 'running'
-    const status = threadStatus()
-    if (status === 'failed' || status === 'error') return 'failed'
-    if (status === 'waiting_approval' || status === 'waiting_input' || status === 'waiting') {
-      return 'waiting'
-    }
-    return 'done'
-  }
+  /*
+   * dock 只剩「轮到你」：待你仲裁的事为空时不渲染。
+   *
+   * 在跑时 lane 就在正文里，跑完更不需要一个容器——这同时让「谁在跑」
+   * 只有一份数据来源（以前 dock 另算一遍，靠 `split('：')` 解析中文）。
+   */
+  const dockVisible = (): boolean => thread() !== undefined && dockApprovals().length > 0
 
-  /* 一个 Agent 一行：只认带 agentName 的过程步；派单句里的子任务标题作为“在做什么”。 */
-  const dockAgents = (): DockAgent[] => {
-    const turn = turns().at(-1)
-    if (turn === undefined) return []
-    const byAgent = new Map<string, DockAgent>()
-    for (const step of turn.steps) {
-      const name = step.agentName
-      if (name === undefined || name === '') continue
-      const previous = byAgent.get(name)
-      const fromDispatch =
-        step.stage === 'dispatching' || step.stage === 'retrying'
-          ? (step.content.split('：').at(-1) ?? '')
-          : undefined
-      const status =
-        step.stage === 'completed' ? 'done' : step.stage === 'failed' ? 'failed' : 'running'
-      byAgent.set(name, {
-        name,
-        label: fromDispatch ?? previous?.label ?? '',
-        status,
-      })
-    }
-    return [...byAgent.values()]
-  }
-
-  const agentNameOf = (id: string): string =>
-    props.agents.find((agent) => agent.id === id)?.name ?? shortenId(id)
-
-  const dockStepStatus = (status: string): DockStep['status'] => {
-    if (status === 'succeeded') return 'done'
-    if (status === 'failed' || status === 'canceled' || status === 'skipped') return 'failed'
-    if (status === 'waiting_approval' || status === 'waiting_input' || status === 'paused')
-      return 'waiting'
-    if (status === 'running' || status === 'assigned' || status === 'starting') return 'running'
-    return 'pending'
-  }
-
-  /* 计划步骤：右栏详情已经拉过 subtasks，直接复用，不为 dock 再请求一次。 */
-  const dockPlan = (): DockStep[] => {
-    const subs = taskDetail()?.subtasks ?? []
-    return subs.map((subtask) => ({
-      id: subtask.id,
-      title: subtask.title,
-      ...(subtask.assignedAgentId === undefined
-        ? {}
-        : { agentName: agentNameOf(subtask.assignedAgentId) }),
-      status: dockStepStatus(subtask.status),
-    }))
-  }
-
-  const dockVisible = (): boolean => {
-    if (thread() === undefined) return false
-    /* 只有“正在跑”或“等你”才占输入框上方这一行；跑完就撤走，
-       不再留一个「Finished / 0 agents」的空壳。 */
-    const phase = dockPhase()
-    return phase === 'running' || phase === 'waiting'
-  }
-
+  /* 默认展开：要你拍板的事不能藏在折叠里。用户手动改过就记住（按 thread）。 */
   const dockOpen = (): boolean => {
     const override = dockOverride()
     if (override !== undefined && dockThread() === thread()?.id) return override === 'open'
-    const phase = dockPhase()
-    return phase === 'running' || phase === 'waiting'
+    return true
   }
 
   const toggleDock = (): void => {
@@ -1319,6 +1272,8 @@ export function ChatView(props: ChatViewProps) {
                             streaming={active() && lastTurnKey() === turn().key}
                             processOpen={processIsOpen(turn())}
                             onToggleProcess={() => toggleProcess(turn())}
+                            laneOpen={(laneKey) => laneIsOpen(turn().key, laneKey)}
+                            onToggleLane={(laneKey) => toggleLane(turn().key, laneKey)}
                             threadId={thread()?.id}
                             task={contextTask()}
                             files={changedFiles()}
@@ -1344,15 +1299,11 @@ export function ChatView(props: ChatViewProps) {
 
         {/* No top border: the transcript and the composer read as one surface
             instead of two stacked panels. */}
-        {/* dock 回答“现在怎么了”：谁在跑、卡在哪；对话回答“发生过什么”。 */}
+        {/* dock 只剩「轮到你」：在跑时 lane 就在正文里，跑完更不需要容器。 */}
         <Show when={dockVisible()}>
           <div class="flex-none px-5 pt-3 pb-2">
             <RunDock
-              phase={dockPhase()}
-              agents={dockAgents()}
-              plan={dockPlan()}
               approvals={dockApprovals()}
-              elapsedMs={thinkingMs()}
               open={dockOpen()}
               onToggle={toggleDock}
               onApprove={(id) => void decideApproval(id, 'approve')}
@@ -1560,6 +1511,34 @@ function formatDuration(ms: number, t: Translator): string {
   return t('durationHours', { hours: Math.floor(minutes / 60), minutes: minutes % 60 })
 }
 
+function mmss(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000))
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
+}
+
+function avatarStateOf(state: RunState): 'running' | 'done' | 'failed' | 'idle' {
+  if (state === 'running') return 'running'
+  if (state === 'failed') return 'failed'
+  if (state === 'done') return 'done'
+  return 'idle'
+}
+
+function laneTone(state: RunState): string {
+  if (state === 'failed') return 'text-danger'
+  if (state === 'done') return 'text-success'
+  if (state === 'needs_you') return 'text-warning'
+  if (state === 'running') return 'text-ink-2'
+  return 'text-ink-3'
+}
+
+function laneLabel(state: RunState, t: Translator): string {
+  if (state === 'failed') return t('stepFailed')
+  if (state === 'done') return t('stepDone')
+  if (state === 'needs_you') return t('chatTurnWaiting')
+  if (state === 'running') return t('stepRunning')
+  return t('stepPending')
+}
+
 function TurnBlock(props: {
   turn: { key: string; user?: ChatMessage; steps: ChatMessage[]; final?: ChatMessage }
   t: Translator
@@ -1570,6 +1549,9 @@ function TurnBlock(props: {
   /** 过程区展开状态由调用方保存（回合块会被重建，不能放在组件内）。 */
   processOpen: boolean
   onToggleProcess: () => void
+  /** 单条 lane 的展开状态，同样存在调用方。 */
+  laneOpen: (laneKey: string) => boolean
+  onToggleLane: (laneKey: string) => void
   threadId?: string
   task?: TaskRow
   files: string[]
@@ -1580,35 +1562,205 @@ function TurnBlock(props: {
   onAnswer: (id: string, answer: string) => void
   onAuthRetried: (result: { thread: ChatThread; messages: ChatMessage[] }) => void
 }) {
-  /* 展开状态是受控的：默认折叠，用户改过就保持（见 ChatView 的 processIsOpen）。
-     授权/澄清那类回合由调用方默认展开，不让判断现场被折叠藏住。 */
+  /*
+   * 派生只读结构化字段（`detail.subtaskId`），不解析散文。
+   *
+   * 有了 lane，一个子任务只占一行：派单与完成不再各写一句。
+   * 同一个 Agent 并行两条子任务也不会被合并（按 subtaskId 而不是 agentName）。
+   */
+  const run = createMemo(() => buildRunView(props.turn.steps))
+
+  const state = (): RunState => {
+    if (run().lanes.length > 0) return run().outcome.state
+    /* 没有 lane（只回答的回合，或老数据里没有归属）：沿用原有阶段判断。 */
+    return props.phase === 'running'
+      ? 'running'
+      : props.phase === 'waiting'
+        ? 'needs_you'
+        : props.phase === 'failed'
+          ? 'failed'
+          : 'done'
+  }
+
+  const title = (): string => {
+    const current = state()
+    if (current === 'running') return props.t('chatTurnRunning')
+    if (current === 'needs_you') return props.t('chatTurnWaiting')
+    if (current === 'failed') return props.t('chatTurnFailed')
+    if (current === 'queued') return props.t('stepPending')
+    return props.t('chatTurnDone')
+  }
+
+  const meta = (): string => {
+    const duration = props.t('chatTurnElapsed', {
+      duration: formatDuration(props.elapsedMs, props.t),
+    })
+    const view = run()
+    if (view.lanes.length === 0) {
+      return `${props.turn.steps.length} ${props.t('chatSteps')} · ${duration}`
+    }
+    /* 「2/3 · 1:07」：几件事做完了几件，不用自己数行。 */
+    return `${view.outcome.done}/${view.outcome.total} · ${duration}`
+  }
+
+  /* 身份位：按出现顺序去重；状态跟到每一个标上，扫一眼就知道谁在跑。 */
+  const identities = createMemo(() => {
+    const seen = new Set<string>()
+    const list: { name: string; state: 'running' | 'done' | 'failed' | 'idle' }[] = []
+    for (const lane of run().lanes) {
+      const name = lane.agentName ?? lane.peer
+      if (name === undefined || name === '' || seen.has(name)) continue
+      seen.add(name)
+      list.push({ name, state: avatarStateOf(lane.state) })
+    }
+    return list
+  })
+
+  /* 编排行：thinking / 无法归属的行。
+     有 lane 时不再复述「计划 N 个步骤：a / b / c」——lane 已经把清单画出来了。 */
+  const shared = createMemo(() =>
+    run().lanes.length === 0
+      ? run().shared
+      : run().shared.filter((step) => step.stage !== 'planned'),
+  )
+
+  /*
+   * 按 key（字符串）而不是 lane 对象渲染：`buildRunView` 每次都生成新对象，
+   * 按引用 diff 会把行销毁重建——展开着的步骤（含 `<details>`）会被关上。
+   */
+  const laneKeys = createMemo(() => run().lanes.map((lane) => lane.key))
+  const laneByKey = createMemo(() => new Map(run().lanes.map((lane) => [lane.key, lane])))
+
+  const laneTitle = (lane: RunLane): string => lane.title ?? lane.agentName ?? lane.peer ?? ''
+  const laneSub = (lane: RunLane): string =>
+    lane.state === 'done' || lane.state === 'queued' ? '' : (lane.lastLine ?? '')
+  const laneTime = (lane: RunLane): string =>
+    lane.elapsedMs === undefined || lane.state === 'queued' ? '' : mmss(lane.elapsedMs)
+
+  /* 派单 / 完成不再是单独的行：状态已经在 lane 行上，再写一句就是重复。 */
+  const detailSteps = (lane: RunLane): ChatMessage[] =>
+    lane.steps.filter(
+      (step) =>
+        step.stage === 'tool' ||
+        step.stage === 'thought' ||
+        step.stage === 'output' ||
+        step.stage === 'waiting',
+    )
+
   return (
     <article class="flex flex-col">
       <ProcessTrace
-        title={props.t('chatProcess')}
-        meta={`${props.turn.steps.length} ${props.t('chatSteps')} · ${props.t('chatTurnElapsed', {
-          duration: formatDuration(props.elapsedMs, props.t),
-        })}`}
+        title={title()}
+        meta={meta()}
+        trailing={
+          <Show when={identities().length > 0}>
+            <span class="flex -space-x-1 pl-1">
+              <For each={identities()}>
+                {(identity) => (
+                  <AgentAvatar name={identity.name} size={16} state={identity.state} stacked />
+                )}
+              </For>
+            </span>
+          </Show>
+        }
         open={props.processOpen}
         onToggle={() => props.onToggleProcess()}
       >
-        <ol class="flex list-none flex-col gap-1.5 p-0">
-          <For each={props.turn.steps}>
-            {(step) => (
-              <TurnStep
-                step={step}
-                t={props.t}
-                locale={props.locale}
-                threadId={props.threadId}
-                onOpenTask={props.onOpenTask}
-                onApprove={props.onApprove}
-                onReject={props.onReject}
-                onAnswer={props.onAnswer}
-                onAuthRetried={props.onAuthRetried}
-              />
-            )}
-          </For>
-        </ol>
+        <Show when={shared().length > 0}>
+          <ol class="flex list-none flex-col gap-1.5 p-0">
+            <For each={shared()}>
+              {(step) => (
+                <TurnStep
+                  step={step}
+                  t={props.t}
+                  locale={props.locale}
+                  threadId={props.threadId}
+                  onOpenTask={props.onOpenTask}
+                  onApprove={props.onApprove}
+                  onReject={props.onReject}
+                  onAnswer={props.onAnswer}
+                  onAuthRetried={props.onAuthRetried}
+                />
+              )}
+            </For>
+          </ol>
+        </Show>
+
+        <Show when={laneKeys().length > 0}>
+          <ol class="mt-1.5 flex list-none flex-col p-0">
+            <For each={laneKeys()}>
+              {(laneKey) => (
+                <Show when={laneByKey().get(laneKey)}>
+                  {(lane) => (
+                    <li>
+                      <button
+                        type="button"
+                        class="flex w-full items-start gap-2 rounded-control py-1 pr-1 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                        aria-expanded={props.laneOpen(laneKey) ? 'true' : 'false'}
+                        onClick={() => props.onToggleLane(laneKey)}
+                      >
+                        <Show
+                          when={(lane().agentName ?? lane().peer ?? '') !== ''}
+                          fallback={<span class="size-[18px] shrink-0" aria-hidden="true" />}
+                        >
+                          <AgentAvatar
+                            name={lane().agentName ?? lane().peer ?? ''}
+                            size={18}
+                            state={avatarStateOf(lane().state)}
+                          />
+                        </Show>
+                        <span class="min-w-0 flex-1">
+                          <span class="flex items-center gap-1.5 text-meta text-ink">
+                            <span class="truncate">{laneTitle(lane())}</span>
+                            <Icon
+                              name="chevronRight"
+                              size={11}
+                              class={`shrink-0 text-ink-3 transition-transform duration-150 ${
+                                props.laneOpen(laneKey) ? 'rotate-90' : ''
+                              }`}
+                            />
+                          </span>
+                          <Show when={laneSub(lane()) !== ''}>
+                            <span class="mt-0.5 block truncate font-mono text-badge text-ink-3">
+                              {laneSub(lane())}
+                            </span>
+                          </Show>
+                        </span>
+                        <span class="flex shrink-0 items-baseline gap-2 text-badge">
+                          <span class={laneTone(lane().state)}>
+                            {laneLabel(lane().state, props.t)}
+                          </span>
+                          <Show when={laneTime(lane()) !== ''}>
+                            <span class="tabular-nums text-ink-3">{laneTime(lane())}</span>
+                          </Show>
+                        </span>
+                      </button>
+                      <Show when={props.laneOpen(laneKey) && detailSteps(lane()).length > 0}>
+                        <ol class="mt-1 mb-1 flex list-none flex-col gap-1.5 pt-0.5 pb-0.5 pl-[26px]">
+                          <For each={detailSteps(lane())}>
+                            {(step) => (
+                              <TurnStep
+                                step={step}
+                                t={props.t}
+                                locale={props.locale}
+                                threadId={props.threadId}
+                                onOpenTask={props.onOpenTask}
+                                onApprove={props.onApprove}
+                                onReject={props.onReject}
+                                onAnswer={props.onAnswer}
+                                onAuthRetried={props.onAuthRetried}
+                              />
+                            )}
+                          </For>
+                        </ol>
+                      </Show>
+                    </li>
+                  )}
+                </Show>
+              )}
+            </For>
+          </ol>
+        </Show>
       </ProcessTrace>
 
       <Show when={props.turn.final}>
@@ -1929,14 +2081,11 @@ function MessageRow(props: {
 
   return (
     <article class={props.message.agentName === undefined ? 'flex flex-col' : 'flex gap-2.5'}>
-      {/* v9：助手侧没有头像与“HubAgent · 时间”；只有 agent 产出带 18px 首字母徽标。 */}
+      {/* v9：助手侧没有头像与“HubAgent · 时间”；只有 agent 产出带 18px 身份位。 */}
       <Show when={props.message.agentName}>
         {(name) => (
-          <span
-            class="mt-[3px] grid size-[18px] shrink-0 place-items-center rounded-[5px] bg-ink text-[9px] font-semibold tracking-tight text-canvas"
-            aria-hidden="true"
-          >
-            {agentBadge(name())}
+          <span class="mt-[3px] shrink-0">
+            <AgentAvatar name={name()} size={18} />
           </span>
         )}
       </Show>

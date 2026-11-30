@@ -651,6 +651,15 @@ describe('执行过程回调', () => {
     expect(dispatched?.text).toContain('mock')
     expect(completed?.agent).toBe('mock')
     expect(steps.filter((step) => step.stage === 'thinking').length).toBeGreaterThan(0)
+
+    /* 并行分轨靠这两个字段：计划带 id，派单/完成带同一个 subtaskId。 */
+    expect(planned?.plan).toHaveLength(1)
+    const subtaskId = planned?.plan?.[0]?.id
+    expect(subtaskId).toBeTruthy()
+    expect(dispatched?.subtaskId).toBe(subtaskId)
+    expect(completed?.subtaskId).toBe(subtaskId)
+    expect(completed?.executionId).toBe(result.executionId)
+    expect(completed?.verdict).toBeDefined()
   })
 })
 
