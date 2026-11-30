@@ -495,9 +495,9 @@ pnpm test:unit -- clarify          # 两个并行问题回答不串（TC-018）
 | `hubagent run` 接 Brain | 仍完成 ACP + 验收，产出 2 条 DecisionRecord |
 | TC-018 两个并行问题 | executionId 不匹配时拒绝路由 |
 
-`pnpm verify` 全绿（用例数与模块数以实际输出为准）。**已知边界**：Pi SDK 已接；`runGoalWithBrain` 用 dispatch 回合执行 delegate/计划子任务（同一 worktree；并行仍属 M7）。`PiBrain` 已用 fake session factory + 真实 DeepSeek smoke 验证；元工具循环用 `meta-tools.test.ts` 覆盖。Runtime 会处理 `revise_plan / delegate / cancel / request_human`，并按 dispatch 回合继续推进。
+`pnpm verify` 全绿（用例数与模块数以实际输出为准）。**已知边界**：Pi SDK 已接；`runGoalWithBrain` 用 dispatch 回合执行 delegate/计划子任务。并行由 Brain 判断（`dependsOn` / `readOnly`），Runtime 只执行安全边界（只读可并行、写独占同一 worktree），见 [ADR 0036](adr/0036-brain-decided-fanout.md)。跨轮次原文：快照只带目录（`history.results`，8 条 × 300 字），全文由 `read_result` 按需读（一回合 ≤3 次），见 [ADR 0037](adr/0037-cross-turn-agent-results.md)。`PiBrain` 已用 fake session factory + 真实 DeepSeek smoke 验证；元工具循环用 `meta-tools.test.ts` 覆盖。Runtime 会处理 `revise_plan / delegate / cancel / request_human`，并按 dispatch 回合继续推进。
 
-**不包含**：多 Agent 并行（M7）、复杂重规划（M8）。
+**不包含**：复杂重规划（M8）。
 
 ---
 
@@ -572,9 +572,9 @@ pnpm test:unit -- idempotency      # 重复投递 → 只有一个 Execution
 - `runtime/acp-retry.ts`：协议/启动重试最多 2 次；执行失败无 diff 时同 Agent 重试 1 次；**进程输出超限（`output_limit`）重试 1 次（沿用原 Task/Subtask）**；有 diff/审批/人工输入不静默重试；重试耗尽才 `failTask`，每次升级写 DecisionRecord。判据与阈值见 ADR 0013。
 - `agent-host` 输出保留分两种：`full`（短命令，超上限即终止）与 `bounded`（长驻 ACP Agent，只留头 16 KB + 尾 64 KB，**不因累计输出杀进程**）；真实事故是 review 回合 7.2 MB 输出顶穿 8 MB 上限。
 - `runtime/acp-transcript.ts`：transcript 落盘前瘦身（丢 `raw._meta` / `message.delta.raw` / `tool.call.update.rawInput`），实测 7.88 MB → 2.42 MB；`runAcpTask` 不再把全部事件常驻内存（建文件前缓冲、之后只计数）。
-- 执行证据新增 `result`（Agent 最终回答，16k 字上限，截断显式标记）与 `sessionId`（回查 Agent 侧原会话）；Brain 快照按 4k 字截断后可见——以前只看得到 verdict，只能再派 Agent 去读 transcript。
+- 执行证据新增 `result`（Agent 最终回答，16k 字上限，截断显式标记）与 `sessionId`（回查 Agent 侧原会话）；Brain 快照用同一个 16k 上限（不再二次砍到 4k）——以前只看得到 verdict，只能再派 Agent 去读 transcript。
 - `brain-run` 主循环接受中途 `revise_plan`（子任务全部成功后再补步骤不再被静默丢弃）；派单选定的 Agent 通过 `subtask.assigned` 写回子任务。
-- 对话最终回答按执行分段（`runtime/chat/agent-outputs.ts`），多 Agent 输出不再拼成一条无归属长文。
+- 对话最终回答按回合形状选：多子任务用 Brain 的收尾总结作结论，Agent 原文留在运行详情；单子任务直接用 Agent 输出（`runtime/chat/agent-outputs.ts` 只作为证据收集）。助手文本按 Markdown 子集渲染（标题/列表/表格/代码）。
 - 测试：`escalation.test.ts` 5、`no-progress.test.ts` 5、`idempotency.test.ts` 2、`recovery.test.ts` 4、`side-effect.test.ts` 2、`brain-run.test.ts` 新增 2 个自动重试用例、`acp-retry.test.ts` 4 个输出超限用例、`agent-host.test.ts` 新增 3 个 bounded 用例、`acp-transcript.test.ts` 5 个痦身用例。
 
 `pnpm verify` 全绿（用例数与模块数以实际输出为准）。**已接**：Selection Engine + 自动换 Agent + 自动重规划（最多 2 次）；`task retry` 对 paused 任务 resume，对 failed 任务创建新 attempt（新 Goal/Task）并执行。

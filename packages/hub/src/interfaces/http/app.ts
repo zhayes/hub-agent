@@ -366,6 +366,23 @@ export function createHttpApp(options: HttpAppOptions): Hono {
     }
   })
 
+  /* 中断当前运行：只请求取消，Runtime 负责取消 ACP 会话并收敛状态。 */
+  app.post('/api/v1/chat/threads/:id/cancel', (context) => {
+    if (options.chat === undefined) return context.json({ code: 'NOT_IMPLEMENTED' }, 501)
+    try {
+      const cancelled = options.chat.cancel(context.req.param('id'))
+      return context.json({ ok: true, cancelled })
+    } catch (error) {
+      return context.json(
+        {
+          code: 'CHAT_REJECTED',
+          message: error instanceof Error ? error.message : String(error),
+        },
+        409,
+      )
+    }
+  })
+
   /* 消息增量推送：客户端不再轮询整页。游标形如 `<createdAt>~<messageId>`。 */
   app.get('/api/v1/chat/threads/:id/stream', (context) => {
     const threadId = asChatThreadId(context.req.param('id'))

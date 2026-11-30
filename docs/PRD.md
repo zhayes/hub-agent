@@ -65,7 +65,7 @@
 
 > **本版修订要点（V1.8 → V1.9）：控制台外壳改为三栏**（ADR 0032）
 >
-> 1. **取消顶栏**：左栏常驻（新建工作区 / Agent 活动 / 注意力 / 按目录分组的会话 / 设置）、中栏干活、右栏运行详情；注意力指示器移到左栏，仍无待办时不出现。
+> 1. **取消顶栏**：左栏常驻（新建工作区 / Agent 活动 / 注意力 / 按目录分组的会话 / 设置）、中栏干活、右栏运行详情；注意力指示器移到左栏，仍无待办时不出现。每个工作区分组标题右侧有「+」，直接在该工作区开新对话（不弹目录框）。
 > 2. **设置改为可深链的弹框**（`/settings`、`/settings/:section`）；Agent 接入从与现场并列的分段改为设置里的一节，`/registry` replace 到 `/settings/agents`。
 > 3. **运行仍是对象**：`/tasks/:id` 深链打开的是右栏详情（不离开对话），没有来源会话时中栏退回运行索引。
 > 4. 本条**变更 V1.7 修订点 ③ 的导航形态**；Web 是唯一人类入口（§2.1）与“就地处理完”（§2.3）不变。
@@ -693,7 +693,7 @@ Task: Develop Authentication Module
 - 前置任务。
 - 执行条件。
 - 任务优先级。
-- 是否允许并行。
+- 是否允许并行：由子任务依赖与只读声明表达（`dependsOn` / `readOnly`，见 ADR 0036）。
 - 所需 Agent 能力。
 - 权限要求。
 - 验收条件。
@@ -1064,11 +1064,13 @@ type ExecutionStatus =
 - 一个 Task 可以包含多个 Subtask。
 - 一个 Subtask 可以依赖多个前置 Subtask。
 - 无依赖且资源允许的任务可以并行执行。
+- 并行由 Brain 声明（`dependsOn` / `readOnly`）、Runtime 执行边界：同一 worktree 下只读子任务可并行，写子任务独占；「只读」以只读沙箱强制执行，不采信声明（ADR 0036）。
 - 同一工作区存在文件冲突风险时，必须进行隔离或串行化。
 - 每一次执行都要有独立 Execution ID。
 - 必须保留每次执行的输入、输出和错误信息。
 - 任务完成必须检查所有必要 Subtask。
 - 任务取消需要传播到可取消的执行实例。
+- 用户在控制台中断当前运行属于 **cancel** 语义：Execution / Subtask / Task 落 `canceled`，不得记为 `failed`，也不得触发自动重试；已完成的步骤与证据保留。
 - 任务暂停需要**先**把其下活跃执行转为 `paused`（或终止），**再**迁移 Task；恢复时顺序相反，先恢复 Task 再恢复执行。
 - `paused` **不占用 Agent 的并发配额**（该 Agent 可以接新任务），但**继续持有 `WorkspaceLease`**：现场不能被覆盖。
 - 因此暂停必须受租约上限约束：同一项目同时 `paused` 的执行数达到上限（默认 3）时，拒绝新暂停并提示用户取消或等待，否则工作区会被锁死。
@@ -1268,6 +1270,7 @@ type VerificationCheck =
 
 - `llmReview` 只能当兜底，且必须引用实际证据（diff、日志、命令输出）。
 - 无法自动化的项必须显式标记为“待人工确认”，不得默认通过。
+- **`diffScope` 通过不等于成果可用**：它只证明改动没越界。没有配置任何 `command` / `fileExists` 类检查时，界面与过程文案不得写“验收通过”，必须写明本次核验了什么（例如“未配置验收命令，仅校验了改动范围”，见 ADR 0036）。
 - 每个检查必须保存：命令、退出码、时间、输出摘要、日志引用。
 
 ### 6.7.6 证据链
@@ -2852,6 +2855,7 @@ Brain 不直接调用 ACP / A2A。Brain 只能调用一组稳定的元工具，�
 | `delegate_task` | 下发任务契约 | 是（校验）+ 异步 |
 | `await_any` | 读快照：返回已终态与待执行的子任务（不阻塞，见 §13.5.3） | 是 |
 | `get_task_result` | 结果摘要 + 证据引用 | 是 |
+| `read_result` | 读本会话历史某次执行的**完整回答**（≤16k，一回合最多 3 次） | 是 |
 | `cancel_task` | 取消执行 | 是 |
 | `revise_plan` | 提交计划修订 | 是（校验） |
 | `request_human` | 发起人工决策 | 是 |
@@ -2946,6 +2950,7 @@ await_any({}): Promise<{
 ### 13.5.4 工具返回约定
 
 - 返回值必须精简（摘要 + 证据引用），不得返回原始 transcript。
+- 例外：`read_result` 返回 Agent 的**最终回答**（不是 transcript），上限与证据一致（16k），超长显式标记并给出真实字数（§13.5.7）。
 - 大文本一律返回引用（`outputRef` / `transcriptRef`），由 Brain 按需读取。
 - 状态判定字段只能来自 Runtime，不得采信 Agent 自述字段。
 - 工具调用必须记录 `actor = brain`，并关联 `traceId`。
@@ -3006,6 +3011,28 @@ interface HumanAnswer {
 - 未回答的 `clarify` 不阻塞其他并行 Subtask，但阻塞该 Execution 的后续重试。
 - 问题与答案必须落库并进 `DecisionRecord`（可解释性）。
 - **不做“猜测式自动回答”**：Brain 不得代替用户回答，也不得在超时后自行拍一个答案继续跑。
+
+### 13.5.7 read_result（跨轮次原文）
+
+同轮次的子任务产出已经在快照里（每个执行上限 16k）；**跨轮次**不自动带上下文：Pi 每回合新建 session，轮与轮之间只有快照这一条通道。所以原文分两条路（ADR 0037）：
+
+- 快照 `history.results` 只放**目录**：`{subtaskId, taskId, title, agentName, chars, preview(≤300 字)}`，最多 8 条、整块 ≤3k 字符；
+- 全文进 `read_result({ subtaskId })`，**只列在目录里的可以读**。
+
+```typescript
+read_result({ subtaskId }): Promise<
+  | { subtaskId, title?, agentName?, chars: number, truncated: boolean, text: string }
+  | { error: "result_not_found"; subtaskId: string }
+  | { error: "read_limit_reached"; limit: number; subtaskId: string }
+>;
+```
+
+规则：
+
+- 一回合最多 3 次；超限明确拒答，不静默截断。
+- 找不到就返回 `result_not_found`，**不返回空串**（空串会被模型当成“原文是空的”）。
+- 用户提到已完成的工作（刚才 / 之前 / 那份 / 再补一份 / 对比 / 汇总）时，Brain 应先 `read_result` 再作答。
+- **禁止**为了“取回原文”重新派 Agent 重跑，也**禁止**派 Agent 去读它们自己的会话目录（`~/.codex`、`~/.codebuddy`、`~/.dsh` 等）。
 
 ## 13.6 补充端点（V1.0 只读 / 视图层）
 
@@ -3088,6 +3115,7 @@ V1 建议目标：
 ## 14.5 并发与限流
 
 - 并发上限必须分层：Goal 级、Agent 级、Provider 级。
+- 并行与否由 Brain 判断（ADR 0036），Runtime 只执行安全边界：缺省同时 3 个子任务、同一 Agent 缺省 1 个会话；写子任务在同一个 worktree 内独占。
 - 并发计数口径必须写死：`active` = `starting` / `running` / `waiting_permission` / `waiting_input`；`paused` **不占** Agent 并发，但**占** `WorkspaceLease`。
 - 租约上限与并发上限是两套独立配置：并发用完是排队，租约用完是拒绝（不允许暂停 / 不允许再开 worktree）。
 - 同一 Agent 能否并行，受其自身能力约束（是否支持多 Session）。

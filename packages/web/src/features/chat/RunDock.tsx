@@ -13,9 +13,19 @@ export interface DockAgent {
   status: 'running' | 'done' | 'failed'
 }
 
+/** 计划里的一步：dock 回答「现在跑到哪、后面还有什么」。 */
+export interface DockStep {
+  id: string
+  title: string
+  agentName?: string
+  status: 'pending' | 'running' | 'done' | 'failed' | 'waiting'
+}
+
 export interface RunDockProps {
   phase: RunPhase
   agents: DockAgent[]
+  /** 当前任务的计划步骤；有它就优先展示步骤而不是 Agent 名。 */
+  plan?: DockStep[]
   /** 本会话（同一 task）里待你仲裁的事。 */
   approvals: AttentionItem[]
   elapsedMs: number
@@ -84,6 +94,14 @@ export function RunDock(props: RunDockProps) {
         ? props.t('dockApprovalOne')
         : props.t('dockApprovals', { count: props.approvals.length })
     }
+    const steps = props.plan ?? []
+    if (steps.length > 0) {
+      const done = steps.filter((step) => step.status === 'done' || step.status === 'failed').length
+      const progress = props.t('dockPlanProgress', { done, total: steps.length })
+      return props.phase === 'running'
+        ? `${progress} · ${formatElapsed(props.elapsedMs)}`
+        : progress
+    }
     const count = props.agents.length
     if (props.phase === 'running') {
       return `${props.t('dockAgents', { count })} · ${formatElapsed(props.elapsedMs)}`
@@ -119,43 +137,104 @@ export function RunDock(props: RunDockProps) {
               keyed
               fallback={
                 <Show
-                  when={props.agents.length > 0}
-                  fallback={<p class="text-badge text-ink-3">{props.t('attentionClear')}</p>}
+                  when={(props.plan ?? []).length > 0}
+                  fallback={
+                    <Show
+                      when={props.agents.length > 0}
+                      fallback={<p class="text-badge text-ink-3">{props.t('attentionClear')}</p>}
+                    >
+                      <ul class="flex list-none flex-col gap-1.5 p-0">
+                        <For each={props.agents}>
+                          {(agent) => (
+                            <li class={row}>
+                              <span
+                                class={`${badge} ${
+                                  agent.status === 'running'
+                                    ? 'ring-2 ring-accent/40'
+                                    : agent.status === 'failed'
+                                      ? 'bg-danger text-canvas'
+                                      : ''
+                                }`}
+                                aria-hidden="true"
+                              >
+                                {agentBadge(agent.name)}
+                              </span>
+                              <span class="shrink-0 text-ink">{agent.name}</span>
+                              <span class="min-w-0 flex-1 truncate text-ink-2">
+                                {agent.label === '' ? '' : `· ${agent.label}`}
+                              </span>
+                              <span
+                                class={`shrink-0 text-badge ${
+                                  agent.status === 'failed'
+                                    ? 'text-danger'
+                                    : agent.status === 'done'
+                                      ? 'text-success'
+                                      : 'text-ink-3'
+                                }`}
+                              >
+                                {agent.status === 'failed'
+                                  ? props.t('stepFailed')
+                                  : agent.status === 'done'
+                                    ? props.t('stepDone')
+                                    : props.t('stepRunning')}
+                              </span>
+                            </li>
+                          )}
+                        </For>
+                      </ul>
+                    </Show>
+                  }
                 >
+                  {/* 计划步骤：当前 + 后续一目了然，不用去右栏才知道还有几步。 */}
                   <ul class="flex list-none flex-col gap-1.5 p-0">
-                    <For each={props.agents}>
-                      {(agent) => (
+                    <For each={props.plan ?? []}>
+                      {(step) => (
                         <li class={row}>
                           <span
-                            class={`${badge} ${
-                              agent.status === 'running'
-                                ? 'ring-2 ring-accent/40'
-                                : agent.status === 'failed'
-                                  ? 'bg-danger text-canvas'
-                                  : ''
+                            class={`size-[9px] shrink-0 rounded-full ${
+                              step.status === 'running'
+                                ? 'bg-accent ring-2 ring-accent/30'
+                                : step.status === 'done'
+                                  ? 'bg-ink-3'
+                                  : step.status === 'failed'
+                                    ? 'bg-danger'
+                                    : step.status === 'waiting'
+                                      ? 'bg-warning'
+                                      : 'border-[1.5px] border-control'
                             }`}
                             aria-hidden="true"
+                          />
+                          <span
+                            class={`min-w-0 flex-1 truncate ${
+                              step.status === 'pending' ? 'text-ink-3' : 'text-ink'
+                            }`}
+                            title={step.title}
                           >
-                            {agentBadge(agent.name)}
+                            {step.title}
                           </span>
-                          <span class="shrink-0 text-ink">{agent.name}</span>
-                          <span class="min-w-0 flex-1 truncate text-ink-2">
-                            {agent.label === '' ? '' : `· ${agent.label}`}
-                          </span>
+                          <Show when={step.agentName !== undefined && step.agentName !== ''}>
+                            <span class="shrink-0 text-badge text-ink-3">{step.agentName}</span>
+                          </Show>
                           <span
                             class={`shrink-0 text-badge ${
-                              agent.status === 'failed'
+                              step.status === 'failed'
                                 ? 'text-danger'
-                                : agent.status === 'done'
+                                : step.status === 'done'
                                   ? 'text-success'
-                                  : 'text-ink-3'
+                                  : step.status === 'waiting'
+                                    ? 'text-warning'
+                                    : 'text-ink-3'
                             }`}
                           >
-                            {agent.status === 'failed'
+                            {step.status === 'failed'
                               ? props.t('stepFailed')
-                              : agent.status === 'done'
+                              : step.status === 'done'
                                 ? props.t('stepDone')
-                                : props.t('stepRunning')}
+                                : step.status === 'waiting'
+                                  ? props.t('chatTurnWaiting')
+                                  : step.status === 'running'
+                                    ? props.t('stepRunning')
+                                    : props.t('stepPending')}
                           </span>
                         </li>
                       )}

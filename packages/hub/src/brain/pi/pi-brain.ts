@@ -3,6 +3,7 @@ import type {
   BrainAction,
   BrainDeltaSink,
   BrainInput,
+  BrainTurnContext,
   DecisionRationale,
   OrchestratorBrain,
 } from '../types'
@@ -32,8 +33,12 @@ export class PiBrain implements OrchestratorBrain {
     this.agentDir = options.agentDir
   }
 
-  async step(input: BrainInput, sink?: BrainDeltaSink): Promise<BrainAction[]> {
-    const meta = createMetaTools(input)
+  async step(
+    input: BrainInput,
+    sink?: BrainDeltaSink,
+    context?: BrainTurnContext,
+  ): Promise<BrainAction[]> {
+    const meta = createMetaTools(input, context)
     const session = await this.factory.create({
       cwd: this.cwd,
       systemPrompt: buildBrainSystemPrompt(input.conversation !== undefined),

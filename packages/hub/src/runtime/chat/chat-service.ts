@@ -40,6 +40,7 @@ import { failTask } from '../recovery/fail'
 import { resumeExecution } from '../resume-execution'
 import { completeTaskAfterDelivery } from '../workspace/finalize'
 import { collectAgentOutputs } from './agent-outputs'
+import { threadHistoryTaskIds } from './history-results'
 import { scopeAgents, verificationChecks } from './run-settings'
 
 export interface ChatServiceOptions {
@@ -170,6 +171,8 @@ function toolLabel(raw: unknown): string {
 
 export class ChatService {
   private readonly active = new Set<string>()
+  /** 每个正在跑的会话一个中断控制器：用户点「停止」时 abort 掉这次运行。 */
+  private readonly cancels = new Map<string, AbortController>()
 
   constructor(private readonly options: ChatServiceOptions) {}
 
@@ -642,8 +645,23 @@ export class ChatService {
     conversation: ChatTurn[],
   ): void {
     this.active.add(threadId)
+    const controller = new AbortController()
+    this.cancels.set(threadId, controller)
     updateChatThread(this.options.db, threadId, { status: 'active' })
-    void this.run(threadId, objective, agentName, userMessage, conversation)
+    void this.run(threadId, objective, agentName, userMessage, conversation, controller.signal)
+  }
+
+  /**
+   * 中断当前运行。
+   *
+   * 只 abort：取消是**请求**，真正的收尾（取消 ACP 会话、把 Execution 落 canceled）
+   * 在 Runtime 里完成，否则“界面已停、进程还在写”会和状态对不上。
+   */
+  cancel(id: string): boolean {
+    const controller = this.cancels.get(id)
+    if (controller === undefined) return false
+    controller.abort()
+    return true
   }
 
   /**
@@ -974,18 +992,38 @@ export class ChatService {
     agentName: string,
     userMessage: ChatMessage,
     conversation: ChatTurn[],
+    signal: AbortSignal,
   ): Promise<void> {
     const db = this.options.db
-    let sink: ReturnType<ChatService['createEventSink']> | undefined
+    /*
+     * 并行执行时多个 Agent 的 ACP 事件会交错到达：每个执行者各建一个 sink，
+     * 步骤/工具/流式输出才不会全记到“会话默认 Agent”名下。
+     */
+    const sinks = new Map<string, ReturnType<ChatService['createEventSink']>>()
+    const sinkFor = (name: string): ReturnType<ChatService['createEventSink']> => {
+      const existing = sinks.get(name)
+      if (existing !== undefined) return existing
+      const created = this.createEventSink(threadId, name)
+      sinks.set(name, created)
+      return created
+    }
     let brainStream: ReturnType<ChatService['createBrainStream']> | undefined
     let stderrTail: string[] = []
     try {
       const agent = resolveAgent(db, agentName)
       const agents = listAgents(db)
       /* 会话级运行设置：验收命令 / 可用 Agent（ADR 0029 §2.4）。 */
-      const settings = getChatThread(db, threadId)?.runSettings ?? DEFAULT_RUN_SETTINGS
+      const threadBefore = getChatThread(db, threadId)
+      const settings = threadBefore?.runSettings ?? DEFAULT_RUN_SETTINGS
       const scoped = scopeAgents(agents, settings)
-      const sink = this.createEventSink(threadId, agentName)
+      /*
+       * 本会话之前跑过哪些任务：交给 Brain 当“原文目录”（ADR 0037）。
+       * 此刻 thread.taskId 还是上一轮的任务，正好是用户说“刚才那份”时指的东西。
+       */
+      const historyTaskIds = threadHistoryTaskIds(db, threadId, {
+        ...(threadBefore?.taskId === undefined ? {} : { currentTaskId: threadBefore.taskId }),
+      })
+      const primarySink = sinkFor(agentName)
       const analysis = appendChatMessage(db, {
         threadId,
         role: 'assistant',
@@ -1007,6 +1045,7 @@ export class ChatService {
         checks: verificationChecks(settings),
         clientVersion: this.options.clientVersion,
         completeOnSuccess: true,
+        ...(historyTaskIds.length === 0 ? {} : { historyTaskIds }),
         ...(this.options.remote === undefined ? {} : { remote: this.options.remote }),
         onProgress: (step) => {
           appendChatMessage(db, {
@@ -1018,7 +1057,8 @@ export class ChatService {
             ...(step.agent === undefined ? {} : { agentName: step.agent }),
           })
         },
-        onEvent: sink.onEvent,
+        onAgentEvent: (event, name) => sinkFor(name).onEvent(event),
+        signal,
         onStderr: (line) => {
           if (line.trim() === '') return
           stderrTail = [...stderrTail.slice(-14), line]
@@ -1041,14 +1081,30 @@ export class ChatService {
       const thread = getChatThread(db, threadId)
       const waiting =
         result.stopReason === 'waiting_input' || result.stopReason === 'waiting_approval'
+      /* 中断不是失败：回到 idle，用户可以接着发；任务侧的 canceled 在 Runtime 里落。 */
+      const canceled = result.stopReason === 'canceled' || signal.aborted
       updateChatThread(db, threadId, {
-        status:
-          result.ok || result.reply !== undefined ? 'completed' : waiting ? 'waiting' : 'failed',
+        status: canceled
+          ? 'idle'
+          : result.ok || result.reply !== undefined
+            ? 'completed'
+            : waiting
+              ? 'waiting'
+              : 'failed',
         ...(result.taskId === undefined ? {} : { taskId: result.taskId }),
         ...(result.goalId === undefined ? {} : { goalId: result.goalId }),
       })
-      /* 任务成功时，最终回答用 Agent 自己的输出，而不是 Brain 的“任务完成/编号”总结。 */
-      const produced = result.ok ? sink.finalizeOutput() : undefined
+      if (canceled) {
+        appendChatMessage(db, {
+          threadId,
+          role: 'assistant',
+          kind: 'result',
+          content: '已中断这次运行；已完成的步骤与证据都保留在运行详情里。',
+          ...(result.taskId === undefined ? {} : { taskId: result.taskId }),
+        })
+      }
+      /* 单子任务时回答直接用 Agent 输出；多子任务时见下面的 synthesis。 */
+      const produced = result.ok ? primarySink.finalizeOutput() : undefined
       const segments =
         result.ok && result.goalId !== undefined
           ? collectAgentOutputs(
@@ -1057,19 +1113,37 @@ export class ChatService {
               new Map(listAgents(db).map((agent) => [String(agent.id), agent.name])),
             )
           : []
+      /*
+       * 多个子任务 = 用户要的是「汇总」，不是一个又一个原文。
+       * 这时 Brain 的收尾总结才是结论；各 Agent 的原文留在运行详情（证据面），
+       * 不再当成回答整包倒进对话（几万字原始 md 会把对话读断）。
+       */
+      const synthesis = segments.length > 1 ? (result.reply ?? '').trim() : ''
       /* 已产出“回答”？分段列表与流式文本任一有内容都算，避免后面再多补一条“任务完成”。 */
-      const answered = produced !== undefined || segments.length > 0
+      const answered = synthesis !== '' || produced !== undefined || segments.length > 0
       if (answered) {
         brainStream?.finish(undefined)
         if (produced !== undefined) {
-          /* 流式输出行收成一句提示，完整结果追加到回合末尾（保证是最后一条回答）。 */
+          /* 流式输出行收成一句提示：原文去哪了取决于这一轮有没有汇总。 */
           updateChatMessage(db, asChatMessageId(produced.id), {
             kind: 'progress',
             stage: 'output',
-            content: 'Agent 输出已生成，完整内容见下方回答。',
+            content:
+              synthesis === ''
+                ? 'Agent 输出已生成，完整内容见下方回答。'
+                : 'Agent 输出已生成，原文见运行详情。',
           })
         }
-        if (segments.length > 0) {
+        if (synthesis !== '') {
+          appendChatMessage(db, {
+            threadId,
+            role: 'assistant',
+            kind: 'text',
+            content: synthesis,
+            ...(thread?.goalId === undefined ? {} : { goalId: thread.goalId }),
+            ...(result.taskId === undefined ? {} : { taskId: result.taskId }),
+          })
+        } else if (segments.length > 0) {
           /*
            * 每个子任务单独成段：一次对话可能派给多个 Agent（workbuddy + dsh），
            * 以前它们的输出会累加到同一个字符串里、无归属、并且 20k 以后被静默砍掉。
@@ -1187,9 +1261,10 @@ export class ChatService {
         })
       }
     } finally {
-      sink?.flush()
+      for (const item of sinks.values()) item.flush()
       brainStream?.dispose()
       this.active.delete(userMessage.threadId)
+      this.cancels.delete(userMessage.threadId)
     }
   }
 }

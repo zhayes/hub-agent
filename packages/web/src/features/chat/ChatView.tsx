@@ -1,10 +1,10 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { inspector } from '../../app/inspector'
 import { Button } from '../../components/ui/Button'
-import { RichText } from '../../components/ui/CodeBlock'
 import { fieldControl } from '../../components/ui/Field'
 import { Icon, type IconName } from '../../components/ui/Icon'
 import { LoadingState } from '../../components/ui/LoadingState'
+import { RichText } from '../../components/ui/Markdown'
 import { ProcessTrace } from '../../components/ui/ProcessTrace'
 import { ThinkingTrace } from '../../components/ui/ThinkingTrace'
 import { toast } from '../../components/ui/Toaster'
@@ -30,7 +30,7 @@ import { deriveAttention } from '../../shared/attention'
 import { shortenId } from '../../shared/format'
 import { type Locale, type MessageKey, statusKey, type Translator } from '../../shared/i18n'
 import { draft } from './draft'
-import { agentBadge, type DockAgent, RunDock, type RunPhase } from './RunDock'
+import { agentBadge, type DockAgent, type DockStep, RunDock, type RunPhase } from './RunDock'
 import { RunSettingsDialog } from './RunSettingsDialog'
 import {
   readCachedThread,
@@ -82,10 +82,20 @@ export function ChatView(props: ChatViewProps) {
   const [messages, setMessages] = createSignal<ChatMessage[]>([])
   const [text, setText] = createSignal(readUnsavedDraft())
   const [busy, setBusy] = createSignal(false)
+  /* 点过停止之后到 Runtime 真正收尾之间，按钮置灰（避免连点）。 */
+  const [stopping, setStopping] = createSignal(false)
   const [error, setError] = createSignal('')
   /* 侧栏的「创建新工作区」把路径放在 draft 里：新开的草稿直接沿用它。
      注意不能在这里“取走”——这一步会重建对话页，旧实例吃掉的路径就丢了。 */
   const [workspace, setWorkspace] = createSignal<string>(draft.workspace() ?? '')
+  /* 草稿态是响应式的：侧栏点某个工作区的「+」时不一定重建对话页（已在 /chat），
+     所以这里跟着 draft 同步，而不是只在挂载时读一次。 */
+  createEffect(
+    () => draft.workspace(),
+    (fromDraft) => {
+      if (fromDraft !== undefined && fromDraft !== '') setWorkspace(fromDraft)
+    },
+  )
   const [permissionMode, setPermissionMode] = createSignal<PermissionMode>(readPermissionMode())
   const [runSettingsOpen, setRunSettingsOpen] = createSignal(false)
   const [picking, setPicking] = createSignal(false)
@@ -300,6 +310,19 @@ export function ChatView(props: ChatViewProps) {
     props.onClearThread()
   }
 
+  /* 中断：只发请求，状态收尾由 Runtime 完成（canceled 不是 failed）。 */
+  const stopRun = async (): Promise<void> => {
+    const current = thread()
+    if (current === undefined || stopping()) return
+    setStopping(true)
+    try {
+      await chatApi.cancel(current.id)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+      setStopping(false)
+    }
+  }
+
   const send = async (): Promise<void> => {
     const value = text().trim()
     if (value === '' || busy() || active()) return
@@ -458,6 +481,14 @@ export function ChatView(props: ChatViewProps) {
   /* 用户目录缩成 `~`：路径是给人看的，不是给 shell 看的。 */
   const shortPath = (path: string): string => path.replace(/^\/Users\/[^/]+/, '~')
 
+  /* 权限档的中文/英文文案：可见层与 select 选项共用一份。 */
+  const permissionText = (): string => {
+    const mode = thread()?.permissionMode ?? permissionMode()
+    if (mode === 'read-only') return props.t('permissionReadOnly')
+    if (mode === 'full') return props.t('permissionFull')
+    return props.t('permissionWorkspaceWrite')
+  }
+
   const runSettingsDirty = (): boolean => {
     const settings = thread()?.runSettings ?? DEFAULT_RUN_SETTINGS
     return settings.verifyCommands.length > 0 || settings.agents.length > 0
@@ -501,6 +532,35 @@ export function ChatView(props: ChatViewProps) {
       }
       if (value.taskId === undefined) return
       loadTaskDetail(value.taskId)
+    },
+  )
+
+  /*
+   * 运行期间任务详情一直在变（子任务状态、新证据），而 task.status 整轮都是 running——
+   * 只靠它触发的话，dock 与回合里的文件清单会冻在开局那一刻（真实反馈：dsh 跑完了还显示 running）。
+   * 跟着新消息节流重拉；没有新消息时由一个 2s 的慢轮询兜住“只是状态变了”。
+   */
+  let taskDetailAt = 0
+  const refreshTaskDetail = (): void => {
+    const id = thread()?.taskId
+    if (id === undefined || !active()) return
+    const now = Date.now()
+    if (now - taskDetailAt < 1_200) return
+    taskDetailAt = now
+    loadTaskDetail(id)
+  }
+
+  createEffect(
+    () => messages().length,
+    () => refreshTaskDetail(),
+  )
+
+  createEffect(
+    () => (active() ? thread()?.taskId : undefined),
+    (id) => {
+      if (id === undefined) return
+      const timer = setInterval(() => refreshTaskDetail(), 2_000)
+      onCleanup(() => clearInterval(timer))
     },
   )
 
@@ -624,6 +684,7 @@ export function ChatView(props: ChatViewProps) {
     stopElapsedClock()
     const current = thread()
     if (!active() || current === undefined) {
+      setStopping(false)
       setThinkingMs(0)
       if (current !== undefined) writeCachedThread(current.id, { runStartedAt: undefined })
       return
@@ -743,8 +804,38 @@ export function ChatView(props: ChatViewProps) {
     return [...byAgent.values()]
   }
 
-  const dockVisible = (): boolean =>
-    thread() !== undefined && (turns().length > 0 || dockApprovals().length > 0)
+  const agentNameOf = (id: string): string =>
+    props.agents.find((agent) => agent.id === id)?.name ?? shortenId(id)
+
+  const dockStepStatus = (status: string): DockStep['status'] => {
+    if (status === 'succeeded') return 'done'
+    if (status === 'failed' || status === 'canceled' || status === 'skipped') return 'failed'
+    if (status === 'waiting_approval' || status === 'waiting_input' || status === 'paused')
+      return 'waiting'
+    if (status === 'running' || status === 'assigned' || status === 'starting') return 'running'
+    return 'pending'
+  }
+
+  /* 计划步骤：右栏详情已经拉过 subtasks，直接复用，不为 dock 再请求一次。 */
+  const dockPlan = (): DockStep[] => {
+    const subs = taskDetail()?.subtasks ?? []
+    return subs.map((subtask) => ({
+      id: subtask.id,
+      title: subtask.title,
+      ...(subtask.assignedAgentId === undefined
+        ? {}
+        : { agentName: agentNameOf(subtask.assignedAgentId) }),
+      status: dockStepStatus(subtask.status),
+    }))
+  }
+
+  const dockVisible = (): boolean => {
+    if (thread() === undefined) return false
+    /* 只有“正在跑”或“等你”才占输入框上方这一行；跑完就撤走，
+       不再留一个「Finished / 0 agents」的空壳。 */
+    const phase = dockPhase()
+    return phase === 'running' || phase === 'waiting'
+  }
 
   const dockOpen = (): boolean => {
     const override = dockOverride()
@@ -986,6 +1077,7 @@ export function ChatView(props: ChatViewProps) {
             <RunDock
               phase={dockPhase()}
               agents={dockAgents()}
+              plan={dockPlan()}
               approvals={dockApprovals()}
               elapsedMs={thinkingMs()}
               open={dockOpen()}
@@ -1063,15 +1155,21 @@ export function ChatView(props: ChatViewProps) {
               />
               <div class="mt-2 flex h-[22px] items-center gap-1">
                 {/* 权限：可点触发器（盾 11 + 文案 + chevron），不是说明文字（§12.6）。
-                    原生 select 保留语义与键盘。 */}
+                    宽度必须由**当前文案**决定：原生 select 的固有宽度取最长选项，
+                    会把 “View only” 后面撑出一大片空白，chevron 与文案的间距也随之变。
+                    所以可见层用 span，select 透明盖在上面，语义与键盘保持不变。 */}
                 <label
-                  class="relative inline-flex h-[22px] items-center gap-[5px] rounded-control px-1 text-badge font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-within:bg-hover focus-within:text-ink"
+                  class="relative inline-flex h-[22px] items-center gap-1 rounded-control px-1 text-badge font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-within:bg-hover focus-within:text-ink focus-within:ring-2 focus-within:ring-ring/35"
                   title={props.t('workspace')}
                 >
                   <Icon name="shield" size={11} class="shrink-0" />
+                  <span class="pointer-events-none inline-flex items-center gap-1">
+                    <span class="whitespace-nowrap">{permissionText()}</span>
+                    <Icon name="chevronDown" size={10} class="shrink-0" />
+                  </span>
                   <select
                     id="chat-permission"
-                    class="cursor-pointer appearance-none border-0 bg-transparent pr-4 text-badge font-medium text-ink-3 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                    class="absolute inset-0 size-full cursor-pointer appearance-none opacity-0"
                     value={thread()?.permissionMode ?? permissionMode()}
                     disabled={active()}
                     onChange={(event) => {
@@ -1093,11 +1191,6 @@ export function ChatView(props: ChatViewProps) {
                     <option value="workspace-write">{props.t('permissionWorkspaceWrite')}</option>
                     <option value="full">{props.t('permissionFull')}</option>
                   </select>
-                  <Icon
-                    name="chevronDown"
-                    size={10}
-                    class="pointer-events-none absolute right-0 shrink-0"
-                  />
                 </label>
                 {/* 限制可用 Agent：只给一个漏斗图标（§12.6），点开是另一层弹框。
                     非默认时带一个小圆点，否则没人记得自己改过。 */}
@@ -1125,15 +1218,32 @@ export function ChatView(props: ChatViewProps) {
                   <kbd class="ml-1 rounded border border-line px-1 text-[10px] leading-4">⇧⏎</kbd>
                   {props.t('newlineHint')}
                 </span>
-                <button
-                  type="submit"
-                  class="grid size-[30px] flex-none place-items-center rounded-full bg-ink text-canvas transition-transform duration-160 ease-[var(--ease-out)] hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:scale-[0.94] disabled:bg-line-strong disabled:text-ink-3 disabled:hover:opacity-100"
-                  aria-label={props.t('send')}
-                  title={props.t('send')}
-                  disabled={busy() || active() || text().trim() === '' || picking()}
+                <Show
+                  when={active()}
+                  fallback={
+                    <button
+                      type="submit"
+                      class="grid size-[30px] flex-none place-items-center rounded-full bg-ink text-canvas transition-transform duration-160 ease-[var(--ease-out)] hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:scale-[0.94] disabled:bg-line-strong disabled:text-ink-3 disabled:hover:opacity-100"
+                      aria-label={props.t('send')}
+                      title={props.t('send')}
+                      disabled={busy() || text().trim() === '' || picking()}
+                    >
+                      <Icon name="arrowUp" size={15} />
+                    </button>
+                  }
                 >
-                  <Icon name="arrowUp" size={15} />
-                </button>
+                  {/* 运行中不是“把发送键变灰”：给一个可点的停止键，并说明正在停止。 */}
+                  <button
+                    type="button"
+                    class="grid size-[30px] flex-none place-items-center rounded-full bg-ink text-canvas transition-transform duration-160 ease-[var(--ease-out)] hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:scale-[0.94] disabled:bg-line-strong disabled:text-ink-3"
+                    aria-label={stopping() ? props.t('chatStopping') : props.t('chatStop')}
+                    title={stopping() ? props.t('chatStopping') : props.t('chatStop')}
+                    disabled={stopping()}
+                    onClick={() => void stopRun()}
+                  >
+                    <span class="size-[9px] rounded-[2px] bg-canvas" aria-hidden="true" />
+                  </button>
+                </Show>
               </div>
             </div>
           </div>

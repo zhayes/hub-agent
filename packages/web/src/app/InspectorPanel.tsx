@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import { Button } from '../components/ui/Button'
 import { Icon } from '../components/ui/Icon'
 import { IconButton } from '../components/ui/IconButton'
@@ -101,6 +101,13 @@ export function InspectorPanel(props: { locale: Locale; t: Translator }) {
       }
       setView((current) => (current?.task.id === value.id ? current : undefined))
       loadTask(value.id)
+      /*
+       * 任务整轮都是 running：只靠状态变化触发的话，右栏会冻在打开那一刻
+       * （真实反馈：子任务已完成，右栏还写 running）。运行期间慢轮询兜住。
+       */
+      if (value.status !== 'running') return
+      const timer = setInterval(() => loadTask(value.id), 2_000)
+      onCleanup(() => clearInterval(timer))
     },
   )
 

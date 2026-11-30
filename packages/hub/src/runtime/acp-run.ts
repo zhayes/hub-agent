@@ -70,6 +70,8 @@ export const DEFAULT_ACP_MAX_STDERR_BYTES = 8 * 1024 * 1024
  * 典型 review 5–10k 字，16k 足够放下“结论 + 要点”，又不至于把库写爆。
  */
 const MAX_RESULT_CHARS = 16_000
+/** 中断后给 Agent 的收尾宽限：过了就断连接（prompt 默认超时 30 分钟太长了）。 */
+const CANCEL_GRACE_MS = 5_000
 
 export interface RunAcpTaskOptions {
   db: Db
@@ -133,6 +135,11 @@ export interface RunAcpTaskOptions {
   /** 验收日志目录；默认 ~/.hubagent/artifacts/<executionId> */
   artifactDir?: string
   approvalDecisionMode?: 'once' | 'policy'
+  /**
+   * 用户中断：abort 后发 `session/cancel`，并给 Agent 一个宽限期；
+   * 逾期直接断开连接，不让用户等到 30 分钟 prompt 超时。
+   */
+  signal?: AbortSignal
   onEvent?: (event: AcpExecutionEvent) => void
   onStderr?: (line: string) => void
 }
@@ -197,6 +204,9 @@ export async function runAcpTask(options: RunAcpTaskOptions): Promise<RunAcpTask
   let transcriptRef: string | undefined
   let acp: AcpClient | undefined
   let baseSha: string | undefined
+  /* 中断相关：宽限计时器与监听器要在 finally 里拆掉。 */
+  let cancelTimer: ReturnType<typeof setTimeout> | undefined
+  let onAbort: (() => void) | undefined
   /*
    * transcript 文件建好之前到达的事件先缓冲（建文件时一次写出）；建好之后事件
    * 直接落盘，不再留在内存——一个回合的完整事件集能到 7 MB，而内存里只需计数。
@@ -308,6 +318,21 @@ export async function runAcpTask(options: RunAcpTaskOptions): Promise<RunAcpTask
         ? {}
         : { promptTimeoutMs: options.promptTimeoutMs }),
     })
+
+    /*
+     * 中断：先走协议取消（Agent 会以 stopReason=cancelled 结束本回合）；
+     * 宽限期内没反应就直接断开连接——prompt 默认超时是 30 分钟，用户等不了。
+     */
+    onAbort = (): void => {
+      void acp?.cancel().catch(() => undefined)
+      if (cancelTimer !== undefined) clearTimeout(cancelTimer)
+      cancelTimer = setTimeout(() => {
+        void acp?.dispose().catch(() => undefined)
+      }, CANCEL_GRACE_MS)
+      cancelTimer.unref?.()
+    }
+    options.signal?.addEventListener('abort', onAbort, { once: true })
+    if (options.signal?.aborted === true) onAbort()
 
     const initialized = await acp.start()
     try {
@@ -539,6 +564,28 @@ export async function runAcpTask(options: RunAcpTaskOptions): Promise<RunAcpTask
 
     append({ type: 'execution.evidence', executionId, evidence })
 
+    if (options.signal?.aborted === true) {
+      /* 用户按了中断：这是「取消」，不是「失败」，不能落 failed 也不能进重试。 */
+      append({ type: 'execution.status', executionId, to: 'canceled', at: at() })
+      append({ type: 'subtask.status', subtaskId, to: 'canceled', at: at() })
+      return {
+        ok: false,
+        goalId,
+        taskId,
+        subtaskId,
+        executionId,
+        sessionId: session.sessionId,
+        agent: { id: agent.id, name: agent.name },
+        stopReason: 'canceled',
+        attempt,
+        verdict: 'not_run',
+        evidence,
+        transcriptRef,
+        updates: eventCount,
+        durationMs: Date.now() - startedAt,
+      }
+    }
+
     if (promptResponse.stopReason !== 'end_turn') {
       append({ type: 'execution.status', executionId, to: 'failed', at: at() })
       if (options.retryOnFailure !== true) {
@@ -686,6 +733,8 @@ export async function runAcpTask(options: RunAcpTaskOptions): Promise<RunAcpTask
     }
     throw asRunError(error, ids, transcriptRef)
   } finally {
+    if (cancelTimer !== undefined) clearTimeout(cancelTimer)
+    if (onAbort !== undefined) options.signal?.removeEventListener('abort', onAbort)
     await acp?.dispose().catch(() => undefined)
     await host.dispose().catch(() => undefined)
   }

@@ -103,6 +103,38 @@ export interface ChatTurn {
   content: string
 }
 
+/**
+ * 本会话此前一次成功执行的「目录项」。
+ *
+ * 它不是材料，只是目录：`preview` 只为让 Brain 认出是哪份，
+ * 真正要读内容必须调 `read_result({ subtaskId })`（全文不进 prompt）。
+ */
+export interface HistoryResultRow {
+  subtaskId: string
+  taskId: string
+  title: string
+  agentName: string
+  /** 未截断时的真实字数。 */
+  chars: number
+  /** 前若干字（缺省 300）。 */
+  preview: string
+}
+
+export interface BrainHistory {
+  results: HistoryResultRow[]
+}
+
+/**
+ * 只给元工具用、**不进 prompt** 的回合上下文。
+ *
+ * `BrainInput` 会被 `JSON.stringify` 进用户提示，所以大文本不能放那里；
+ * 全文通过这个旁路交给元工具，由模型主动读取（ADR 0037）。
+ */
+export interface BrainTurnContext {
+  /** subtaskId → 该执行的完整回答（证据上限 16k）。 */
+  results?: ReadonlyMap<string, string>
+}
+
 export interface BrainInput {
   goal: {
     id: string
@@ -120,6 +152,13 @@ export interface BrainInput {
   planRevision: number
   /** Chat 入口的对话历史；`hubagent run` 等任务路径不传。 */
   conversation?: ChatTurn[]
+  /**
+   * 本会话此前成功执行的「目录项」。
+   *
+   * 只放 id / 标题 / agent / 字数 / 前 300 字——让 Brain 知道“有哪些原文可读”，
+   * 全文不进 prompt（见 ADR 0037）；`read_result` 元工具按 id 取全文。
+   */
+  history?: BrainHistory
   tasks: TaskView[]
   agents: AgentSummary[]
   /** 可委托的远程对端；没有配置时省略，Brain 也就看不到任何 peer。 */
@@ -140,6 +179,22 @@ export interface SubtaskDraft {
   description: string
   requiredCapabilities: string[]
   maxAttempts?: number
+  /**
+   * 依赖哪些兄弟子任务（按同一次 revise_plan 里的 title 引用）。
+   *
+   * 缺省或空 = 互不依赖，Runtime 可以在安全前提下同时执行；
+   * 写了就等这些子任务完成后再派。这是 Brain 表达“能不能并行”的唯一入口，
+   * 调度顺序由 Runtime 按依赖 + 安全边界决定，Brain 不直接指挥并发。
+   */
+  dependsOn?: string[]
+  /**
+   * 只读子任务（评审、检索、分析、对比）。
+   *
+   * Runtime 用只读沙箱档位**强制**执行，所以这类子任务彼此可以并行，
+   * 不会因为两个 Agent 同时写一个 worktree 而互相覆盖。声明了就一定只读：
+   * 越权的写入会被沙箱拒绝，而不是靠 Agent 自觉。
+   */
+  readOnly?: boolean
 }
 
 export interface DelegateRequest {
@@ -216,6 +271,6 @@ export interface Clarification {
 }
 
 export interface OrchestratorBrain {
-  step(input: BrainInput, sink?: BrainDeltaSink): Promise<BrainAction[]>
+  step(input: BrainInput, sink?: BrainDeltaSink, context?: BrainTurnContext): Promise<BrainAction[]>
   explain(input: BrainInput): Promise<DecisionRationale[]>
 }

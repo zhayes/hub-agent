@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { buildBrainUserPrompt } from '../../src/brain/pi/prompt'
 import { ScriptedBrain } from '../../src/brain/scripted-brain'
 import { buildBrainInput } from '../../src/brain/snapshot'
 import {
@@ -300,9 +301,10 @@ describe('Brain 快照：会话工作区', () => {
 })
 
 describe('Brain 快照：执行证据', () => {
-  it('带上 Agent 最终回答与会话标识，并按预算截断', () => {
+  it('带上 Agent 最终回答与会话标识，超长才截断', () => {
     const base = seed()
-    const longResult = 'r'.repeat(5_000)
+    /* 证据本身在 acp-run 按 16k 截断；快照用同一个上限，不再二次砍到 4k。 */
+    const longResult = 'r'.repeat(20_000)
     const original = base.executions[IDS.e1]
     if (original === undefined) throw new Error('fixture 缺少 execution')
     const state = {
@@ -330,10 +332,40 @@ describe('Brain 快照：执行证据', () => {
       .flatMap((task) => task.subtasks)
       .find((subtask) => subtask.id === IDS.s1)?.execution
     expect(execution?.sessionId).toBe('sess-1')
-    /* 4000 字上限 + 截断标记，避免把上下文预算吃光 */
-    expect(execution?.evidence?.result?.length).toBeLessThan(4_200)
+    /* 16k 字上限 + 截断标记，与证据上限一致（只截一次） */
+    expect(execution?.evidence?.result?.length).toBeLessThan(16_200)
     expect(execution?.evidence?.result).toContain('已截断')
     expect(execution?.evidence?.resultTruncated).toBe(true)
     expect(execution?.evidence?.transcriptRef).toBe('transcript.jsonl')
+  })
+
+  it('历史目录只进预览，全文不进 prompt', () => {
+    const full = 'F'.repeat(5_000)
+    const snapshot = buildBrainInput({
+      state: seed(),
+      goalId: IDS.goal,
+      agents: [],
+      pending: [],
+      budget: DEFAULT_BRAIN_BUDGET,
+      stateVersion: 1,
+      history: {
+        results: [
+          {
+            subtaskId: 's-prior',
+            taskId: 't-prior',
+            title: '上一轮的评审',
+            agentName: 'dsh',
+            chars: 5_000,
+            preview: full.slice(0, 300),
+          },
+        ],
+      },
+    })
+
+    const prompt = buildBrainUserPrompt(snapshot)
+    expect(prompt).toContain('上一轮的评审')
+    /* 只有 300 字的预览：全文不应该出现在提示词里。 */
+    expect(prompt.length).toBeLessThan(full.length)
+    expect(prompt).not.toContain(full)
   })
 })

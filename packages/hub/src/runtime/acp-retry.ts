@@ -10,6 +10,7 @@ import {
 import type { AgentRecord } from './agent-registry'
 import { recordDecision } from './decision-record'
 import { stopReasonLabel } from './labels'
+import { cancelTask } from './recovery/cancel'
 import { failGoal, failTask } from './recovery/fail'
 import { decideEscalation } from './recovery/failure'
 import { selectAgent } from './selection/select'
@@ -71,6 +72,14 @@ export async function runAcpWithRetry(options: RunAcpWithRetryOptions): Promise<
       subtaskId = result.subtaskId
       executionId = undefined
       if (result.ok) return result
+      /*
+       * 用户中断：这是「取消」，不是「可重试的失败」。不重试、不换 Agent，
+       * 直接把 Task/Subtask/Execution 收敛为 canceled，交回调用方。
+       */
+      if (options.signal?.aborted === true || result.stopReason === 'canceled') {
+        cancelTask(options.db, result.taskId)
+        return result
+      }
       if (result.approval !== undefined || result.verdict === 'manual_required') return result
 
       /*

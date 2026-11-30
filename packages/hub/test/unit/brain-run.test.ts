@@ -11,7 +11,7 @@ import type {
   DecisionRationale,
   OrchestratorBrain,
 } from '../../src/brain/types'
-import { addAgent, resolveAgent } from '../../src/runtime/agent-registry'
+import { addAgent, listAgents, resolveAgent } from '../../src/runtime/agent-registry'
 import { type RunProgressStep, runGoalWithBrain } from '../../src/runtime/brain-run'
 import type {
   SandboxDescription,
@@ -246,6 +246,260 @@ describe('runGoalWithBrain：多子任务', () => {
     expect(subtasks.map((item) => item.status)).toEqual(['succeeded', 'succeeded'])
   })
 })
+
+describe('runGoalWithBrain：并行调度', () => {
+  it('Brain 声明 readOnly 的独立子任务同时派发', async () => {
+    const { db, result, steps } = await runTwoSubtasks(true)
+
+    expect(result.ok).toBe(true)
+    expect(result.executions).toHaveLength(2)
+    const dispatching = indicesOf(steps, 'dispatching')
+    const completed = indicesOf(steps, 'completed')
+    expect(dispatching).toHaveLength(2)
+    /* 两个子任务都在第一个完成之前就派出去了：这是并行的直接证据。 */
+    expect(Math.max(...dispatching)).toBeLessThan(Math.min(...completed))
+
+    const payloads = db
+      .prepare("SELECT payload FROM dispatch_queue WHERE target = 'local-acp'")
+      .all() as Array<{ payload: string }>
+    expect(payloads).toHaveLength(2)
+    for (const item of payloads) {
+      expect(JSON.parse(item.payload)).toMatchObject({ permissionMode: 'read-only' })
+    }
+  })
+
+  it('写子任务独占工作区：前一个完成前不派下一个', async () => {
+    const { result, steps } = await runTwoSubtasks(false)
+
+    expect(result.ok).toBe(true)
+    expect(result.executions).toHaveLength(2)
+    const dispatching = indicesOf(steps, 'dispatching')
+    const completed = indicesOf(steps, 'completed')
+    expect(dispatching).toHaveLength(2)
+    /* 同一 worktree 并发写会互相覆盖：第二个只能在第一个完成后开始。 */
+    expect(completed[0]).toBeLessThan(dispatching[1] ?? 0)
+  })
+
+  it('中断：在跑的子任务落 canceled，不当成失败也不重试', async () => {
+    const db = database()
+    const dir = repo()
+    const controller = new AbortController()
+    const provider = new MockProvider({ ...process.env, MOCK_ACP_DELAY_MS: '2000' })
+    const running = runGoalWithBrain({
+      db,
+      provider,
+      brain: new ScriptedBrain(),
+      agent: resolveAgent(db, 'mock'),
+      objective: 'slow',
+      worktree: dir,
+      signal: controller.signal,
+      checks: [{ kind: 'diffScope', allowedPaths: ['.'] }],
+    })
+    setTimeout(() => controller.abort(), 300)
+    const result = await running
+
+    expect(result.stopReason).toBe('canceled')
+    const subtask = db.prepare('SELECT status FROM subtasks').get() as { status: string }
+    expect(subtask.status).toBe('canceled')
+    const executions = db.prepare('SELECT status FROM executions').all() as Array<{
+      status: string
+    }>
+    expect(executions).toHaveLength(1)
+    expect(executions[0]?.status).toBe('canceled')
+    const task = db.prepare('SELECT status FROM tasks').get() as { status: string }
+    expect(task.status).toBe('canceled')
+  })
+
+  it('dependsOn 让只读子任务也按顺序等', async () => {
+    const db = database()
+    const dir = repo()
+    addAgent(db, { name: 'mock2', command: 'mock-acp' })
+    const agents = listAgents(db)
+    const steps: RunProgressStep[] = []
+    const result = await runGoalWithBrain({
+      db,
+      provider: new MockProvider(),
+      brain: new DependPlanBrain(agents.map((agent) => String(agent.id))),
+      agent: resolveAgent(db, 'mock'),
+      availableAgents: agents,
+      objective: 'dependent subtasks',
+      worktree: dir,
+      maxParallelSubtasks: 2,
+      onProgress: (step) => steps.push(step),
+      checks: [{ kind: 'diffScope', allowedPaths: ['.'] }],
+    })
+
+    expect(result.ok).toBe(true)
+    const firstCompleted = steps.findIndex((step) => step.stage === 'completed')
+    const secondDispatch = steps.findIndex(
+      (step, index) => step.stage === 'dispatching' && index > firstCompleted,
+    )
+    expect(firstCompleted).toBeGreaterThanOrEqual(0)
+    expect(secondDispatch).toBeGreaterThan(firstCompleted)
+  })
+})
+
+function indicesOf(steps: readonly RunProgressStep[], stage: string): number[] {
+  return steps.flatMap((step, index) => (step.stage === stage ? [index] : []))
+}
+
+class ParallelPlanBrain implements OrchestratorBrain {
+  private readonly readOnly: boolean
+  private readonly agentIds: readonly string[]
+
+  constructor(readOnly: boolean, agentIds: readonly string[]) {
+    this.readOnly = readOnly
+    this.agentIds = agentIds
+  }
+
+  async step(input: BrainInput): Promise<BrainAction[]> {
+    const subtasks = input.tasks.flatMap((task) => task.subtasks)
+    if (subtasks.length === 0) {
+      return [
+        {
+          type: 'revise_plan',
+          subtasks: [
+            {
+              title: 'review a',
+              description: 'review a',
+              requiredCapabilities: [],
+              readOnly: this.readOnly,
+            },
+            {
+              title: 'review b',
+              description: 'review b',
+              requiredCapabilities: [],
+              readOnly: this.readOnly,
+            },
+          ],
+          reason: 'two independent subtasks',
+        },
+      ]
+    }
+    const pending = subtasks.filter((subtask) => subtask.status === 'ready')
+    if (pending.length > 0) {
+      /* 同一回合里把所有可并行的子任务都派出去——Brain 就是这么表达“同时做”。 */
+      return pending.map(
+        (subtask, index): BrainAction => ({
+          type: 'delegate',
+          request: {
+            subtaskId: subtask.id,
+            objective: subtask.description,
+            agentId: this.agentIds[index % this.agentIds.length],
+          },
+        }),
+      )
+    }
+    return [
+      ...subtasks
+        .filter((subtask) => subtask.status === 'succeeded')
+        .map(
+          (subtask): BrainAction => ({
+            type: 'accept',
+            subtaskId: subtask.id,
+            rationale: 'done',
+          }),
+        ),
+      { type: 'finish', summary: 'done' },
+    ]
+  }
+
+  async explain(input: BrainInput): Promise<DecisionRationale[]> {
+    return [{ type: 'decompose', rationale: input.tasks.length === 0 ? 'two subtasks' : 'done' }]
+  }
+}
+
+class DependPlanBrain implements OrchestratorBrain {
+  private readonly agentIds: readonly string[]
+
+  constructor(agentIds: readonly string[]) {
+    this.agentIds = agentIds
+  }
+
+  async step(input: BrainInput): Promise<BrainAction[]> {
+    const subtasks = input.tasks.flatMap((task) => task.subtasks)
+    if (subtasks.length === 0) {
+      return [
+        {
+          type: 'revise_plan',
+          subtasks: [
+            { title: 'first', description: 'first', requiredCapabilities: [], readOnly: true },
+            {
+              title: 'second',
+              description: 'second',
+              requiredCapabilities: [],
+              readOnly: true,
+              dependsOn: ['first'],
+            },
+          ],
+          reason: 'second depends on first',
+        },
+      ]
+    }
+    const pending = subtasks.filter((subtask) => subtask.status === 'ready')
+    if (pending.length > 0) {
+      return pending.map(
+        (subtask, index): BrainAction => ({
+          type: 'delegate',
+          request: {
+            subtaskId: subtask.id,
+            objective: subtask.description,
+            agentId: this.agentIds[index % this.agentIds.length],
+          },
+        }),
+      )
+    }
+    return [
+      ...subtasks
+        .filter((subtask) => subtask.status === 'succeeded')
+        .map(
+          (subtask): BrainAction => ({
+            type: 'accept',
+            subtaskId: subtask.id,
+            rationale: 'done',
+          }),
+        ),
+      { type: 'finish', summary: 'done' },
+    ]
+  }
+
+  async explain(input: BrainInput): Promise<DecisionRationale[]> {
+    return [
+      { type: 'decompose', rationale: input.tasks.length === 0 ? 'dependent subtasks' : 'done' },
+    ]
+  }
+}
+
+async function runTwoSubtasks(readOnly: boolean): Promise<{
+  db: Db
+  result: Awaited<ReturnType<typeof runGoalWithBrain>>
+  steps: RunProgressStep[]
+}> {
+  const db = database()
+  const dir = repo()
+  addAgent(db, { name: 'mock2', command: 'mock-acp' })
+  const agents = listAgents(db)
+  const steps: RunProgressStep[] = []
+  const result = await runGoalWithBrain({
+    db,
+    provider: new MockProvider(),
+    brain: new ParallelPlanBrain(
+      readOnly,
+      agents.map((agent) => String(agent.id)),
+    ),
+    agent: resolveAgent(db, 'mock'),
+    availableAgents: agents,
+    objective: 'two subtasks',
+    worktree: dir,
+    maxParallelSubtasks: 2,
+    onProgress: (step) => steps.push(step),
+    checks: [
+      { kind: 'command', cmd: 'true', timeoutMs: 5_000, expect: { exitCode: 0 } },
+      { kind: 'diffScope', allowedPaths: ['.'] },
+    ],
+  })
+  return { db, result, steps }
+}
 
 class NamedAgentBrain implements OrchestratorBrain {
   async step(input: BrainInput): Promise<BrainAction[]> {
@@ -561,6 +815,12 @@ class SwitchProvider implements SandboxProvider {
 describe('Selection Engine：自动换 Agent', () => {
   it('同 Agent 重试耗尽后自动选择另一个 Agent 完成', { timeout: 20_000, retry: 2 }, async () => {
     const db = database()
+    /*
+     * 快照里的 agents 按 id 排序（brain/snapshot.ts），而 ScriptedBrain 取第一个可用 Agent。
+     * ULID 同一毫秒内的随机位可能让后建的 Agent 排在前面，于是用例会变成“直接成功、没有换人”。
+     * 拉开 2ms 保证 mock 的 id 严格更小，被测行为才是“失败 → 换人”。
+     */
+    await new Promise((resolve) => setTimeout(resolve, 5))
     addAgent(db, { name: 'mock2', command: 'mock-acp-alt' })
     const dir = repo()
     const result = await runGoalWithBrain({

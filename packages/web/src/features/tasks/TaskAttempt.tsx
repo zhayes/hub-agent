@@ -2,6 +2,7 @@ import { For, Show } from 'solid-js'
 import { DiffPatch } from '../../components/ui/DiffPatch'
 import { parseDiffStat } from '../../components/ui/diff-stat'
 import { Icon } from '../../components/ui/Icon'
+import { RichText } from '../../components/ui/Markdown'
 import { formatDuration } from '../../shared/format'
 import { statusKey, type Translator } from '../../shared/i18n'
 import { attemptMs, type TaskExecution } from './verdict'
@@ -61,6 +62,7 @@ export function TaskAttempt(props: TaskAttemptProps) {
     return ms === undefined ? undefined : formatDuration(ms)
   }
   const patch = (): string => props.execution.evidence?.diff ?? ''
+  const answer = (): string => (props.execution.evidence?.result ?? '').trim()
 
   return (
     <section class={props.first === true ? '' : 'mt-3 border-t border-line pt-3'}>
@@ -96,6 +98,18 @@ export function TaskAttempt(props: TaskAttemptProps) {
             )}
           </For>
         </ul>
+      </Show>
+
+      <Show when={answer() !== ''}>
+        <details class="group mt-2">
+          <summary class="flex w-fit cursor-pointer items-center gap-1.5 rounded-control py-0.5 text-badge text-ink-3 transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
+            <Icon name="chevronRight" size={11} class="transition-transform group-open:rotate-90" />
+            <span>{props.t('taskAgentAnswer')}</span>
+          </summary>
+          <div class="mt-1.5 rounded-control bg-subtle p-3">
+            <RichText text={answer()} copyLabel={props.t('copy')} quiet />
+          </div>
+        </details>
       </Show>
 
       <Show when={patch() !== ''}>

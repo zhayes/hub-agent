@@ -73,3 +73,50 @@ describe('Pi meta tools', () => {
     expect(result.pending).toEqual([])
   })
 })
+
+describe('read_result', () => {
+  /* 注意：截断标记里的数字是真实字数（acp-run 用 `${resultChars}` 插值），不是 20_000 这样的字面量。 */
+  const truncated = `${'x'.repeat(16_000)}\n…（已截断，原文共 ${20_000} 字）`
+
+  function tools(archive?: Map<string, string>) {
+    return createMetaTools(input(), archive === undefined ? undefined : { results: archive }).tools
+  }
+
+  it('读不存在的原文时明确说缺失，不返回空串', async () => {
+    const result = await runTool(tools(new Map()), 'read_result', { subtaskId: 'nope' })
+    expect(result).toEqual({ error: 'result_not_found', subtaskId: 'nope' })
+  })
+
+  it('返回全文，并从截断标记读回真实字数', async () => {
+    const archive = new Map([
+      ['s1', 'full answer'],
+      ['s2', truncated],
+    ])
+    const list = tools(archive)
+    const plain = await runTool(list, 'read_result', { subtaskId: 's1' })
+    expect(plain.text).toBe('full answer')
+    expect(plain.truncated).toBe(false)
+    expect(plain.chars).toBe('full answer'.length)
+
+    const clipped = await runTool(list, 'read_result', { subtaskId: 's2' })
+    expect(clipped.truncated).toBe(true)
+    expect(clipped.chars).toBe(20_000)
+    expect(clipped.text).toContain('已截断')
+  })
+
+  it('一回合最多读 3 份，第 4 次明确拒答', async () => {
+    const archive = new Map([
+      ['a', '1'],
+      ['b', '2'],
+      ['c', '3'],
+      ['d', '4'],
+    ])
+    const list = tools(archive)
+    for (const subtaskId of ['a', 'b', 'c']) {
+      await runTool(list, 'read_result', { subtaskId })
+    }
+    const blocked = await runTool(list, 'read_result', { subtaskId: 'd' })
+    expect(blocked.error).toBe('read_limit_reached')
+    expect(blocked.limit).toBe(3)
+  })
+})

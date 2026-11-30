@@ -6,6 +6,9 @@ const draftSchema = z.object({
   description: z.string().min(1),
   requiredCapabilities: z.array(z.string()),
   maxAttempts: z.number().int().min(1).optional(),
+  /* 不写 = 互不依赖，Runtime 可以在安全前提下并行。 */
+  dependsOn: z.array(z.string().min(1)).optional(),
+  readOnly: z.boolean().optional(),
 })
 
 const actionSchema = z.discriminatedUnion('type', [
@@ -130,6 +133,24 @@ export function validateBrainActions(
         titles.add(draft.title)
       }
       if (errors.some((error) => error.index === index)) continue
+      /* 依赖只能指向同一次计划里的其它子任务：写错名字会让调度永远等一个不存在的步骤。 */
+      for (const draft of action.subtasks) {
+        const unknown = (draft.dependsOn ?? []).filter(
+          (title) => title !== draft.title && !titles.has(title),
+        )
+        if (unknown.length > 0) {
+          errors.push({
+            index,
+            message: `revise_plan 的 dependsOn 引用了不存在的子任务：${unknown.join(' / ')}`,
+          })
+          break
+        }
+        if ((draft.dependsOn ?? []).includes(draft.title)) {
+          errors.push({ index, message: `revise_plan 的子任务不能依赖自己：${draft.title}` })
+          break
+        }
+      }
+      if (errors.some((error) => error.index === index)) continue
     }
 
     if (action.type === 'delegate') {
@@ -214,5 +235,7 @@ export function draftToSubtask(draft: SubtaskDraft): SubtaskDraft {
     description: draft.description,
     requiredCapabilities: [...draft.requiredCapabilities],
     ...(draft.maxAttempts === undefined ? {} : { maxAttempts: draft.maxAttempts }),
+    ...(draft.dependsOn === undefined ? {} : { dependsOn: [...draft.dependsOn] }),
+    ...(draft.readOnly === undefined ? {} : { readOnly: draft.readOnly }),
   }
 }

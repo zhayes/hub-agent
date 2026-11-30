@@ -3,6 +3,7 @@ import type { DomainState } from '../domain/machine'
 import type {
   AgentSummary,
   BrainBudget,
+  BrainHistory,
   BrainInput,
   ChatTurn,
   ExecutionView,
@@ -26,6 +27,8 @@ export interface BuildBrainInputOptions {
   planRevision?: number
   /** 控制台对话历史；没有对话入口时省略。 */
   conversation?: readonly ChatTurn[]
+  /** 本会话此前成功执行的目录（只有清单，不含全文）；没有历史时省略。 */
+  history?: BrainHistory
 }
 
 /**
@@ -112,6 +115,9 @@ export function buildBrainInput(options: BuildBrainInputOptions): BrainInput {
     ...(conversation === undefined || conversation.length === 0
       ? {}
       : { conversation: [...conversation] }),
+    ...(options.history === undefined || options.history.results.length === 0
+      ? {}
+      : { history: options.history }),
     planRevision: options.planRevision ?? 1,
     tasks: taskViews,
     agents: [...options.agents].sort((a, b) => a.id.localeCompare(b.id)),
@@ -131,7 +137,14 @@ export function buildBrainInput(options: BuildBrainInputOptions): BrainInput {
  * `evidence.result` 是 Agent 的最终回答，可能有上万字；整段塞进快照会把
  * 上下文预算吃掉。这里按固定上限截断并显式标记，让 Brain 知道“还有更多”。
  */
-const BRAIN_RESULT_CHARS = 4_000
+/**
+ * Brain 能看到的单次执行结果上限。
+ *
+ * 证据本身已经在 acp-run 按 16k 截断，这里再砍一刀会让「编排中枢」看不到完整回答
+ * （真实事故：Brain 只看到 4k，于是又派一个 Agent 去把原文“取回来”）。
+ * 两边用同一个上限，只截一次，并且显式标记截断。
+ */
+const BRAIN_RESULT_CHARS = 16_000
 
 function evidenceView(evidence: NonNullable<ExecutionEvidence>): ExecutionView['evidence'] {
   const result = evidence.result

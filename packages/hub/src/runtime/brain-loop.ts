@@ -15,6 +15,7 @@ import { HubError } from '../shared/errors'
 import type { Db } from '../storage/db'
 import { loadState } from '../storage/queries/state'
 import { lastSeq } from '../storage/write/events'
+import { buildHistoryResults } from './chat/history-results'
 import type { DecisionPoint } from './decision-queue'
 import {
   claimDecisionPoint,
@@ -39,6 +40,13 @@ export interface RunBrainRoundOptions {
   budget?: BrainBudget
   planRevision?: number
   conversation?: readonly ChatTurn[]
+  /**
+   * 本会话此前跑过的 task id（最近在前）。
+   *
+   * 传了就把它转成“原件目录”放进快照，并把全文交给元工具的旁路（ADR 0037）。
+   * `hubagent run` / A2A 不传，行为与以前一致。
+   */
+  historyTaskIds?: readonly string[]
   /** 传入后 Brain 会流式产生 text/thinking 增量（仅对话回合需要）。 */
   onDelta?: BrainDeltaSink
   claimedBy?: string
@@ -126,6 +134,15 @@ export async function runBrainRound(
     })
 
   const state = loadState(options.db)
+  /* 历史目录与全文：用同一份 state 生成，不额外读库。 */
+  const history =
+    options.historyTaskIds === undefined || options.historyTaskIds.length === 0
+      ? undefined
+      : buildHistoryResults(state, {
+          taskIds: options.historyTaskIds,
+          excludeGoalId: options.goalId,
+          agentNames: new Map(options.agents.map((agent) => [String(agent.id), agent.name])),
+        })
   const input = buildBrainInput({
     state,
     goalId: options.goalId,
@@ -141,6 +158,9 @@ export async function runBrainRound(
     stateVersion: lastSeq(options.db),
     ...(options.planRevision === undefined ? {} : { planRevision: options.planRevision }),
     ...(options.conversation === undefined ? {} : { conversation: options.conversation }),
+    ...(history === undefined || history.manifest.results.length === 0
+      ? {}
+      : { history: history.manifest }),
   })
 
   const inputTokens = estimateInputTokens(input)
@@ -174,7 +194,11 @@ export async function runBrainRound(
   let rawActions: BrainAction[]
   try {
     rawActions = await withTimeout(
-      options.brain.step(input, options.onDelta),
+      options.brain.step(
+        input,
+        options.onDelta,
+        ...(history === undefined ? [] : [{ results: history.results }]),
+      ),
       budget.timeoutMs,
       'brain.step',
     )

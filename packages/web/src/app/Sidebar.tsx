@@ -135,6 +135,17 @@ export function Sidebar(props: SidebarProps) {
     }
   }
 
+  /**
+   * 在指定工作区新开一个对话：不弹目录框，直接拿这个工作区当草稿。
+   * 同样不建线程——第一条消息才算会话（与 `newWorkspace` 同一口径）。
+   */
+  const newThreadIn = (path: string): void => {
+    if (path === '') return
+    rememberWorkspace(path)
+    draft.begin(path)
+    go('/chat')
+  }
+
   const openSearch = (): void => {
     setSearchOpen(true)
     queueMicrotask(() => searchEl?.focus())
@@ -369,7 +380,7 @@ export function Sidebar(props: SidebarProps) {
             {(group, index) => (
               <>
                 <div
-                  class={`flex h-[22px] items-center gap-1.5 px-2 text-badge font-semibold text-ink-3 ${
+                  class={`group/ws flex h-[22px] items-center gap-1.5 px-2 text-badge font-semibold text-ink-3 ${
                     index() === 0 ? 'mt-1' : 'mt-3'
                   }`}
                 >
@@ -377,6 +388,18 @@ export function Sidebar(props: SidebarProps) {
                   <span class="min-w-0 truncate" title={group.path === '' ? undefined : group.path}>
                     {group.path === '' ? props.t('noWorkspaceLabel') : folderName(group.path)}
                   </span>
+                  {/* 组内新对话：直接用这个工作区，不再弹目录框。没有工作区的组不给入口。 */}
+                  <Show when={group.path !== ''}>
+                    <button
+                      type="button"
+                      class="ml-auto grid size-5 shrink-0 place-items-center rounded-control text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                      title={props.t('newThreadInWorkspace')}
+                      aria-label={`${props.t('newThreadInWorkspace')}: ${folderName(group.path)}`}
+                      onClick={() => newThreadIn(group.path)}
+                    >
+                      <Icon name="plus" size={12} />
+                    </button>
+                  </Show>
                 </div>
                 <For each={group.items}>
                   {(item) => (

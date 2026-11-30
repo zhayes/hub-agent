@@ -42,8 +42,12 @@ pnpm test:brain-real
 
 - `PiBrain` 只实现 `OrchestratorBrain.step/explain`；模型输出仍由 Runtime 做 schema/权限/预算/幂等校验。
 - Pi session 只注册元工具（`customTools`）+ `DefaultResourceLoader(noExtensions/noSkills/noPromptTemplates/noContextFiles)`；Brain 不拿文件、shell、数据库句柄。
-- `runGoalWithBrain` 用 dispatch 回合：plan → delegate → 执行 → 下一回合；同一 worktree，不并行。
-- Pi session 注册 `reply` / `discover_agents` / `get_agent_detail` / `get_task_result` / `await_any` / `revise_plan` / `delegate_task` / `cancel_task` / `request_human` 元工具；工具只读快照或记录 intent，Runtime 校验后执行 `reply / revise_plan / delegate / cancel / request_human`。
+- `runGoalWithBrain` 用 dispatch 回合：plan → delegate → 执行 → 下一回合。**并行由 Brain 决定**：
+  `revise_plan` 草案的 `dependsOn` 表达先后（缺省 = 互不依赖），`readOnly` 表示该子任务只读；
+  Runtime 只执行安全边界——只读子任务可并行、写子任务独占同一 worktree，缺省并发 3、同一 Agent 1 个会话
+  （见 [ADR 0036](adr/0036-brain-decided-fanout.md)）。
+- Pi session 注册 `reply` / `discover_agents` / `get_agent_detail` / `get_task_result` / `read_result` / `await_any` / `revise_plan` / `delegate_task` / `cancel_task` / `request_human` 元工具；工具只读快照或记录 intent，Runtime 校验后执行 `reply / revise_plan / delegate / cancel / request_human`。
+- 跨轮次原文：快照只带目录（`history.results`），全文由 `read_result` 从旁路上下文取（不进 prompt，一回合 ≤3 次 / ≤16k），见 [ADR 0037](adr/0037-cross-turn-agent-results.md)。
 - 不再维护手写 OpenAI-compatible client；模型配置/认证/provider 由 Pi 负责。
 
 ## 对话路径（Chat）

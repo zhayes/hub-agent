@@ -206,6 +206,27 @@ export function updateChatMessage(
 }
 
 /** 当前 thread 已写入的最大 updated_at：SSE 重连时从这里续传更新帧。 */
+/**
+ * 本线程出现过的 task id（最近在前，去重）。
+ *
+ * 用于把“这个会话之前跑过哪些任务”交给 Brain 当原文目录（ADR 0037）。
+ * 不新增表：每个 task 创建时都会写一条 `kind='task'` 的 message，
+ * 用户消息也会带上当时的 task_id，两者合起来足以还原。
+ */
+export function listChatThreadTaskIds(db: Db, threadId: ChatThreadId, limit = 8): string[] {
+  const rows = db
+    .prepare(
+      `SELECT task_id, MAX(created_at) AS last_at
+         FROM chat_messages
+        WHERE thread_id = ? AND task_id IS NOT NULL AND task_id <> ''
+        GROUP BY task_id
+        ORDER BY last_at DESC
+        LIMIT ?`,
+    )
+    .all(threadId, limit) as Array<{ task_id: string }>
+  return rows.map((row) => row.task_id)
+}
+
 export function maxChatUpdatedAt(db: Db, threadId: ChatThreadId): string | undefined {
   const row = db
     .prepare('SELECT MAX(updated_at) AS value FROM chat_messages WHERE thread_id = ?')

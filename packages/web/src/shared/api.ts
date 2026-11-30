@@ -114,6 +114,8 @@ export interface TaskView {
       transcriptRef?: string
       diff?: string
       diffTruncated?: boolean
+      /** Agent 的最终回答（只读任务的产物就是这段文字；后端按 16k 截断并标记）。 */
+      result?: string
     }
   }>
   verifications: Array<{
@@ -430,6 +432,12 @@ export const chatApi = {
     request<{ thread: ChatThread }>(`/api/v1/chat/threads/${id}`, {
       method: 'PATCH',
       body: JSON.stringify({ runSettings }),
+    }),
+  /** 中断当前运行：服务端取消 ACP 会话并把状态收敛到 canceled。 */
+  cancel: (id: string) =>
+    request<{ ok: boolean; cancelled: boolean }>(`/api/v1/chat/threads/${id}/cancel`, {
+      method: 'POST',
+      body: '{}',
     }),
   thread: (id: string, options: { limit?: number; before?: string } = {}) => {
     const params = new URLSearchParams()

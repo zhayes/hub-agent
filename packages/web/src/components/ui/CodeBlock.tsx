@@ -1,7 +1,5 @@
-import type { JSX } from '@solidjs/web'
 import { Show } from 'solid-js'
 import { Icon } from './Icon'
-import { StreamingText } from './StreamingText'
 
 export interface CodeBlockProps {
   code: string
@@ -39,100 +37,6 @@ export function CodeBlock(props: CodeBlockProps) {
       <pre class="overflow-x-auto px-3 py-2.5 font-mono text-meta leading-relaxed whitespace-pre text-ink">
         <code>{props.code}</code>
       </pre>
-    </div>
-  )
-}
-
-interface Segment {
-  kind: 'text' | 'code'
-  body: string
-  language?: string
-}
-
-/** Split assistant text into prose and ``` fenced blocks. Unclosed fences stay prose. */
-export function splitCodeFences(text: string): Segment[] {
-  const segments: Segment[] = []
-  const lines = text.split('\n')
-  let buffer: string[] = []
-  let fence: { language: string; body: string[] } | undefined
-
-  const flushText = (): void => {
-    if (buffer.length === 0) return
-    const body = buffer.join('\n')
-    if (body.trim() !== '') segments.push({ kind: 'text', body })
-    buffer = []
-  }
-
-  for (const line of lines) {
-    const open = /^```(\w*)\s*$/.exec(line)
-    if (fence === undefined) {
-      if (open !== null) {
-        flushText()
-        fence = { language: open[1] ?? '', body: [] }
-      } else {
-        buffer.push(line)
-      }
-      continue
-    }
-    if (line.trim() === '```') {
-      segments.push({ kind: 'code', body: fence.body.join('\n'), language: fence.language })
-      fence = undefined
-      continue
-    }
-    fence.body.push(line)
-  }
-
-  if (fence === undefined) {
-    flushText()
-  } else {
-    /* Unclosed fence: render it as prose rather than swallowing the tail. */
-    segments.push({ kind: 'text', body: ['```' + fence.language, ...fence.body].join('\n') })
-  }
-  return segments
-}
-
-export interface RichTextProps {
-  text: string
-  copyLabel: string
-  streaming?: boolean
-  /** Assistant plan/result paragraphs sit one step quieter than user text. */
-  quiet?: boolean
-  caret?: JSX.Element
-}
-
-/** Prose with fenced code lifted into CodeBlocks; the caret rides the last line. */
-export function RichText(props: RichTextProps) {
-  const segments = (): Segment[] => splitCodeFences(props.text)
-  const lastTextIndex = (): number => {
-    const list = segments()
-    for (let index = list.length - 1; index >= 0; index -= 1) {
-      if (list[index]?.kind === 'text') return index
-    }
-    return -1
-  }
-
-  return (
-    <div class="flex flex-col gap-2">
-      {segments().map((segment, index) => (
-        <Show
-          when={segment.kind === 'code'}
-          fallback={
-            <StreamingText
-              text={segment.body}
-              streaming={props.streaming === true && index === lastTextIndex()}
-              quiet={props.quiet === true}
-            />
-          }
-        >
-          <CodeBlock
-            code={segment.body}
-            copyLabel={props.copyLabel}
-            {...(segment.language === undefined || segment.language === ''
-              ? {}
-              : { language: segment.language })}
-          />
-        </Show>
-      ))}
     </div>
   )
 }

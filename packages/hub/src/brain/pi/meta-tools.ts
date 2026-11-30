@@ -1,6 +1,7 @@
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { type Static, type TSchema, Type } from 'typebox'
-import type { BrainAction, BrainInput, SubtaskView } from '../types'
+import { measureResult } from '../result-text'
+import type { BrainAction, BrainInput, BrainTurnContext, SubtaskView } from '../types'
 
 export interface MetaToolState {
   actions: BrainAction[]
@@ -11,13 +12,21 @@ export interface MetaTools {
   state: MetaToolState
 }
 
+/** 一回合最多读几份历史原文（ADR 0037：约 48k 字符上限）。 */
+const READ_RESULT_LIMIT = 3
+
 /**
  * Pi 的稳定元工具（PRD §13.5）。
  * 工具只读取快照或记录 intent；真正的 delegate/cancel/revise_plan 由 Runtime 校验后执行。
+ *
+ * `context` 是**不进 prompt** 的旁路：历史执行全文只能通过它到达 `read_result`，
+ * 避免几万字材料每回合重复塞进提示词（ADR 0037）。
  */
-export function createMetaTools(input: BrainInput): MetaTools {
+export function createMetaTools(input: BrainInput, context?: BrainTurnContext): MetaTools {
   const state: MetaToolState = { actions: [] }
   const subtasks = input.tasks.flatMap((task) => task.subtasks)
+  /* 一回合最多读几份，防住“把整个会话历史一次拉完”的上下文爆炸。 */
+  let resultsRead = 0
 
   const reply = Type.Object({ text: Type.String() })
   const discover = Type.Object({})
@@ -29,6 +38,8 @@ export function createMetaTools(input: BrainInput): MetaTools {
     description: Type.String(),
     requiredCapabilities: Type.Optional(Type.Array(Type.String())),
     maxAttempts: Type.Optional(Type.Number()),
+    dependsOn: Type.Optional(Type.Array(Type.String())),
+    readOnly: Type.Optional(Type.Boolean()),
   })
   const revise = Type.Object({
     subtasks: Type.Array(draft),
@@ -97,6 +108,34 @@ export function createMetaTools(input: BrainInput): MetaTools {
       },
     },
     {
+      name: 'read_result',
+      label: 'Read result',
+      description:
+        'Read the full final answer of a previous execution listed in history.results. Use this instead of re-running an agent to recover prior output.',
+      parameters: taskResult,
+      execute: async (_id, params: Static<typeof taskResult>) => {
+        const subtaskId = params.subtaskId
+        const archive = context?.results
+        if (archive === undefined || !archive.has(subtaskId)) {
+          /* 不返回空串：空串会被模型当成“原文是空的”，而实际是“这份没留存”。 */
+          return text({ error: 'result_not_found', subtaskId })
+        }
+        if (resultsRead >= READ_RESULT_LIMIT) {
+          return text({ error: 'read_limit_reached', limit: READ_RESULT_LIMIT, subtaskId })
+        }
+        resultsRead += 1
+        const measured = measureResult(archive.get(subtaskId) ?? '')
+        const row = input.history?.results.find((item) => item.subtaskId === subtaskId)
+        return text({
+          subtaskId,
+          ...(row === undefined ? {} : { title: row.title, agentName: row.agentName }),
+          chars: measured.chars,
+          truncated: measured.truncated,
+          text: measured.text,
+        })
+      },
+    },
+    {
       name: 'await_any',
       label: 'Await any',
       description:
@@ -116,7 +155,7 @@ export function createMetaTools(input: BrainInput): MetaTools {
       name: 'revise_plan',
       label: 'Revise plan',
       description:
-        'Submit a plan revision. Runtime validates and persists it; this tool only records intent.',
+        'Submit a plan revision. Runtime validates and persists it; this tool only records intent. Subtasks with no dependsOn may run at the same time; mark independent review/search work readOnly so they can actually run in parallel.',
       parameters: revise,
       execute: async (_id, params: Static<typeof revise>) => {
         state.actions.push({
@@ -126,6 +165,8 @@ export function createMetaTools(input: BrainInput): MetaTools {
             description: item.description,
             requiredCapabilities: item.requiredCapabilities ?? [],
             ...(item.maxAttempts === undefined ? {} : { maxAttempts: item.maxAttempts }),
+            ...(item.dependsOn === undefined ? {} : { dependsOn: item.dependsOn }),
+            ...(item.readOnly === undefined ? {} : { readOnly: item.readOnly }),
           })),
           reason: params.reason,
         })

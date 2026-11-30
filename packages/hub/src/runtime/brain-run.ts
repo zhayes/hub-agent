@@ -1,3 +1,4 @@
+import type { AcpExecutionEvent } from '../adapters/acp/event'
 import { createBrainFromEnv } from '../brain/create-brain'
 import type {
   BrainAction,
@@ -10,7 +11,15 @@ import type {
   RemotePeerSummary,
 } from '../brain/types'
 import type { Goal, Subtask, Task } from '../domain/entities'
-import { asAgentId, asGoalId, asSubtaskId, asTaskId, asTimestamp, type TaskId } from '../domain/ids'
+import {
+  asAgentId,
+  asGoalId,
+  asSubtaskId,
+  asTaskId,
+  asTimestamp,
+  type SubtaskId,
+  type TaskId,
+} from '../domain/ids'
 import { HubError } from '../shared/errors'
 import { newId } from '../shared/id'
 import type { Db } from '../storage/db'
@@ -82,8 +91,32 @@ export interface RunGoalWithBrainOptions
     /** 远端任务截止时间（毫秒）；缺省 2h。 */
     timeoutMs?: number
   }
+  /**
+   * 本会话此前跑过的 task id（最近在前）。传入后 Brain 能看到历史原文目录，
+   * 并用 `read_result` 按需读全文（ADR 0037）。非对话入口不传。
+   */
+  historyTaskIds?: readonly string[]
   /** 共享工作区完成即落 Task completed；worktree 由交付/merge 后 finalize */
   completeOnSuccess?: boolean
+  /**
+   * 用户中断信号：abort 后停止派发新子任务，并把在执行的 ACP 会话取消。
+   * Runtime 只负责把状态收敛到 canceled，不判断“该不该停”。
+   */
+  signal?: AbortSignal
+  /**
+   * 同时执行的子任务上限（PRD §14.1 默认 3）。
+   *
+   * 普通并行只作用于 Brain 声明为互不依赖、且 Runtime 判定安全的子任务；
+   * 写子任务无论上限多少都独占工作区（见 `runSubtaskBatch`）。
+   */
+  maxParallelSubtasks?: number
+  /**
+   * 带执行者名字的执行事件。
+   *
+   * 并行执行时多个 Agent 的 ACP 事件会交错到达，审计/展示必须按执行者归属，
+   * 而不是回退成“这个会话的默认 Agent”。onEvent 保留给不需要归属的入口。
+   */
+  onAgentEvent?: (event: AcpExecutionEvent, agentName: string) => void
   /** 执行过程回调；只做展示，异常不得影响执行 */
   onProgress?: (step: RunProgressStep) => void
   /** Chat/HTTP 需要尽早拿到 goal/task id；回调不得抛错影响执行 */
@@ -123,10 +156,14 @@ export async function runGoalWithBrain(
     brain = createBrainFromEnv(),
     budget,
     completeOnSuccess = true,
+    maxParallelSubtasks = 3,
     onProgress,
     onGoalCreated,
     onTaskCreated,
     remote,
+    onAgentEvent,
+    signal,
+    historyTaskIds,
     ...taskOptions
   } = options
   const goalId = asGoalId(newId())
@@ -154,6 +191,11 @@ export async function runGoalWithBrain(
     }
   }
   const agentLabel = options.agent.name
+  /* 用函数读取而是直接比字面量：TS 会把循环开头的提前返回当成收窄，误报“不可能为 true”。 */
+  const aborted = (): boolean => signal?.aborted === true
+  /* Brain 声明为只读的子任务 id：调度时用它决定能否与其他子任务并行，
+     也用它把该次执行钉成只读沙箱（声明即强制，不是口头约定）。 */
+  const readOnlySubtasks = new Set<string>()
 
   const availableAgents = options.availableAgents ?? [options.agent]
   const agentPool = availableAgents.length > 0 ? availableAgents : [options.agent]
@@ -161,6 +203,9 @@ export async function runGoalWithBrain(
   const peersArg = remote === undefined || remote.peers.length === 0 ? {} : { peers: remote.peers }
   /* 让 Brain 知道“当前项目”就是会话工作区，而不是 daemon 的 cwd。 */
   const workspaceArg = { workspace: taskOptions.worktree }
+  /* 会话历史原文目录（ADR 0037）；非对话入口为 undefined，行为不变。 */
+  const historyArg =
+    historyTaskIds === undefined || historyTaskIds.length === 0 ? {} : { historyTaskIds }
   const agentById = new Map<string, AgentRecord>(
     agentPool.map((agent) => [String(agent.id), agent]),
   )
@@ -199,6 +244,7 @@ export async function runGoalWithBrain(
     agents,
     ...peersArg,
     ...workspaceArg,
+    ...historyArg,
     ...(budget === undefined ? {} : { budget }),
     ...(conversation === undefined ? {} : { conversation }),
     ...(options.onBrainDelta === undefined ? {} : { onDelta: options.onBrainDelta }),
@@ -276,6 +322,7 @@ export async function runGoalWithBrain(
   })
   let taskId = createdPlan.taskId
   let draftSubtasks = createdPlan.subtasks
+  for (const id of createdPlan.readOnlySubtaskIds) readOnlySubtasks.add(id)
   onTaskCreated?.({ goalId, taskId })
 
   const executions: RunAcpTaskResult[] = []
@@ -309,6 +356,15 @@ export async function runGoalWithBrain(
       : { initializeTimeoutMs: taskOptions.initializeTimeoutMs }),
   }
 
+  /* 把执行事件绑到具体 Agent 名下：并行时事件会交错，不能让它们共用默认 Agent。 */
+  const agentEventFor = (agentName: string): RunAcpTaskOptions['onEvent'] => {
+    if (onAgentEvent === undefined) return taskOptions.onEvent
+    return (event) => {
+      taskOptions.onEvent?.(event)
+      onAgentEvent(event, agentName)
+    }
+  }
+
   /* 远程执行器整个回合复用：它只负责“提交”，不阻塞等待远端结果。 */
   const remoteExecutor =
     remote === undefined
@@ -330,6 +386,7 @@ export async function runGoalWithBrain(
       agents,
       ...peersArg,
       ...workspaceArg,
+      ...historyArg,
       ...(budget === undefined ? {} : { budget }),
       ...(conversation === undefined ? {} : { conversation }),
     })
@@ -446,6 +503,7 @@ export async function runGoalWithBrain(
       })
       taskId = createdPlan.taskId
       draftSubtasks = createdPlan.subtasks
+      for (const id of createdPlan.readOnlySubtaskIds) readOnlySubtasks.add(id)
       onTaskCreated?.({ goalId, taskId })
       continue
     }
@@ -454,72 +512,102 @@ export async function runGoalWithBrain(
       requested.size === 0 ? ready : ready.filter((subtask) => requested.has(subtask.id))
     if (targets.length === 0) break
 
+    /* 用户中断：不再派新活；在跑的会被各自的 abort 监听收尾。 */
+    if (signal?.aborted === true) {
+      cancelTask(options.db, taskId)
+      report({ stage: 'waiting', text: '已中断；在跑的会话正在收尾' })
+      return waitingResult({
+        goalId,
+        taskId,
+        agent: { id: options.agent.id, name: options.agent.name },
+        executions,
+        decisions,
+        stopReason: 'canceled',
+        ...(lastResult === undefined ? {} : { last: lastResult }),
+      })
+    }
+
     let remoteSubmitted = 0
+    const localTargets: Subtask[] = []
     for (const subtask of targets) {
       /* 远程目标：只提交、不等结果（ADR 0027 D1）。 */
       const peerId = delegatedPeer.get(subtask.id)
-      if (peerId !== undefined) {
-        if (remoteExecutor === undefined) {
-          throw new HubError('ACTION_REJECTED', '未配置远程对端，无法委托', {
-            goalId,
-            subtaskId: subtask.id,
-            peerId,
-          })
-        }
-        report({
-          stage: 'dispatching',
-          text: `委托远程对端 ${peerLabel(peerId)}：${subtask.title}`,
-        })
-        const remoteKey = deriveIdempotencyKey({
-          goalId,
-          subtaskId: subtask.id,
-          attempt: 1,
-        })
-        const { intent } = enqueueDispatch(options.db, {
-          goalId,
-          taskId,
-          subtaskId: subtask.id,
-          target: 'remote-a2a',
-          objective: subtask.description,
-          idempotencyKey: remoteKey,
-          /* 验收规格随意图落库：对账（可能在重启后）要靠它重建本地验收上下文。 */
-          payload: {
-            peerId,
-            verification: {
-              worktree: taskOptions.worktree,
-              ...(taskOptions.checks === undefined ? {} : { checks: taskOptions.checks }),
-              ...(taskOptions.networkMode === undefined
-                ? {}
-                : { networkMode: taskOptions.networkMode }),
-              ...(taskOptions.allowedDomains === undefined
-                ? {}
-                : { allowedDomains: [...taskOptions.allowedDomains] }),
-              ...(taskOptions.allowedWrite === undefined
-                ? {}
-                : { allowedWrite: [...taskOptions.allowedWrite] }),
-            },
-          },
-        })
-        const drained = await drainDispatches(options.db, {
-          goalId,
-          intentId: intent.id,
-          max: 1,
-          executor: remoteExecutor,
-        })
-        if (drained.failed.length > 0) {
-          report({ stage: 'failed', text: `远程委托提交失败：${peerLabel(peerId)}` })
-          throw new HubError('ACTION_REJECTED', '远程委托提交失败', {
-            goalId,
-            subtaskId: subtask.id,
-            peerId,
-          })
-        }
-        remoteSubmitted += 1
+      if (peerId === undefined) {
+        localTargets.push(subtask)
         continue
       }
+      if (remoteExecutor === undefined) {
+        throw new HubError('ACTION_REJECTED', '未配置远程对端，无法委托', {
+          goalId,
+          subtaskId: subtask.id,
+          peerId,
+        })
+      }
+      report({
+        stage: 'dispatching',
+        text: `委托远程对端 ${peerLabel(peerId)}：${subtask.title}`,
+      })
+      const remoteKey = deriveIdempotencyKey({
+        goalId,
+        subtaskId: subtask.id,
+        attempt: 1,
+      })
+      const { intent } = enqueueDispatch(options.db, {
+        goalId,
+        taskId,
+        subtaskId: subtask.id,
+        target: 'remote-a2a',
+        objective: subtask.description,
+        idempotencyKey: remoteKey,
+        /* 验收规格随意图落库：对账（可能在重启后）要靠它重建本地验收上下文。 */
+        payload: {
+          peerId,
+          verification: {
+            worktree: taskOptions.worktree,
+            ...(taskOptions.checks === undefined ? {} : { checks: taskOptions.checks }),
+            ...(taskOptions.networkMode === undefined
+              ? {}
+              : { networkMode: taskOptions.networkMode }),
+            ...(taskOptions.allowedDomains === undefined
+              ? {}
+              : { allowedDomains: [...taskOptions.allowedDomains] }),
+            ...(taskOptions.allowedWrite === undefined
+              ? {}
+              : { allowedWrite: [...taskOptions.allowedWrite] }),
+          },
+        },
+      })
+      const drained = await drainDispatches(options.db, {
+        goalId,
+        intentId: intent.id,
+        max: 1,
+        executor: remoteExecutor,
+      })
+      if (drained.failed.length > 0) {
+        report({ stage: 'failed', text: `远程委托提交失败：${peerLabel(peerId)}` })
+        throw new HubError('ACTION_REJECTED', '远程委托提交失败', {
+          goalId,
+          subtaskId: subtask.id,
+          peerId,
+        })
+      }
+      remoteSubmitted += 1
+    }
 
-      /* Brain 点名了 Agent 就听它的；没点名再过 Selection Engine，而不是永远吃默认值。 */
-      const chosen = pickSubtaskAgent(subtask, delegatedAgent.get(subtask.id))
+    /*
+     * 本地子任务：Brain 用 dependsOn 说明谁等谁，没有依赖就是可以同时做。
+     * Runtime 只按安全边界放行——只读子任务彼此可并行；写子任务独占工作区
+     * （同一 worktree 并发写会互相覆盖，PRD §6.5.6），只读也不与写重叠，
+     * 否则读到的证据取决于谁先跑完，无法复现。
+     */
+    const planned: BatchEntry[] = localTargets.map((subtask) => ({
+      subtask,
+      agent: pickSubtaskAgent(subtask, delegatedAgent.get(subtask.id)),
+      readOnly: readOnlySubtasks.has(subtask.id),
+    }))
+
+    const dispatchLocal = async (entry: BatchEntry): Promise<RunAcpTaskResult> => {
+      const { subtask, agent: chosen, readOnly } = entry
       /*
        * 计划阶段所有子任务都挂的是默认 Agent；真正派单后把实际选择写回，
        * 否则“dsh 审阅”这条子任务在库里会一直显示归属 workbuddy。
@@ -549,11 +637,13 @@ export async function runGoalWithBrain(
         agentId: String(chosen.id),
         objective: subtask.description,
         idempotencyKey,
-        payload: dispatchPayload,
+        /* 只读声明随意图落库：调度器重启后重建执行时仍然是只读。 */
+        payload: readOnly ? { ...dispatchPayload, permissionMode: 'read-only' } : dispatchPayload,
       })
 
       let result: RunAcpTaskResult | undefined
       let failure: unknown
+      const eventSink = agentEventFor(chosen.name)
       const executor = createAcpDispatchExecutor({
         db: options.db,
         runTask: async (_item, executionId) => {
@@ -566,6 +656,9 @@ export async function runGoalWithBrain(
               subtaskId: subtask.id,
               objective: subtask.description,
               executionId,
+              ...(readOnly ? { permissionMode: 'read-only' as const } : {}),
+              ...(eventSink === undefined ? {} : { onEvent: eventSink }),
+              ...(signal === undefined ? {} : { signal }),
             })
             return result
           } catch (error) {
@@ -605,22 +698,49 @@ export async function runGoalWithBrain(
           idempotencyKey,
         })
       }
+      /*
+       * 「验收 通过」只在真配了验收命令时才有信息量。没配命令时 Runner 只跑 diffScope
+       * （改动没有越出工作区），连“什么都没改”也算通过——这种时候说“通过”，
+       * 用户会以为成果被证明过了（真实事故：Agent 文本里写着 HTTP 401，界面却报“验收 通过”）。
+       */
+      const checks = result.verification?.checks ?? []
+      const hasCommand = checks.some((check) => check.kind === 'command')
+      const outcome = result.ok
+        ? hasCommand
+          ? `验收通过：${checks.length} 项检查`
+          : '未配置验收命令，仅校验了改动范围'
+        : `验收 ${verdictLabel(result.verdict)}`
       report(
         result.ok
           ? {
               stage: 'completed',
-              text: `${chosen.name} 执行完成（验收 ${verdictLabel(result.verdict)}）`,
+              text: `${chosen.name} 执行完成（${outcome}）`,
               agent: chosen.name,
             }
           : {
               stage: 'failed',
-              text: `${chosen.name} 执行未通过（验收 ${verdictLabel(result.verdict)}）`,
+              text: `${chosen.name} 执行未通过（${outcome}）`,
               agent: chosen.name,
             },
       )
-      executions.push(result)
-      lastResult = result
-      if (!result.ok) break
+      return result
+    }
+
+    const batch = await runSubtaskBatch(planned, {
+      finished: new Set(executions.filter((item) => item.ok).map((item) => item.subtaskId)),
+      maxParallel: maxParallelSubtasks,
+      run: dispatchLocal,
+    })
+    executions.push(...batch.results)
+    if (batch.error !== undefined) throw batch.error
+    const failedResult = batch.results.find((item) => !item.ok)
+    const awaiting = batch.results.find(
+      (item) => item.approval !== undefined || item.stopReason === 'waiting_approval',
+    )
+    const settled = awaiting ?? failedResult ?? batch.results.at(-1)
+    if (settled !== undefined) lastResult = settled
+    if (batch.blocked > 0 && failedResult === undefined && awaiting === undefined) {
+      report({ stage: 'waiting', text: `${batch.blocked} 个子任务的依赖未满足，停在待派发` })
     }
 
     if (remoteSubmitted > 0) {
@@ -640,6 +760,19 @@ export async function runGoalWithBrain(
       })
     }
     if (lastResult !== undefined && !lastResult.ok) {
+      if (lastResult.stopReason === 'canceled' || aborted()) {
+        cancelTask(options.db, taskId)
+        report({ stage: 'waiting', text: '已中断' })
+        return waitingResult({
+          goalId,
+          taskId,
+          agent: { id: options.agent.id, name: options.agent.name },
+          executions,
+          decisions,
+          stopReason: 'canceled',
+          last: lastResult,
+        })
+      }
       if (lastResult.approval !== undefined || lastResult.stopReason === 'waiting_approval') {
         report({ stage: 'waiting', text: '等待你批准后继续', agent: agentLabel })
         return { ...lastResult, executions, decisions }
@@ -660,6 +793,7 @@ export async function runGoalWithBrain(
           agents,
           ...peersArg,
           ...workspaceArg,
+          ...historyArg,
           ...(budget === undefined ? {} : { budget }),
         })
         if (replan !== undefined) decisions.push(replan.record)
@@ -684,6 +818,7 @@ export async function runGoalWithBrain(
         })
         taskId = createdPlan.taskId
         draftSubtasks = createdPlan.subtasks
+        for (const id of createdPlan.readOnlySubtaskIds) readOnlySubtasks.add(id)
         onTaskCreated?.({ goalId, taskId })
         continue
       }
@@ -729,6 +864,106 @@ function replyTextOf(actions: readonly BrainAction[]): string | undefined {
   return undefined
 }
 
+interface BatchEntry {
+  subtask: Subtask
+  agent: AgentRecord
+  /** Brain 声明为只读：只读沙箱执行，可与其他只读子任务并行。 */
+  readOnly: boolean
+}
+
+/**
+ * 一轮本地子任务的并发调度。
+ *
+ * 三条边界缺一不可：
+ *   1. 依赖：`dependsOn` 未完成的子任务不派（Brain 用它表达先后）；
+ *   2. 工作区：写子任务独占——同一 worktree 并发写会互相覆盖（PRD §6.5.6），
+ *      所以只在没有其它执行时开跑；只读之间可以同时跑；
+ *   3. 资源：同时执行数受 `maxParallel` 限制，同一 Agent 默认只开一个会话
+ *      （PRD §14.5：同一 Agent 能否并行取决于它是否支持多 Session）。
+ *
+ * 依赖或边界永远满足不了时不空转：把剩下的交回调用方（`blocked`）由 Brain 下一回合决策。
+ */
+async function runSubtaskBatch(
+  entries: readonly BatchEntry[],
+  options: {
+    finished: ReadonlySet<string>
+    maxParallel: number
+    run: (entry: BatchEntry) => Promise<RunAcpTaskResult>
+  },
+): Promise<{ results: RunAcpTaskResult[]; error?: unknown; blocked: number }> {
+  const pending = [...entries]
+  const planIds = new Set(entries.map((entry) => entry.subtask.id))
+  const finished = new Set<string>(options.finished)
+  const results: RunAcpTaskResult[] = []
+  const perAgent = new Map<string, number>()
+  let activeReaders = 0
+  let activeWriters = 0
+  let error: unknown
+  let aborted = false
+  let wake: (() => void) | undefined
+
+  const dependencyMet = (entry: BatchEntry): boolean =>
+    entry.subtask.dependencies.every((id) => finished.has(id) || !planIds.has(id))
+
+  const canStart = (entry: BatchEntry): boolean => {
+    if (activeReaders + activeWriters >= options.maxParallel) return false
+    if ((perAgent.get(String(entry.agent.id)) ?? 0) >= 1) return false
+    /* 写独占：只要有别的东西在跑就不开写子任务；只读只避开写。 */
+    return entry.readOnly ? activeWriters === 0 : activeReaders + activeWriters === 0
+  }
+
+  const launch = (entry: BatchEntry): void => {
+    if (entry.readOnly) activeReaders += 1
+    else activeWriters += 1
+    const key = String(entry.agent.id)
+    perAgent.set(key, (perAgent.get(key) ?? 0) + 1)
+    void options
+      .run(entry)
+      .then((result) => {
+        results.push(result)
+        /* 只有成功才算「已完成」：依赖失败的子任务不该继续跑。 */
+        if (result.ok) finished.add(entry.subtask.id)
+      })
+      .catch((cause: unknown) => {
+        /* 硬错误（沙箱/启动/协议）：不再开新的，等在跑的收尾后由调用方抛出。 */
+        error = cause
+        aborted = true
+      })
+      .finally(() => {
+        if (entry.readOnly) activeReaders -= 1
+        else activeWriters -= 1
+        const remaining = (perAgent.get(key) ?? 1) - 1
+        if (remaining <= 0) perAgent.delete(key)
+        else perAgent.set(key, remaining)
+        const resume = wake
+        wake = undefined
+        resume?.()
+      })
+  }
+
+  for (;;) {
+    if (!aborted) {
+      for (;;) {
+        const index = pending.findIndex((entry) => dependencyMet(entry) && canStart(entry))
+        if (index < 0) break
+        const [entry] = pending.splice(index, 1)
+        if (entry === undefined) break
+        launch(entry)
+      }
+    }
+    if (activeReaders + activeWriters === 0) break
+    await new Promise<void>((resolve) => {
+      wake = resolve
+    })
+  }
+
+  return {
+    results,
+    ...(error === undefined ? {} : { error }),
+    blocked: pending.length,
+  }
+}
+
 function createTaskPlan(input: {
   db: Db
   goalId: string
@@ -738,10 +973,12 @@ function createTaskPlan(input: {
     description: string
     requiredCapabilities: string[]
     maxAttempts?: number
+    dependsOn?: readonly string[]
+    readOnly?: boolean
   }[]
   agentId: string
   at: string
-}): { taskId: TaskId; subtasks: Subtask[] } {
+}): { taskId: TaskId; subtasks: Subtask[]; readOnlySubtaskIds: string[] } {
   let state = loadState(input.db)
   const taskId = asTaskId(newId())
   state = appendEvent(input.db, state, {
@@ -766,15 +1003,31 @@ function createTaskPlan(input: {
       at: asTimestamp(new Date().toISOString()),
     }).state
   }
-  const subtasks = input.drafts.map((draft) => {
+  /* 先把 id 定下来，再解析 dependsOn：同一次 revise_plan 里按 title 互相引用，
+     声明顺序不应该影响依赖关系。 */
+  const ids = input.drafts.map(() => asSubtaskId(newId()))
+  const idsByTitle = new Map<string, SubtaskId>()
+  for (const [index, draft] of input.drafts.entries()) {
+    const id = ids[index]
+    if (id !== undefined) idsByTitle.set(draft.title, id)
+  }
+  const subtasks = input.drafts.map((draft, index) => {
+    const id = ids[index] ?? asSubtaskId(newId())
+    const dependencies = [
+      ...new Set(
+        (draft.dependsOn ?? [])
+          .map((title) => idsByTitle.get(title))
+          .filter((dep): dep is SubtaskId => dep !== undefined && dep !== id),
+      ),
+    ]
     const subtask: Subtask = {
-      id: asSubtaskId(newId()),
+      id,
       taskId,
       title: draft.title,
       description: draft.description,
       status: 'ready',
       required: true,
-      dependencies: [],
+      dependencies,
       requiredCapabilities: draft.requiredCapabilities,
       assignedAgentId: asAgentId(input.agentId),
       priority: 0,
@@ -785,7 +1038,11 @@ function createTaskPlan(input: {
     state = appendEvent(input.db, state, { type: 'subtask.created', subtask }).state
     return subtask
   })
-  return { taskId, subtasks }
+  const readOnlySubtaskIds = input.drafts.flatMap((draft, index) => {
+    const id = ids[index]
+    return draft.readOnly === true && id !== undefined ? [String(id)] : []
+  })
+  return { taskId, subtasks, readOnlySubtaskIds }
 }
 
 function waitingResult(input: {

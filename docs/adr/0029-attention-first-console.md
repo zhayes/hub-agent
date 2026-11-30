@@ -67,7 +67,7 @@ CLI 可以直接创建任务（`ha run`），使 `task ↔ thread` 成为 0..1�
 
 | 能力 | 今天的唯一入口 | 缺失后果 | 现状（2026-11-28） |
 |---|---|---|---|
-| 并行多 Agent 扇出（US-003） | `ha run --agents a,b` | 并行协作不可用 | ✅ 会话运行设置的「可用 Agent」 |
+| 并行多 Agent 扇出（US-003） | `ha run --agents a,b` | 并行协作不可用 | ✅ Brain 声明依赖/只读，Runtime 按安全边界并发（ADR 0036） |
 | 验收命令 | `ha run --verify-command` | 用户无法定义"什么算通过"，直接打在"可验收"上 | ✅ 会话运行设置的「验收命令」 |
 | 交付策略（PRD §6.12.4） | `ha run --delivery` | 交付模式不可选 | ✅ 任务页「导出补丁」+ 自动化路径的 `branch-only` |
 | 后台执行 | `ha run --detach` | 长任务必须页面常开 | ✅ `ChatService.start` 的 `void this.run(...)` |

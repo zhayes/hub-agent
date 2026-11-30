@@ -1,4 +1,5 @@
 import type { VerificationCheck } from '../../domain/entities'
+import type { PermissionMode } from '../../domain/status'
 import type { SandboxNetworkMode, SandboxProvider } from '../../sandbox/types'
 import { HubError } from '../../shared/errors'
 import type { Db } from '../../storage/db'
@@ -14,6 +15,8 @@ import type { DispatchExecutor, DispatchIntent } from '../dispatch/types'
 export interface LocalDispatchSpec {
   worktree: string
   checks?: readonly VerificationCheck[]
+  /** 只读子任务在意图里钉死执行档位，重启后重建也不丢。 */
+  permissionMode?: PermissionMode
   networkMode?: SandboxNetworkMode
   allowedDomains?: readonly string[]
   allowedWrite?: readonly string[]
@@ -62,6 +65,7 @@ export function createLocalAcpExecutor(deps: LocalAcpExecutorDeps): DispatchExec
         subtaskId: intent.subtaskId,
         executionId,
         ...(spec.checks === undefined ? {} : { checks: spec.checks }),
+        ...(spec.permissionMode === undefined ? {} : { permissionMode: spec.permissionMode }),
         ...(spec.networkMode === undefined ? {} : { networkMode: spec.networkMode }),
         ...(spec.allowedDomains === undefined ? {} : { allowedDomains: spec.allowedDomains }),
         ...(spec.allowedWrite === undefined ? {} : { allowedWrite: spec.allowedWrite }),
@@ -107,6 +111,7 @@ export function parseDispatchSpec(payload: unknown): LocalDispatchSpec {
   const checks = Array.isArray(record['checks'])
     ? (record['checks'] as VerificationCheck[])
     : undefined
+  const permissionMode = asText(record['permissionMode']) as PermissionMode | undefined
   const networkMode = asText(record['networkMode']) as SandboxNetworkMode | undefined
 
   const allowedDomains = asStrings(record['allowedDomains'])
@@ -119,6 +124,7 @@ export function parseDispatchSpec(payload: unknown): LocalDispatchSpec {
   return {
     worktree,
     ...(checks === undefined ? {} : { checks }),
+    ...(permissionMode === undefined ? {} : { permissionMode }),
     ...(networkMode === undefined ? {} : { networkMode }),
     ...(allowedDomains === undefined ? {} : { allowedDomains }),
     ...(allowedWrite === undefined ? {} : { allowedWrite }),
