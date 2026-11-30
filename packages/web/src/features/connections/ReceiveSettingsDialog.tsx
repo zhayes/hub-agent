@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 import { useApp } from '../../app/store'
 import { Button } from '../../components/ui/Button'
 import { Dialog } from '../../components/ui/Dialog'
@@ -14,17 +14,26 @@ export interface ReceiveSettingsDialogProps {
   onSaved: () => void
 }
 
+const MIB = 1024 * 1024
+
 /**
- * 接收设置（PLAN-A2A-CONNECTIONS §3.6）：Agent / 仓库 / 验收命令。
+ * 接收设置（PLAN-A2A-CONNECTIONS §3.6 + PLAN-CROSS-MACHINE-WORKSPACE §3.1）。
  *
- * 这三项是“入站能跑通”的前提，缺哪一项入站任务都会以稳定错误码失败，
- * 所以界面直说，不把失败留给对端去猜。
+ * 前四项（Agent / 仓库 / 验收命令）决定“入站能不能跑”；
+ * 后面三项是**准入策略**：工作区形态、敏感文件、体积上限。
+ * 缺哪一项入站任务都会以稳定错误码失败，所以界面直说，不把失败留给对端去猜。
+ * 网络不在这里限制：agent 用哪个模型是它自己的配置，HubAgent 不再额外套白名单。
  */
 export function ReceiveSettingsDialog(props: ReceiveSettingsDialogProps) {
   const app = useApp()
   const [agentName, setAgentName] = createSignal(props.initial.agentName)
   const [repoRoot, setRepoRoot] = createSignal(props.initial.repoRoot)
   const [commands, setCommands] = createSignal(props.initial.commands.join('\n'))
+  const [workspaceMode, setWorkspaceMode] = createSignal(props.initial.workspaceMode)
+  const [secretsMode, setSecretsMode] = createSignal(props.initial.secretsMode)
+  const [maxWorkspaceMb, setMaxWorkspaceMb] = createSignal(
+    String(Math.max(1, Math.round(props.initial.maxWorkspaceBytes / MIB))),
+  )
   const [saving, setSaving] = createSignal(false)
   const [picking, setPicking] = createSignal(false)
   const [error, setError] = createSignal('')
@@ -48,16 +57,21 @@ export function ReceiveSettingsDialog(props: ReceiveSettingsDialogProps) {
   }
 
   const save = async (): Promise<void> => {
+    const sizeMb = Number(maxWorkspaceMb())
+    if (!Number.isFinite(sizeMb) || sizeMb <= 0) {
+      setError(app.t('connectionsMaxWorkspaceHint'))
+      return
+    }
     setSaving(true)
     setError('')
     try {
       await a2aApi.saveInboundSettings({
         agentName: agentName(),
         repoRoot: repoRoot(),
-        commands: commands()
-          .split('\n')
-          .map((line) => line.trim())
-          .filter((line) => line !== ''),
+        commands: splitLines(commands()),
+        workspaceMode: workspaceMode(),
+        secretsMode: secretsMode(),
+        maxWorkspaceBytes: Math.round(sizeMb * MIB),
       })
       props.onSaved()
       props.onClose()
@@ -67,6 +81,11 @@ export function ReceiveSettingsDialog(props: ReceiveSettingsDialogProps) {
       setSaving(false)
     }
   }
+
+  const options = (
+    entries: ReadonlyArray<readonly [string, Parameters<typeof app.t>[0]]>,
+  ): Array<{ value: string; label: string }> =>
+    entries.map(([value, key]) => ({ value, label: app.t(key) }))
 
   return (
     <Dialog
@@ -88,27 +107,43 @@ export function ReceiveSettingsDialog(props: ReceiveSettingsDialogProps) {
         )}
       </Field>
 
-      <Field label={app.t('connectionsRepo')} hint={app.t('connectionsRepoHint')}>
+      <Field label={app.t('connectionsWorkspaceMode')} hint={app.t('connectionsWorkspaceModeHint')}>
         {(control) => (
-          <div class="flex items-center gap-2">
-            <TextInput
-              id={control.id}
-              value={repoRoot()}
-              onInput={setRepoRoot}
-              placeholder="/Users/you/project"
-              mono
-            />
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={picking()}
-              onClick={() => void pickRepo()}
-            >
-              {app.t('connectionsChooseFolder')}
-            </Button>
-          </div>
+          <SelectInput
+            id={control.id}
+            value={workspaceMode()}
+            onChange={(value) => setWorkspaceMode(value === 'snapshot' ? 'snapshot' : 'repo')}
+            options={options([
+              ['repo', 'connectionsWorkspaceModeRepo'],
+              ['snapshot', 'connectionsWorkspaceModeSnapshot'],
+            ])}
+          />
         )}
       </Field>
+
+      <Show when={workspaceMode() === 'repo'}>
+        <Field label={app.t('connectionsRepo')} hint={app.t('connectionsRepoHint')}>
+          {(control) => (
+            <div class="flex items-center gap-2">
+              <TextInput
+                id={control.id}
+                value={repoRoot()}
+                onInput={setRepoRoot}
+                placeholder="/Users/you/project"
+                mono
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={picking()}
+                onClick={() => void pickRepo()}
+              >
+                {app.t('connectionsChooseFolder')}
+              </Button>
+            </div>
+          )}
+        </Field>
+      </Show>
 
       <Field label={app.t('connectionsCommands')} hint={app.t('connectionsCommandsHint')}>
         {(control) => (
@@ -120,6 +155,32 @@ export function ReceiveSettingsDialog(props: ReceiveSettingsDialogProps) {
             placeholder={app.t('connectionsCommandsPlaceholder')}
             mono
             aria-describedby={control['aria-describedby']}
+          />
+        )}
+      </Field>
+
+      <Field label={app.t('connectionsSecretsMode')} hint={app.t('connectionsSecretsModeHint')}>
+        {(control) => (
+          <SelectInput
+            id={control.id}
+            value={secretsMode()}
+            onChange={(value) => setSecretsMode(value === 'allow' ? 'allow' : 'deny')}
+            options={options([
+              ['deny', 'connectionsSecretsDeny'],
+              ['allow', 'connectionsSecretsAllow'],
+            ])}
+          />
+        )}
+      </Field>
+
+      <Field label={app.t('connectionsMaxWorkspace')} hint={app.t('connectionsMaxWorkspaceHint')}>
+        {(control) => (
+          <TextInput
+            id={control.id}
+            value={maxWorkspaceMb()}
+            onInput={setMaxWorkspaceMb}
+            inputmode="numeric"
+            placeholder={app.t('connectionsMaxWorkspacePlaceholder')}
           />
         )}
       </Field>
@@ -140,4 +201,11 @@ export function ReceiveSettingsDialog(props: ReceiveSettingsDialogProps) {
       </div>
     </Dialog>
   )
+}
+
+function splitLines(value: string): string[] {
+  return value
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
 }

@@ -627,6 +627,22 @@ export interface A2aInboundSettings {
   agentName: string
   repoRoot: string
   commands: string[]
+  workspaceMode: 'repo' | 'snapshot'
+  /** 保留字段：入站 agent 的网络不额外限制（ADR 0040 §6），控制台不再编辑。 */
+  networkMode: 'deny' | 'allowlist' | 'agent-managed'
+  allowedDomains: string[]
+  secretsMode: 'deny' | 'allow'
+  maxWorkspaceBytes: number
+}
+
+/** 控制台实际可编辑的子集；server 对缺省字段保留旧值。 */
+export interface A2aInboundSettingsUpdate {
+  agentName: string
+  repoRoot: string
+  commands: string[]
+  workspaceMode: 'repo' | 'snapshot'
+  secretsMode: 'deny' | 'allow'
+  maxWorkspaceBytes: number
 }
 
 export interface A2aCheckResult {
@@ -688,7 +704,7 @@ export const a2aApi = {
     }),
   inboundSettings: () =>
     request<{ ok: boolean; settings: A2aInboundSettings }>('/api/v1/a2a/inbound-settings'),
-  saveInboundSettings: (input: A2aInboundSettings) =>
+  saveInboundSettings: (input: A2aInboundSettingsUpdate) =>
     request<{ ok: boolean; settings: A2aInboundSettings }>('/api/v1/a2a/inbound-settings', {
       method: 'PUT',
       body: JSON.stringify(input),

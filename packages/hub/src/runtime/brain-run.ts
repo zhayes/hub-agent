@@ -372,6 +372,7 @@ export async function runGoalWithBrain(
       ? undefined
       : createRemoteDispatchExecutor({
           db: options.db,
+          provider: options.provider,
           resolvePeer: remote.resolvePeer,
           ...(remote.connect === undefined ? {} : { connect: remote.connect }),
           ...(remote.timeoutMs === undefined ? {} : { remoteTaskTimeoutMs: remote.timeoutMs }),

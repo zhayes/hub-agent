@@ -1,11 +1,23 @@
-import { connectRemoteAgent, type RemoteAgentClient } from '../adapters/a2a/client'
+import { createHash } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  connectRemoteAgent,
+  type RemoteAgentClient,
+  type RemoteSendResult,
+} from '../adapters/a2a/client'
 import { fromTaskState } from '../adapters/a2a/mapping'
 import type { MutualTlsMaterial } from '../adapters/a2a/mtls'
+import { AgentHost } from '../agent-host/agent-host'
+import type { SandboxProvider } from '../sandbox/types'
 import { HubError } from '../shared/errors'
+import { hubDir } from '../shared/paths'
 import type { Db } from '../storage/db'
 import type { DispatchExecutor, DispatchIntent, DispatchOutcome } from './dispatch/types'
 import { ensureRemoteExecution } from './remote-execution'
 import { findRemoteTaskByIdempotencyKey, rememberRemoteTask } from './remote-task'
+import { createAgentHostGitRunner } from './workspace/git'
+import { collectWorkspace } from './workspace/snapshot'
 
 /**
  * 出站所需的最小对端信息。
@@ -19,6 +31,13 @@ export interface PeerEndpoint {
   tls?: MutualTlsMaterial
   /** 固定证书（TOFU）：UI 添加的对端用它建连，与 `tls` 互斥。 */
   pinned?: { chainPem: string; fingerprint: string; serverName?: string }
+  /**
+   * 发起方要用哪种工作区发给这个对端（ADR 0040）。
+   * 缺省 `repo`：只发文本，对端用自己仓库（旧行为）。
+   */
+  workspace?: 'repo' | 'snapshot'
+  /** 是否允许把含密钥文件的工作区发给这个对端；缺省 `deny`。 */
+  secrets?: 'deny' | 'allow'
 }
 
 export type ResolvePeerEndpoint = (peerId: string) => PeerEndpoint | undefined
@@ -33,6 +52,10 @@ export interface RemoteDispatchExecutorOptions {
   connect?: ConnectRemote
   /** 远端任务截止时间（毫秒）；缺省 2h（PLAN-A2A-CONNECTIONS §4.9）。 */
   remoteTaskTimeoutMs?: number
+  /** 快照模式需要它来采集工作区（git 经 AgentHost = 经 SandboxProvider）。 */
+  provider?: SandboxProvider
+  /** 采集时的内容上限；缺省 512 MiB。 */
+  maxCollectBytes?: number
   now?: Date
 }
 
@@ -82,10 +105,22 @@ export function createRemoteDispatchExecutor(
     }
 
     const messageId = deriveMessageId(intent.idempotencyKey)
-    let sent: Awaited<ReturnType<RemoteAgentClient['send']>>
+    let sent: RemoteSendResult
     try {
       const client = await connect(endpoint)
-      sent = await client.send({ text: intent.objective, messageId })
+      sent =
+        endpoint.workspace === 'snapshot'
+          ? await sendWorkspaceSnapshot({
+              client,
+              intent,
+              messageId,
+              provider: options.provider,
+              allowSecrets: endpoint.secrets === 'allow',
+              ...(options.maxCollectBytes === undefined
+                ? {}
+                : { maxCollectBytes: options.maxCollectBytes }),
+            })
+          : await client.send({ text: intent.objective, messageId })
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
       return { ok: false, error: `远端派发失败：${detail}` }
@@ -126,6 +161,113 @@ export function deriveMessageId(idempotencyKey: string): string {
     throw new HubError('CONFIG_INVALID', 'deriveMessageId 需要非空 idempotencyKey')
   }
   return `msg-${idempotencyKey}`
+}
+
+/** 发起方采集快照后的本地记录（`remote-verify` 用 `baseSha` 做漂移检测）。 */
+export interface WorkspaceOutboxRecord {
+  idempotencyKey: string
+  baseSha: string
+  sha256: string
+  bytes: number
+  files: number
+  platform: string
+  createdAt: string
+  /** 命中的密钥文件路径（不含内容）；空数组表示无敏感文件。 */
+  secretFiles: string[]
+}
+
+/** 幂等键可能含任意字符，用哈希做文件名，避免路径逃逸。 */
+export function outboxPath(idempotencyKey: string): string {
+  const digest = createHash('sha256').update(idempotencyKey).digest('hex').slice(0, 32)
+  return join(hubDir(), 'outbox', `${digest}.json`)
+}
+
+/**
+ * 快照模式发送：采集 → 记录 outbox → 把字节作为 raw part 发出去。
+ *
+ * 字节只进内存与 outbox 目录，不进 dispatch payload / SQLite（不变量 I1）。
+ */
+async function sendWorkspaceSnapshot(input: {
+  client: RemoteAgentClient
+  intent: DispatchIntent
+  messageId: string
+  provider: SandboxProvider | undefined
+  allowSecrets: boolean
+  maxCollectBytes?: number | undefined
+}): Promise<RemoteSendResult> {
+  const worktree = worktreeOfPayload(input.intent.payload)
+  if (worktree === undefined) {
+    throw new HubError('WORKSPACE_NOT_CONFIGURED', '远程快照派发缺少 worktree 规格')
+  }
+  if (input.provider === undefined) {
+    throw new HubError('SANDBOX_UNAVAILABLE', '采集工作区快照需要沙箱（fail-closed）')
+  }
+
+  const host = new AgentHost({ provider: input.provider })
+  try {
+    const git = createAgentHostGitRunner(host, { allowedWrite: [worktree] })
+    const collected = await collectWorkspace({
+      git,
+      worktree,
+      ...(input.maxCollectBytes === undefined ? {} : { maxBytes: input.maxCollectBytes }),
+    })
+    /* 发送前闸门：对端（或本机）未允许时，带密钥的快照不出去。 */
+    if (collected.secrets && !input.allowSecrets) {
+      throw new HubError(
+        'SECRETS_REJECTED',
+        `工作区含密钥文件（${collected.secretFiles.join(', ')}），该对端未允许发送`,
+      )
+    }
+    writeOutbox({
+      idempotencyKey: input.intent.idempotencyKey,
+      baseSha: collected.manifest.baseSha,
+      sha256: collected.sha256,
+      bytes: collected.bytes,
+      files: collected.manifest.files.length,
+      platform: collected.manifest.platform,
+      createdAt: collected.manifest.createdAt,
+      secretFiles: collected.secretFiles,
+    })
+
+    return await input.client.send({
+      text: input.intent.objective,
+      messageId: input.messageId,
+      parts: [
+        {
+          kind: 'workspace',
+          filename: 'workspace.wsb.gz',
+          mediaType: 'application/gzip',
+          data: collected.bundle,
+        },
+      ],
+      metadata: {
+        workspace: {
+          mode: 'snapshot',
+          secrets: collected.secrets ? 'included' : 'none',
+          platform: collected.manifest.platform,
+          bytes: collected.bytes,
+          sha256: collected.sha256,
+          files: collected.manifest.files.length,
+          ref: input.intent.idempotencyKey,
+        },
+      },
+    })
+  } finally {
+    await host.dispose().catch(() => undefined)
+  }
+}
+
+function writeOutbox(record: WorkspaceOutboxRecord): void {
+  mkdirSync(join(hubDir(), 'outbox'), { recursive: true })
+  writeFileSync(outboxPath(record.idempotencyKey), JSON.stringify(record), 'utf8')
+}
+
+function worktreeOfPayload(payload: unknown): string | undefined {
+  if (typeof payload !== 'object' || payload === null) return undefined
+  const verification = (payload as Record<string, unknown>)['verification']
+  if (typeof verification !== 'object' || verification === null) return undefined
+  const worktree = (verification as Record<string, unknown>)['worktree']
+  return typeof worktree === 'string' && worktree !== '' ? worktree : undefined
 }
 
 /** 载荷是 Runtime 自己写进库的，这里只做形状校验，不接受外部伪造。 */

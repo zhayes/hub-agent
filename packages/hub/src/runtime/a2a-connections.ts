@@ -8,7 +8,17 @@ import { HubError } from '../shared/errors'
 import { newId } from '../shared/id'
 import { decryptSecret, encryptSecret } from '../shared/secret-box'
 import type { Db } from '../storage/db'
-import { type A2aRemoteRow, getRemote, listRemotes } from '../storage/queries/a2a-remotes'
+import {
+  type A2aRemoteRow,
+  DEFAULT_MAX_WORKSPACE_BYTES,
+  getInboundSettings,
+  getRemote,
+  type InboundNetworkMode,
+  type InboundSecretsMode,
+  type InboundSettings,
+  type InboundWorkspaceMode,
+  listRemotes,
+} from '../storage/queries/a2a-remotes'
 import {
   deleteRemote,
   insertRemote,
@@ -207,7 +217,18 @@ export function createRemoteRegistry(options: CreateRemoteRegistryOptions): Remo
     },
     resolvePeer: (id) => {
       const row = getRemote(options.db, id)
-      if (row !== undefined) return endpointOf(row, options.keyPath)
+      if (row !== undefined) {
+        const base = endpointOf(row, options.keyPath)
+        if (base === undefined) return undefined
+        /* 工作区模式来自配置（数据库行暂不存它），只覆盖这一个字段。 */
+        const configured = configRegistry?.resolvePeer(id)
+        if (configured === undefined) return base
+        return {
+          ...base,
+          ...(configured.workspace === undefined ? {} : { workspace: configured.workspace }),
+          ...(configured.secrets === undefined ? {} : { secrets: configured.secrets }),
+        }
+      }
       return configRegistry?.resolvePeer(id)
     },
   }
@@ -400,22 +421,33 @@ function classifyCheckError(error: unknown): string {
   return 'A2A_UNREACHABLE'
 }
 
-/** 入站接收设置的校验（Agent / 仓库 / 验收命令）。 */
+/** 入站接收设置的校验（Agent / 仓库 / 验收命令 / 工作区准入）。 */
 export interface InboundSettingsInput {
   agentName?: string
   repoRoot?: string
   commands?: readonly string[]
+  workspaceMode?: InboundWorkspaceMode
+  networkMode?: InboundNetworkMode
+  allowedDomains?: readonly string[]
+  secretsMode?: InboundSecretsMode
+  maxWorkspaceBytes?: number
 }
 
 export interface ValidatedInboundSettings {
   agentName?: string
   repoRoot?: string
   commands: string[]
+  workspaceMode: InboundWorkspaceMode
+  networkMode: InboundNetworkMode
+  allowedDomains: string[]
+  secretsMode: InboundSecretsMode
+  maxWorkspaceBytes: number
 }
 
 export function validateInboundSettings(
   db: Db,
   input: InboundSettingsInput,
+  current?: InboundSettings,
 ): ValidatedInboundSettings {
   const agentName = input.agentName?.trim()
   if (agentName !== undefined && agentName !== '') {
@@ -436,10 +468,37 @@ export function validateInboundSettings(
     }
   }
   const commands = (input.commands ?? []).map((command) => command.trim()).filter((c) => c !== '')
+  const workspaceMode = input.workspaceMode ?? current?.workspaceMode ?? 'repo'
+  if (workspaceMode !== 'repo' && workspaceMode !== 'snapshot') {
+    throw new HubError('CONFIG_INVALID', `未知的工作区模式：${String(workspaceMode)}`)
+  }
+  const networkMode = input.networkMode ?? current?.networkMode ?? 'deny'
+  if (networkMode !== 'deny' && networkMode !== 'allowlist' && networkMode !== 'agent-managed') {
+    throw new HubError('CONFIG_INVALID', `未知的网络策略：${String(networkMode)}`)
+  }
+  /* 只有 allowlist 用得上域名白名单；其他模式保留旧值会让配置看起来有歧义。 */
+  const allowedDomains =
+    networkMode === 'allowlist'
+      ? normalizeDomains(input.allowedDomains ?? current?.allowedDomains ?? [])
+      : []
+  const secretsMode = input.secretsMode ?? current?.secretsMode ?? 'deny'
+  if (secretsMode !== 'deny' && secretsMode !== 'allow') {
+    throw new HubError('CONFIG_INVALID', `未知的敏感文件策略：${String(secretsMode)}`)
+  }
+  const maxWorkspaceBytes =
+    input.maxWorkspaceBytes ?? current?.maxWorkspaceBytes ?? DEFAULT_MAX_WORKSPACE_BYTES
+  if (!Number.isInteger(maxWorkspaceBytes) || maxWorkspaceBytes <= 0) {
+    throw new HubError('CONFIG_INVALID', '工作区上限必须是正整数（字节）', { maxWorkspaceBytes })
+  }
   return {
     ...(agentName === undefined || agentName === '' ? {} : { agentName }),
     ...(repoRoot === undefined || repoRoot === '' ? {} : { repoRoot }),
     commands,
+    workspaceMode,
+    networkMode,
+    allowedDomains,
+    secretsMode,
+    maxWorkspaceBytes,
   }
 }
 
@@ -448,13 +507,25 @@ export function saveInboundSettingsChecked(
   db: Db,
   input: InboundSettingsInput,
 ): ValidatedInboundSettings {
-  const validated = validateInboundSettings(db, input)
+  const validated = validateInboundSettings(db, input, getInboundSettings(db))
   saveInboundSettings(db, {
     ...(validated.agentName === undefined ? {} : { agentName: validated.agentName }),
     ...(validated.repoRoot === undefined ? {} : { repoRoot: validated.repoRoot }),
     commands: validated.commands,
+    workspaceMode: validated.workspaceMode,
+    networkMode: validated.networkMode,
+    allowedDomains: validated.allowedDomains,
+    secretsMode: validated.secretsMode,
+    maxWorkspaceBytes: validated.maxWorkspaceBytes,
   })
   return validated
+}
+
+function normalizeDomains(domains: readonly string[]): string[] {
+  const normalized = domains
+    .map((domain) => domain.trim().toLowerCase())
+    .filter((domain) => domain !== '')
+  return [...new Set(normalized)]
 }
 
 function normalizeFingerprint(value: string | undefined): string | undefined {

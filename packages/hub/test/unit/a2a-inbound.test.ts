@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createInboundTaskRunner } from '../../src/runtime/a2a-runner'
+import type { InboundWorkspaceRequest } from '../../src/runtime/a2a-workspace-admission'
 import { addAgent } from '../../src/runtime/agent-registry'
 import type { SandboxProvider } from '../../src/sandbox/types'
 import { type Db, openDatabase } from '../../src/storage/db'
 import { migrate } from '../../src/storage/migrate'
+import { getInboundSettings } from '../../src/storage/queries/a2a-remotes'
 import { saveInboundSettings } from '../../src/storage/write/a2a-remotes'
 
 const dbs: Db[] = []
@@ -22,7 +24,7 @@ function db(): Db {
   return value
 }
 
-function run(database: Db, maxConcurrency?: number) {
+function run(database: Db, maxConcurrency?: number, workspace?: InboundWorkspaceRequest) {
   const runner = createInboundTaskRunner({
     db: database,
     provider,
@@ -33,6 +35,7 @@ function run(database: Db, maxConcurrency?: number) {
     contextId: 'ctx-1',
     objective: '修个 bug',
     peerId: 'peer-a',
+    ...(workspace === undefined ? {} : { workspace }),
   })
 }
 
@@ -71,5 +74,67 @@ describe('入站执行的启动前校验', () => {
     saveInboundSettings(database, { agentName: 'ghost', commands: [] })
     const outcome = await run(database)
     expect(outcome.state === 'failed' ? outcome.error : '').toContain('NO_AGENT_AVAILABLE')
+  })
+})
+
+describe('入站工作区准入闸门', () => {
+  /* 这些用例都在“选 Agent、建 worktree”之前返回，所以不需要真实沙箱与 Agent。 */
+  it('默认仓库模式拒绝快照请求', async () => {
+    const outcome = await run(db(), undefined, { mode: 'snapshot', secrets: 'none' })
+    expect(outcome.state === 'failed' ? outcome.error : '').toContain('WORKSPACE_MODE_REJECTED')
+  })
+
+  it('快照模式拒绝仓库请求', async () => {
+    const database = db()
+    saveInboundSettings(database, { commands: [], workspaceMode: 'snapshot' })
+    const outcome = await run(database)
+    expect(outcome.state === 'failed' ? outcome.error : '').toContain('WORKSPACE_MODE_REJECTED')
+  })
+
+  it('不接受敏感文件时，携带敏感文件的请求被拒绝', async () => {
+    const database = db()
+    saveInboundSettings(database, { commands: [], secretsMode: 'deny' })
+    const outcome = await run(database, undefined, { mode: 'repo', secrets: 'included' })
+    expect(outcome.state === 'failed' ? outcome.error : '').toContain('SECRETS_REJECTED')
+  })
+
+  it('快照超过体积上限即拒绝', async () => {
+    const database = db()
+    saveInboundSettings(database, {
+      commands: [],
+      workspaceMode: 'snapshot',
+      maxWorkspaceBytes: 1024,
+    })
+    const outcome = await run(database, undefined, {
+      mode: 'snapshot',
+      secrets: 'none',
+      bytes: 2048,
+    })
+    expect(outcome.state === 'failed' ? outcome.error : '').toContain('WORKSPACE_TOO_LARGE')
+  })
+
+  it('快照模式缺少快照内容：明确失败，不退回仓库模式', async () => {
+    const database = db()
+    saveInboundSettings(database, { commands: [], workspaceMode: 'snapshot' })
+    const outcome = await run(database, undefined, { mode: 'snapshot', secrets: 'none' })
+    expect(outcome.state === 'failed' ? outcome.error : '').toContain('WORKSPACE_INVALID')
+  })
+
+  it('准入策略能落库并按默认值补齐', () => {
+    const database = db()
+    saveInboundSettings(database, {
+      commands: [],
+      workspaceMode: 'snapshot',
+      networkMode: 'allowlist',
+      allowedDomains: ['registry.npmjs.org'],
+      secretsMode: 'allow',
+      maxWorkspaceBytes: 2048,
+    })
+    const settings = getInboundSettings(database)
+    expect(settings?.workspaceMode).toBe('snapshot')
+    expect(settings?.networkMode).toBe('allowlist')
+    expect(settings?.allowedDomains).toEqual(['registry.npmjs.org'])
+    expect(settings?.secretsMode).toBe('allow')
+    expect(settings?.maxWorkspaceBytes).toBe(2048)
   })
 })

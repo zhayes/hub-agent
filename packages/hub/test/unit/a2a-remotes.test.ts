@@ -8,12 +8,13 @@ import {
   endpointOf,
   patchRemote,
   removeRemote,
+  saveInboundSettingsChecked,
   validateInboundSettings,
 } from '../../src/runtime/a2a-connections'
 import { encryptSecret } from '../../src/shared/secret-box'
 import { type Db, openDatabase } from '../../src/storage/db'
 import { migrate } from '../../src/storage/migrate'
-import { getRemote, listRemotes } from '../../src/storage/queries/a2a-remotes'
+import { getInboundSettings, getRemote, listRemotes } from '../../src/storage/queries/a2a-remotes'
 import { deleteRemote, insertRemote } from '../../src/storage/write/a2a-remotes'
 
 const dbs: Db[] = []
@@ -145,5 +146,38 @@ describe('接收设置校验', () => {
   it('指定不存在的 Agent 直接报错', () => {
     const { db } = workspace()
     expect(() => validateInboundSettings(db, { agentName: 'ghost' })).toThrow(/没有名为 ghost/)
+  })
+
+  it('准入策略：默认值补齐、域名只在白名单模式保留、部分更新不重置其他字段', () => {
+    const { db } = workspace()
+    saveInboundSettingsChecked(db, { commands: [] })
+    const defaults = getInboundSettings(db)
+    expect(defaults?.workspaceMode).toBe('repo')
+    expect(defaults?.networkMode).toBe('deny')
+    expect(defaults?.secretsMode).toBe('deny')
+    expect(defaults?.maxWorkspaceBytes).toBe(64 * 1024 * 1024)
+
+    saveInboundSettingsChecked(db, {
+      commands: [],
+      workspaceMode: 'snapshot',
+      networkMode: 'allowlist',
+      allowedDomains: [' Registry.NPMJS.org ', 'registry.npmjs.org', ''],
+      secretsMode: 'allow',
+      maxWorkspaceBytes: 1048576,
+    })
+    expect(getInboundSettings(db)?.allowedDomains).toEqual(['registry.npmjs.org'])
+
+    saveInboundSettingsChecked(db, { commands: [], networkMode: 'deny' })
+    const after = getInboundSettings(db)
+    expect(after?.allowedDomains).toEqual([])
+    expect(after?.workspaceMode).toBe('snapshot')
+    expect(after?.secretsMode).toBe('allow')
+    expect(after?.maxWorkspaceBytes).toBe(1048576)
+  })
+
+  it('工作区上限必须为正整数', () => {
+    const { db } = workspace()
+    expect(() => validateInboundSettings(db, { maxWorkspaceBytes: 0 })).toThrow(/正整数/)
+    expect(() => validateInboundSettings(db, { maxWorkspaceBytes: 1.5 })).toThrow(/正整数/)
   })
 })

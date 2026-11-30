@@ -180,11 +180,11 @@
 | 工作区模式 | `repo`（默认，用下面的仓库目录开 worktree）或 `snapshot`（用对方发来的快照；**不需要仓库目录**，见 ADR 0040） |
 | 仓库目录 | `repo` 模式必填、绝对路径、存在、是 git 仓库；用现有系统目录选择框。`snapshot` 模式下不用 |
 | 验收命令 | 可选，每行一条；留空只做 `diffScope`；界面直说“最终由对方机器验收” |
-| 网络 / 敏感文件 | `snapshot` 模式新增：出站策略（`deny` / registry 白名单）与是否接受携带 `.env` 等敏感文件（默认拒绝） |
+| 敏感文件 | `snapshot` 模式新增：是否接受携带 `.env` 等敏感文件（默认拒绝，双侧显式允许）。**网络不额外限制**：agent 用哪个模型由它自己的配置决定，见 ADR 0040 §6 |
 
 保存后对下一次入站任务生效；不重跑正在执行的任务。
 
-> `workspace_mode` 目前**还没实现**，以 ADR 0040 与 `PLAN-CROSS-MACHINE-WORKSPACE.md` 的 P0 为准；在那之前 `repo` 是唯一模式。
+> 迁移 `028-inbound-workspace` 已落地**准入闸门**：入站请求按 `workspace_mode` / `secrets_mode` / 体积上限在**选 Agent、建 worktree 之前**判定，不满足直接 `failed`（`WORKSPACE_MODE_REJECTED` / `SECRETS_REJECTED` / `WORKSPACE_TOO_LARGE`），不降级。`snapshot` 模式已可物化发起方发来的工作区并回传过滤后的 diff（P1）；含密钥的工作区需**双侧显式允许**（发起方 `remotePeers[].secrets='allow'` + 本机 `secrets_mode='allow'`），回传内容会脱敏，任务终态销毁快照（P2）。发送前的交互式确认与控制台开关留到 P4。
 
 ### 3.7 空态与错误文案
 

@@ -94,7 +94,19 @@ async function mockApi(page: Page): Promise<void> {
       return route.fulfill({ json: { ok: true, peers: state.peers } })
     if (path === '/api/v1/a2a/inbound-settings')
       return route.fulfill({
-        json: { ok: true, settings: { agentName: '', repoRoot: '/Users/me/project', commands: [] } },
+        json: {
+          ok: true,
+          settings: {
+            agentName: '',
+            repoRoot: '/Users/me/project',
+            commands: [],
+            workspaceMode: 'repo',
+            networkMode: 'deny',
+            allowedDomains: [],
+            secretsMode: 'deny',
+            maxWorkspaceBytes: 67108864,
+          },
+        },
       })
 
     if (path === '/api/v1/a2a/remotes/probe') {
@@ -247,4 +259,54 @@ test('撤销授权与移除连接都要二次确认', async ({ page }) => {
   await revokeDialog.getByRole('button', { name: '确认' }).click()
 
   await expect(page.getByText('A machine')).toHaveCount(0)
+})
+
+test('接收设置：工作区与准入策略可切换并保存', async ({ page }) => {
+  let saved: Record<string, unknown> | undefined
+  await page.route('**/api/v1/a2a/inbound-settings', (route) => {
+    if (route.request().method() === 'PUT') {
+      saved = route.request().postDataJSON() as Record<string, unknown>
+      return route.fulfill({ json: { ok: true, settings: saved } })
+    }
+    return route.fulfill({
+      json: {
+        ok: true,
+        settings: {
+          agentName: '',
+          repoRoot: '/Users/me/project',
+          commands: [],
+          workspaceMode: 'repo',
+          networkMode: 'deny',
+          allowedDomains: [],
+          secretsMode: 'deny',
+          maxWorkspaceBytes: 67108864,
+        },
+      },
+    })
+  })
+
+  await page.goto('/settings/connections')
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+
+  const dialog = page.getByRole('dialog', { name: '本机接收什么' })
+  await expect(dialog).toBeVisible()
+
+  /* 默认仓库模式：仓库目录可见；切到快照后它就该消失。 */
+  await expect(dialog.getByLabel('仓库目录')).toBeVisible()
+  await dialog.getByLabel('工作区', { exact: true }).selectOption('snapshot')
+  await expect(dialog.getByLabel('仓库目录')).toHaveCount(0)
+
+  await dialog.getByLabel('密钥文件', { exact: true }).selectOption('allow')
+  await dialog.getByLabel('工作区上限（MiB）').fill('128')
+  await dialog.getByRole('button', { name: '保存' }).click()
+
+  await expect
+    .poll(() => saved)
+    .toEqual(
+      expect.objectContaining({
+        workspaceMode: 'snapshot',
+        secretsMode: 'allow',
+        maxWorkspaceBytes: 134217728,
+      }),
+    )
 })

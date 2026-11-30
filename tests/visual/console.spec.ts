@@ -368,7 +368,16 @@ async function mockApi(page: Page): Promise<void> {
       return route.fulfill({
         json: {
           ok: true,
-          settings: { agentName: '', repoRoot: '/Users/me/project', commands: [] },
+          settings: {
+            agentName: '',
+            repoRoot: '/Users/me/project',
+            commands: [],
+            workspaceMode: 'repo',
+            networkMode: 'deny',
+            allowedDomains: [],
+            secretsMode: 'deny',
+            maxWorkspaceBytes: 67108864,
+          },
         },
       })
     return route.fulfill({ json: { ok: true } })

@@ -44,6 +44,8 @@ id = "peer-b"
 displayName = "B 机器"
 url = "https://b.example:7789/a2a"
 token = "outbound-token"
+workspace = "snapshot"
+secrets = "allow"
 
 [[a2a.remotePeers]]
 id = "peer-c"
@@ -69,6 +71,11 @@ serverName = "c.example"
     ])
     expect(a2a.remotePeers.map((peer) => peer.id)).toEqual(['peer-b', 'peer-c'])
     expect(a2a.remotePeers[1]?.tls?.serverName).toBe('c.example')
+    /* 出站工作区模式：显式声明的用声明值，未声明默认 repo（存量行为不变）。 */
+    expect(a2a.remotePeers[0]?.workspace).toBe('snapshot')
+    expect(a2a.remotePeers[1]?.workspace).toBe('repo')
+    expect(a2a.remotePeers[0]?.secrets).toBe('allow')
+    expect(a2a.remotePeers[1]?.secrets).toBe('deny')
   })
 
   it('url 不是 http(s) 时报配置错误', async () => {

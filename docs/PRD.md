@@ -1742,6 +1742,10 @@ A2A 负责双方的任务通信，内部 Task Graph 不要求暴露给远程 Age
 
 默认禁止远程 Agent 未经允许继续委托其他 Agent。
 
+**入站准入（ADR 0040）**：接收方在接受任务前、在选 Agent 与建工作区之前，先按三项策略判定——工作区模式（`repo` / `snapshot`）、敏感文件（默认拒绝）、工作区体积上限（默认 64 MiB）。任一不满足即拒绝（`WORKSPACE_MODE_REJECTED` / `SECRETS_REJECTED` / `WORKSPACE_TOO_LARGE`），**不降级、不静默剔除**。`snapshot` 模式会物化发起方随请求发来的工作区，跑完回传相对 base commit 的 diff（路径白名单已过滤依赖/构建产物），任务终态即销毁快照目录；含密钥的工作区需**双侧显式允许**（发起方 `remotePeers[].secrets='allow'` + 接收方 `secrets_mode='allow'`），回传的 diff/日志/错误会按明文指纹脱敏（明文只在内存）。`repo` 保持现有行为。入站 agent 的**出网不额外限制**：它用哪个模型由 agent 自己的配置决定（ADR 0040 §6）。
+
+> 平台差异不作为拒绝条件：ADR 0040 §2.4/§4 允许跨 OS，跨平台产物噪声由回传路径白名单收敛。
+
 ## 7.6 A2A 状态映射与对账（A0 契约）
 
 本地状态机枚举以 `domain/status.ts` 为准。A2A 的 `TaskState` 与本地状态**不是一一对应**，

@@ -124,3 +124,13 @@
 - 需要"跨 OS 结果等价"或需要给非自有机器派单 → 重新评估隔离与环境方案（Nix/镜像/VM）。
 - 主流 agent 开始把文件与命令委托给客户端（`fs/*`、`terminal/*`）→ 重新评估"客户端代 I/O"，那会让"远程 agent 实时改我本地文件"成为可能。
 - 提供"自建算力池"作为对外卖点时 → 环境可复现性会成为首要矛盾，本 ADR §2.4 的让步需要重新讨论。
+
+## 6. 实施补充：入站 agent 的网络不额外限制（2026-12-02）
+
+原计划（`PLAN-CROSS-MACHINE-WORKSPACE.md` §1 I6、§4 闸 3、P3）要求“入站出网默认 `deny` 或 `allowlist`”。这个要求把一个不相关的概念扯了进来，**按产品决定撤销**：
+
+- **HubAgent 设置里的 model provider 只服务它自己的 Pi Brain**（`<hubDir>/pi-agent/models.json`），与它调度的本地/远程 agent **完全无关**。
+- 被调度的 agent 各有各的 provider 配置（dsh 在 `~/.dsh`）；它**配置了什么就等于它信任什么**。HubAgent 既不读取、也不推断、更不限制它们的模型端点。
+- 因此不存在“要不要给某个 provider 开白名单”这回事：想信任已配置的 provider，就不该再叠一层限制。v1 入站 agent 保持 `agent-managed`；`a2a_inbound_settings.network_mode` / `allowed_domains_json` 保留列但**不作用于 agent**；接收设置不再暴露这两个控件（避免“能配但不生效”）。
+- 代价（接受）：agent 手里有密钥且被允许携带时，仍可向它自己的模型/服务外传。缓解手段仍在：密钥双侧显式允许（默认拒绝）、回传脱敏、终态销毁。
+- 同理，`denyRead` 追加 `~` 会误伤 dsh 读取 `~/.dsh`，本轮也不做；真要做需先给 `SandboxSpec` 加 `allowRead` 白名单并显式放行 agent 状态目录（列入 §5 复审条件）。

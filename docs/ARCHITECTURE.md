@@ -768,12 +768,17 @@ COMMIT
 | 出站对端（数据库为准） | `runtime/a2a-connections.ts`（`createRemoteRegistry` 每次读库；config 只补库里没有的 id）、`storage/{queries,write}/a2a-remotes.ts` |
 | 凭据 | `shared/secret-box.ts`（AES-256-GCM，AAD=行 id，key 0600） |
 | 探测与固定证书 | `adapters/a2a/probe.ts`，`adapters/a2a/mtls.ts` 的 `createPinnedFetch` |
-| 入站执行 | `runtime/a2a-runner.ts`（每任务 worktree、默认 `diffScope`、`A2A_BUSY`） |
+| 入站执行 | `runtime/a2a-runner.ts`（每任务 worktree、默认 `diffScope`、`A2A_BUSY`；准入闸门在选 Agent 前） |
+| 入站准入 | `runtime/a2a-workspace-admission.ts`（纯函数：工作区模式 / 敏感文件 / 体积，ADR 0040） |
+| 工作区快照 | `runtime/workspace/{bundle,snapshot,materialize,allowlist,redact,secret-path}.ts`（采集/严格解包/base commit/diff 控噪/密钥脱敏；先校验后落盘，终态销毁） |
+| 出站快照 | `runtime/remote-dispatch.ts`（对端 `workspace='snapshot'` 时采集并发送 raw part；baseSha 存 outbox）+ `runtime/remote-verify.ts`（apply 前漂移检测） |
 | 恢复与截止 | `runtime/a2a-recovery.ts`、`remote-reconcile.ts` 的 `deadline_at` |
 | 监听生命周期 | `runtime/a2a-listener.ts`（证书/端口来自配置，开关可来自库） |
 | HTTP | `interfaces/http/a2a.ts`（沿用 `/api/v1` Bearer，只回环） |
 
 迁移 `027-a2a-connections` 为加法：`a2a_remotes` / `a2a_inbound_settings` / `a2a_listener_settings`，并给 `a2a_peers`、`remote_task_refs`、`workspace_leases` 补列。
+
+迁移 `028-inbound-workspace` 给 `a2a_inbound_settings` 追加 `workspace_mode`（默认 `repo`）、`network_mode`（默认 `deny`）、`allowed_domains_json`、`secrets_mode`（默认 `deny`）、`max_workspace_bytes`（默认 64 MiB）。P0 只做准入判定，不改 A2A 传输；快照往返见 `PLAN-CROSS-MACHINE-WORKSPACE.md`。
 
 ### 7.3 Relay（V1.2）
 

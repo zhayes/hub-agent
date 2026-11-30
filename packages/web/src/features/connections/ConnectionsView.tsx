@@ -71,6 +71,11 @@ export function ConnectionsView() {
     agentName: '',
     repoRoot: '',
     commands: [],
+    workspaceMode: 'repo',
+    networkMode: 'deny',
+    allowedDomains: [],
+    secretsMode: 'deny',
+    maxWorkspaceBytes: 67108864,
   })
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal('')

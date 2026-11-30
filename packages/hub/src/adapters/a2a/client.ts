@@ -32,10 +32,26 @@ export interface RemoteSendResult {
   state: TaskState
 }
 
+/** 随文本一起发出的二进制段（当前只有工作区快照）。 */
+export interface RemoteSendPart {
+  /** 写入 part.metadata.kind，接收方据此识别。 */
+  kind: 'workspace'
+  filename: string
+  mediaType: string
+  data: Uint8Array
+}
+
+export interface RemoteSendInput {
+  text: string
+  messageId?: string
+  parts?: readonly RemoteSendPart[]
+  metadata?: Record<string, unknown>
+}
+
 export interface RemoteAgentClient {
   card(): Promise<AgentCard>
   /** 非阻塞发送：只拿到 taskId 与当前状态，之后用 `get` 轮询。 */
-  send(input: { text: string; messageId?: string }): Promise<RemoteSendResult>
+  send(input: RemoteSendInput): Promise<RemoteSendResult>
   get(taskId: string): Promise<Task>
   cancel(taskId: string): Promise<Task>
 }
@@ -77,7 +93,7 @@ export async function connectRemoteAgent(options: RemoteAgentOptions): Promise<R
 
   return {
     card: () => client.getAgentCard(),
-    async send({ text, messageId }) {
+    async send({ text, messageId, parts, metadata }) {
       const result = await client.sendMessage({
         tenant: '',
         message: {
@@ -92,10 +108,16 @@ export async function connectRemoteAgent(options: RemoteAgentOptions): Promise<R
               filename: '',
               mediaType: 'text/plain',
             },
+            ...(parts ?? []).map((part) => ({
+              content: { $case: 'raw' as const, value: Buffer.from(part.data) },
+              metadata: { kind: part.kind },
+              filename: part.filename,
+              mediaType: part.mediaType,
+            })),
           ],
           extensions: [],
           referenceTaskIds: [],
-          metadata: {},
+          metadata: metadata ?? {},
         },
         configuration: undefined,
         metadata: {},

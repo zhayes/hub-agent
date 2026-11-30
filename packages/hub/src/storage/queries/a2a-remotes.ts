@@ -74,27 +74,91 @@ export function getRemote(db: Db, id: string): A2aRemoteRow | undefined {
   return row === undefined ? undefined : toRemote(row)
 }
 
+export type InboundWorkspaceMode = 'repo' | 'snapshot'
+export type InboundNetworkMode = 'deny' | 'allowlist' | 'agent-managed'
+export type InboundSecretsMode = 'deny' | 'allow'
+
 export interface InboundSettings {
   agentName?: string
   repoRoot?: string
   /** 额外验收命令；空表示只做默认 diffScope。 */
   commands: string[]
+  workspaceMode: InboundWorkspaceMode
+  networkMode: InboundNetworkMode
+  /** 仅 `networkMode='allowlist'` 时有意义。 */
+  allowedDomains: string[]
+  secretsMode: InboundSecretsMode
+  maxWorkspaceBytes: number
+}
+
+/** 64 MiB：与迁移 028 的默认值一致。 */
+export const DEFAULT_MAX_WORKSPACE_BYTES = 64 * 1024 * 1024
+
+/** 准入策略的解析结果；没有设置行时用默认值，绝不让 undefined 漏进运行时。 */
+export interface InboundPolicy {
+  workspaceMode: InboundWorkspaceMode
+  networkMode: InboundNetworkMode
+  allowedDomains: string[]
+  secretsMode: InboundSecretsMode
+  maxWorkspaceBytes: number
+}
+
+export const DEFAULT_INBOUND_POLICY: InboundPolicy = {
+  workspaceMode: 'repo',
+  networkMode: 'deny',
+  allowedDomains: [],
+  secretsMode: 'deny',
+  maxWorkspaceBytes: DEFAULT_MAX_WORKSPACE_BYTES,
+}
+
+interface InboundRow {
+  agent_name: string | null
+  repo_root: string | null
+  checks_json: string
+  workspace_mode: string
+  network_mode: string
+  allowed_domains_json: string
+  secrets_mode: string
+  max_workspace_bytes: number
 }
 
 export function getInboundSettings(db: Db): InboundSettings | undefined {
   const row = db.prepare('SELECT * FROM a2a_inbound_settings WHERE id = ?').get('default') as
-    | { agent_name: string | null; repo_root: string | null; checks_json: string }
+    | InboundRow
     | undefined
   if (row === undefined) return undefined
   return {
     ...(row.agent_name === null ? {} : { agentName: row.agent_name }),
     ...(row.repo_root === null ? {} : { repoRoot: row.repo_root }),
-    commands: parseCommands(row.checks_json),
+    commands: parseStringList(row.checks_json),
+    workspaceMode: row.workspace_mode === 'snapshot' ? 'snapshot' : 'repo',
+    networkMode:
+      row.network_mode === 'allowlist' || row.network_mode === 'agent-managed'
+        ? row.network_mode
+        : 'deny',
+    allowedDomains: parseStringList(row.allowed_domains_json),
+    secretsMode: row.secrets_mode === 'allow' ? 'allow' : 'deny',
+    maxWorkspaceBytes:
+      Number.isInteger(row.max_workspace_bytes) && row.max_workspace_bytes > 0
+        ? row.max_workspace_bytes
+        : DEFAULT_MAX_WORKSPACE_BYTES,
+  }
+}
+
+/** 把设置行收敛成准入策略；缺行即全默认（repo / deny / deny / 64 MiB）。 */
+export function inboundPolicyOf(settings: InboundSettings | undefined): InboundPolicy {
+  if (settings === undefined) return DEFAULT_INBOUND_POLICY
+  return {
+    workspaceMode: settings.workspaceMode,
+    networkMode: settings.networkMode,
+    allowedDomains: settings.allowedDomains,
+    secretsMode: settings.secretsMode,
+    maxWorkspaceBytes: settings.maxWorkspaceBytes,
   }
 }
 
 /** 校验失败的行退到空数组，不让一条脏数据挡住入站（与 026 的 run_settings 同策略）。 */
-function parseCommands(json: string): string[] {
+function parseStringList(json: string): string[] {
   try {
     const parsed: unknown = JSON.parse(json)
     return Array.isArray(parsed)

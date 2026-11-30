@@ -6,6 +6,7 @@ import {
   type RequestContext,
 } from '@a2a-js/sdk/server'
 import { newId } from '../shared/id'
+import { type InboundWorkspaceRequest, REPO_WORKSPACE_REQUEST } from './a2a-workspace-admission'
 
 export type InboundOutcome =
   | { state: 'completed'; summary?: string; artifacts?: readonly InboundArtifact[] }
@@ -24,6 +25,8 @@ export interface InboundArtifact {
   mediaType?: string
   name?: string
   content: string
+  /** 随 artifact 传递的证据元数据（如快照销毁时间）；不含密钥。 */
+  metadata?: Readonly<Record<string, unknown>>
 }
 
 export interface InboundTaskRunner {
@@ -36,6 +39,10 @@ export interface InboundTaskRunner {
     contextId: string
     objective: string
     peerId: string
+    /** 请求方声明的工作区形态；缺省按旧行为（接收方自己的仓库）。 */
+    workspace?: InboundWorkspaceRequest
+    /** 请求方随消息发来的工作区快照（raw part）；缺省表示没带。 */
+    workspaceBundle?: Buffer
   }): Promise<InboundOutcome>
   /** 取消；SDK 的 cancel 只给 taskId，所以要连 contextId 一起取回。 */
   cancel(taskId: string): Promise<{ contextId: string }>
@@ -84,6 +91,8 @@ export function createA2aExecutor(runner: InboundTaskRunner): AgentExecutor {
           contextId,
           objective: objectiveOf(context),
           peerId,
+          workspace: workspaceRequestOf(context),
+          ...workspaceBundleOf(context),
         })
       } catch (error) {
         outcome = { state: 'failed', error: error instanceof Error ? error.message : String(error) }
@@ -123,7 +132,7 @@ export function createA2aExecutor(runner: InboundTaskRunner): AgentExecutor {
                   },
                 ],
                 /* 契约声明：让接收方知道该怎么验收，而不靠猜内容。 */
-                metadata: { form: artifact.form },
+                metadata: { form: artifact.form, ...(artifact.metadata ?? {}) },
                 extensions: [],
               },
               append: false,
@@ -164,6 +173,67 @@ export function createA2aExecutor(runner: InboundTaskRunner): AgentExecutor {
       )
     },
   }
+}
+
+/**
+ * 取消息里的工作区快照：只认 `content.$case='raw'` 且 part.metadata.kind='workspace' 的段。
+ * 多段时按顺序拼接；没有则返回空对象（旧请求）。
+ */
+function workspaceBundleOf(context: RequestContext): { workspaceBundle?: Buffer } {
+  const chunks: Buffer[] = []
+  for (const part of context.userMessage.parts ?? []) {
+    const content = part.content
+    if (content?.$case !== 'raw') continue
+    const kind = (part.metadata as Record<string, unknown> | undefined)?.['kind']
+    if (kind !== 'workspace') continue
+    const value = content.value
+    chunks.push(Buffer.isBuffer(value) ? value : Buffer.from(value))
+  }
+  if (chunks.length === 0) return {}
+  return { workspaceBundle: Buffer.concat(chunks) }
+}
+
+/**
+ * 从消息 metadata 读请求方声明的工作区形态。
+ *
+ * 没声明 → 旧行为（`repo`）；声明了但字段不可信时**偏向快照**：
+ * 未知模式当成 `snapshot` 会在仓库模式下被准入闸门拒绝，而不会误跑在对端的仓库里。
+ */
+function workspaceRequestOf(context: RequestContext): InboundWorkspaceRequest {
+  const raw = context.userMessage.metadata?.['workspace']
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return REPO_WORKSPACE_REQUEST
+  }
+  const value = raw as Record<string, unknown>
+  const platform = stringField(value, 'platform')
+  const ref = stringField(value, 'ref')
+  const sha256 = stringField(value, 'sha256')
+  const bytes = numberField(value, 'bytes')
+  const files = integerField(value, 'files')
+  return {
+    mode: value['mode'] === 'repo' ? 'repo' : 'snapshot',
+    secrets: value['secrets'] === 'included' ? 'included' : 'none',
+    ...(platform === undefined ? {} : { platform }),
+    ...(ref === undefined ? {} : { ref }),
+    ...(sha256 === undefined ? {} : { sha256 }),
+    ...(bytes === undefined ? {} : { bytes }),
+    ...(files === undefined ? {} : { files }),
+  }
+}
+
+function stringField(value: Record<string, unknown>, key: string): string | undefined {
+  const raw = value[key]
+  return typeof raw === 'string' && raw !== '' ? raw : undefined
+}
+
+function numberField(value: Record<string, unknown>, key: string): number | undefined {
+  const raw = value[key]
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : undefined
+}
+
+function integerField(value: Record<string, unknown>, key: string): number | undefined {
+  const raw = value[key]
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 ? raw : undefined
 }
 
 /** 从入站消息里取目标文本；多段时按行拼接，忽略非文本段（文件在 A3 再处理）。 */

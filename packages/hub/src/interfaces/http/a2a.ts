@@ -13,7 +13,7 @@ import { listPeers, registerPeer, revokePeer } from '../../runtime/a2a-peers'
 import type { ErrorCode } from '../../shared/errors'
 import { HubError } from '../../shared/errors'
 import type { Db } from '../../storage/db'
-import { getInboundSettings } from '../../storage/queries/a2a-remotes'
+import { DEFAULT_MAX_WORKSPACE_BYTES, getInboundSettings } from '../../storage/queries/a2a-remotes'
 
 /**
  * 跨机连接的 HTTP 面（PLAN-A2A-CONNECTIONS §4.10）。
@@ -164,6 +164,11 @@ export function mountA2aRoutes(app: Hono, deps: A2aHttpDeps): void {
         agentName: settings?.agentName ?? '',
         repoRoot: settings?.repoRoot ?? '',
         commands: settings?.commands ?? [],
+        workspaceMode: settings?.workspaceMode ?? 'repo',
+        networkMode: settings?.networkMode ?? 'deny',
+        allowedDomains: settings?.allowedDomains ?? [],
+        secretsMode: settings?.secretsMode ?? 'deny',
+        maxWorkspaceBytes: settings?.maxWorkspaceBytes ?? DEFAULT_MAX_WORKSPACE_BYTES,
       },
     })
   })
@@ -176,10 +181,20 @@ export function mountA2aRoutes(app: Hono, deps: A2aHttpDeps): void {
       const commands = Array.isArray(body['commands'])
         ? body['commands'].filter((item): item is string => typeof item === 'string')
         : []
+      const allowedDomains = Array.isArray(body['allowedDomains'])
+        ? body['allowedDomains'].filter((item): item is string => typeof item === 'string')
+        : undefined
       const validated = saveInboundSettingsChecked(deps.db, {
         ...(typeof body['agentName'] === 'string' ? { agentName: body['agentName'] } : {}),
         ...(typeof body['repoRoot'] === 'string' ? { repoRoot: body['repoRoot'] } : {}),
         commands,
+        ...(isWorkspaceMode(body['workspaceMode']) ? { workspaceMode: body['workspaceMode'] } : {}),
+        ...(isNetworkMode(body['networkMode']) ? { networkMode: body['networkMode'] } : {}),
+        ...(allowedDomains === undefined ? {} : { allowedDomains }),
+        ...(isSecretsMode(body['secretsMode']) ? { secretsMode: body['secretsMode'] } : {}),
+        ...(typeof body['maxWorkspaceBytes'] === 'number'
+          ? { maxWorkspaceBytes: body['maxWorkspaceBytes'] }
+          : {}),
       })
       return context.json({
         ok: true,
@@ -187,12 +202,29 @@ export function mountA2aRoutes(app: Hono, deps: A2aHttpDeps): void {
           agentName: validated.agentName ?? '',
           repoRoot: validated.repoRoot ?? '',
           commands: validated.commands,
+          workspaceMode: validated.workspaceMode,
+          networkMode: validated.networkMode,
+          allowedDomains: validated.allowedDomains,
+          secretsMode: validated.secretsMode,
+          maxWorkspaceBytes: validated.maxWorkspaceBytes,
         },
       })
     } catch (error) {
       return failed(context, error)
     }
   })
+}
+
+function isWorkspaceMode(value: unknown): value is 'repo' | 'snapshot' {
+  return value === 'repo' || value === 'snapshot'
+}
+
+function isNetworkMode(value: unknown): value is 'deny' | 'allowlist' | 'agent-managed' {
+  return value === 'deny' || value === 'allowlist' || value === 'agent-managed'
+}
+
+function isSecretsMode(value: unknown): value is 'deny' | 'allow' {
+  return value === 'deny' || value === 'allow'
 }
 
 /**

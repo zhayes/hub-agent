@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentHost } from '../agent-host/agent-host'
 import type { VerificationCheck, VerificationCheckResult } from '../domain/entities'
@@ -6,6 +6,7 @@ import type { SandboxNetworkMode } from '../sandbox/types'
 import { newId } from '../shared/id'
 import type { Db } from '../storage/db'
 import { findDispatchByIdempotencyKey } from './dispatch/queue'
+import { outboxPath, type WorkspaceOutboxRecord } from './remote-dispatch'
 import { runVerification } from './verify/runner'
 
 /**
@@ -34,6 +35,8 @@ export interface ApplyAndVerifyInput {
   patch?: { content: string; filename?: string }
   /** patch 落盘目录；缺省放在 worktree 之外，避免污染仓库。 */
   artifactDir: string
+  /** 发起方快照时的 HEAD；给了就做漂移检测（变了就不硬应用）。 */
+  expectedBaseSha?: string
 }
 
 export type PatchOutcome = 'none' | 'applied' | 'already-applied' | 'rejected'
@@ -66,6 +69,12 @@ export async function applyAndVerify(input: ApplyAndVerifyInput): Promise<ApplyA
     if (reversed.code === 0) {
       patch = 'already-applied'
     } else {
+      if (input.expectedBaseSha !== undefined) {
+        const drift = await detectDrift(host, worktree, input.expectedBaseSha)
+        if (drift !== undefined) {
+          return { verdict: 'fail', checks: [], patch: 'rejected', detail: drift }
+        }
+      }
       const check = await git(host, worktree, ['apply', '--check', file])
       if (check.code !== 0) {
         /* 干净应用不了 = 基线不一致。**不得**把远端 COMPLETED 转成本地成功。 */
@@ -169,11 +178,13 @@ export function createRemoteVerifier(options: {
     const intent = findDispatchByIdempotencyKey(options.db, input.ref.idempotencyKey)
     const spec = verificationSpecOf(intent?.payload)
     if (spec === undefined) return undefined
+    const outbox = readOutbox(input.ref.idempotencyKey)
     return applyAndVerify({
       host: options.host,
       executionId: input.executionId,
       spec,
       ...(input.patch === undefined ? {} : { patch: input.patch }),
+      ...(outbox === undefined ? {} : { expectedBaseSha: outbox.baseSha }),
       artifactDir: options.artifactDir ?? join(spec.worktree, '.hubagent', 'remote'),
     })
   }
@@ -211,4 +222,45 @@ function stringArray(value: unknown): string[] | undefined {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === 'string')
     : undefined
+}
+
+/** 发起方 HEAD 变了（用户在派发期间提交/切换）：不硬应用，直接判冲突。 */
+async function detectDrift(
+  host: AgentHost,
+  worktree: string,
+  expectedBaseSha: string,
+): Promise<string | undefined> {
+  const head = await git(host, worktree, ['rev-parse', 'HEAD'])
+  const current = head.code === 0 ? head.stdout.trim() : undefined
+  if (current === expectedBaseSha) return undefined
+  return `apply_conflict: 发起方 HEAD 已变化（${short(expectedBaseSha)} → ${short(current ?? '?')}）`
+}
+
+function short(sha: string): string {
+  return sha.slice(0, 8)
+}
+
+/** outbox 缺失/损坏时不做漂移检测（旧派发、仓库模式）。 */
+function readOutbox(idempotencyKey: string): WorkspaceOutboxRecord | undefined {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(outboxPath(idempotencyKey), 'utf8'))
+    if (typeof raw !== 'object' || raw === null) return undefined
+    const record = raw as Record<string, unknown>
+    const baseSha = record['baseSha']
+    if (typeof baseSha !== 'string' || baseSha === '') return undefined
+    return {
+      idempotencyKey,
+      baseSha,
+      sha256: typeof record['sha256'] === 'string' ? record['sha256'] : '',
+      bytes: typeof record['bytes'] === 'number' ? record['bytes'] : 0,
+      files: typeof record['files'] === 'number' ? record['files'] : 0,
+      platform: typeof record['platform'] === 'string' ? record['platform'] : '',
+      createdAt: typeof record['createdAt'] === 'string' ? record['createdAt'] : '',
+      secretFiles: Array.isArray(record['secretFiles'])
+        ? record['secretFiles'].filter((item): item is string => typeof item === 'string')
+        : [],
+    }
+  } catch {
+    return undefined
+  }
 }

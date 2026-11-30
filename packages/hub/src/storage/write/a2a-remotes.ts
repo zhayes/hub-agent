@@ -1,4 +1,10 @@
 import type { Db } from '../db'
+import {
+  DEFAULT_MAX_WORKSPACE_BYTES,
+  type InboundNetworkMode,
+  type InboundSecretsMode,
+  type InboundWorkspaceMode,
+} from '../queries/a2a-remotes'
 
 /**
  * 跨机连接的写模型（PLAN-A2A-CONNECTIONS §4.2 / R5）。
@@ -95,22 +101,45 @@ export function recordRemoteHealth(
   ).run({ at, ok: input.ok ? 1 : 0, error: input.error ?? null, id: input.id })
 }
 
-export function saveInboundSettings(
-  db: Db,
-  input: { agentName?: string; repoRoot?: string; commands: readonly string[] },
-): void {
+export interface SaveInboundSettingsInput {
+  agentName?: string
+  repoRoot?: string
+  commands: readonly string[]
+  workspaceMode?: InboundWorkspaceMode
+  networkMode?: InboundNetworkMode
+  allowedDomains?: readonly string[]
+  secretsMode?: InboundSecretsMode
+  maxWorkspaceBytes?: number
+}
+
+export function saveInboundSettings(db: Db, input: SaveInboundSettingsInput): void {
   db.prepare(
-    `INSERT INTO a2a_inbound_settings (id, agent_name, repo_root, checks_json, updated_at)
-     VALUES ('default', @agentName, @repoRoot, @checksJson, @now)
+    `INSERT INTO a2a_inbound_settings (
+       id, agent_name, repo_root, checks_json, workspace_mode, network_mode,
+       allowed_domains_json, secrets_mode, max_workspace_bytes, updated_at
+     ) VALUES (
+       'default', @agentName, @repoRoot, @checksJson, @workspaceMode, @networkMode,
+       @allowedDomainsJson, @secretsMode, @maxWorkspaceBytes, @now
+     )
      ON CONFLICT(id) DO UPDATE SET
        agent_name = excluded.agent_name,
        repo_root = excluded.repo_root,
        checks_json = excluded.checks_json,
+       workspace_mode = excluded.workspace_mode,
+       network_mode = excluded.network_mode,
+       allowed_domains_json = excluded.allowed_domains_json,
+       secrets_mode = excluded.secrets_mode,
+       max_workspace_bytes = excluded.max_workspace_bytes,
        updated_at = excluded.updated_at`,
   ).run({
     agentName: input.agentName ?? null,
     repoRoot: input.repoRoot ?? null,
     checksJson: JSON.stringify([...input.commands]),
+    workspaceMode: input.workspaceMode ?? 'repo',
+    networkMode: input.networkMode ?? 'deny',
+    allowedDomainsJson: JSON.stringify([...(input.allowedDomains ?? [])]),
+    secretsMode: input.secretsMode ?? 'deny',
+    maxWorkspaceBytes: input.maxWorkspaceBytes ?? DEFAULT_MAX_WORKSPACE_BYTES,
     now: new Date().toISOString(),
   })
 }
