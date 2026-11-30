@@ -26,6 +26,7 @@
 | [PLAN-CHAT-TURNS.md](PLAN-CHAT-TURNS.md) | 对话回合视图、右侧资源阅读器、流式与精确续跑 | 回合布局/资源预览/续跑语义变化时 |
 | [WEB-CONSOLE-PLAN.md](WEB-CONSOLE-PLAN.md) | 控制台前端的分阶段实施 | 控制台范围变化时 |
 | [PLAN-CONSOLE-INTERACTION.md](PLAN-CONSOLE-INTERACTION.md) | **控制台交互重构**：信息架构、注意力模型、运行详情、分阶段门禁 | 控制台导航/交互口径变化时 |
+| [PLAN-CROSS-MACHINE-WORKSPACE.md](PLAN-CROSS-MACHINE-WORKSPACE.md) | **跨机工作区（C 方案）**：快照随请求走、对端沙箱内执行、diff 回传落地；分阶段计划与失败矩阵 | 跨机委托的工作区来源/隔离/回收语义变化时 |
 | [UI-SPEC.md](UI-SPEC.md) | 视觉令牌、布局、组件与可访问性规范 | 设计系统或页面规范变化时 |
 | [REAL-HARNESS-BENCH.md](REAL-HARNESS-BENCH.md) | 真实 harness 的实测记录与命令 | 新增/复核真实 harness 时 |
 | [BRAIN-PI.md](BRAIN-PI.md) | Brain 与 Pi SDK 的接入方式 | Brain 契约或 Pi 升级时 |
