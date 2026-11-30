@@ -1,34 +1,19 @@
-import { createSignal } from 'solid-js'
-
 /**
- * 设置的全局开关（ADR 0033 §2.5）。
+ * 设置页的「返回」落点。
  *
- * 设置是**当前页面上的弹框**，不是路由：从侧栏 / 命令面板打开时地址栏不变，
- * 底层页面（对话、任务、Agent 现场）原样留在后面。`/settings` 与 `/settings/:section`
- * 只作为深链别名：打开弹框后 replace 回上一个真实页面（见 routes/SettingsRoute）。
+ * 设置现在是**真路由**（ADR 0039），浏览器后退天然可用；这里只记一个兜底目标，
+ * 供「深链直接进入设置」时使用——那时没有站内历史可退，不能让后退把用户带出应用。
+ *
+ * 不记 `/settings/*` 与 `/registry`：前者会把返回变成原地打转，后者是一跳别名
+ * （`/registry` → `/settings/agents`），记下来就成了环。
  */
-export type SettingsSection = 'general' | 'model' | 'agents' | 'connections'
+let returnPath = '/chat'
 
-const [open, setOpen] = createSignal(false)
-const [section, setSection] = createSignal<SettingsSection>('general')
+export function rememberSettingsReturnPath(path: string): void {
+  if (path.startsWith('/settings') || path === '/registry') return
+  returnPath = path
+}
 
-/** 深链打开时回到的那一页；只在真实页面上更新，跳过 settings / registry。 */
-let previousPath = '/chat'
-
-export const settings = {
-  open,
-  section,
-  setSection,
-  /** 在当前页面上打开设置；带分区时同时切换分区。 */
-  show: (next?: SettingsSection): void => {
-    if (next !== undefined) setSection(next)
-    setOpen(true)
-  },
-  close: (): void => {
-    setOpen(false)
-  },
-  rememberPath: (path: string): void => {
-    previousPath = path
-  },
-  previousPath: (): string => previousPath,
+export function settingsReturnPath(): string {
+  return returnPath
 }

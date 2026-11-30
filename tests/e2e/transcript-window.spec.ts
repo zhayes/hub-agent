@@ -9,7 +9,8 @@ import { expect, test } from '@playwright/test'
  *
  * 这里断言的是一条**能长期守住的下线**，不是精确性能数字：
  * 1. DOM 行数不随历史增长（窗口还在）；
- * 2. 不出现 >1.5s 的长任务（窗口被拿掉时会是十几秒）。
+ * 2. 不出现十几秒级的长任务（窗口被拿掉时就是这个量级；单次铺 200 回合本身约 1.5s，
+ *    所以门槛放到 4s，只用来抓“窗口没了”这种回归）。
  */
 
 const count = 10_000
@@ -82,9 +83,7 @@ test('a 10k-message history renders through the window, not all at once', async 
   await expect(showOlder).toBeVisible()
   const before = rendered
   await showOlder.click()
-  await expect
-    .poll(async () => rows.count())
-    .toBeGreaterThan(before)
+  await expect.poll(async () => rows.count()).toBeGreaterThan(before)
 
   /* 滚一遍：只要不留十几秒的长任务（窗口被拿掉时会）。 */
   const box = await page.getByRole('log').boundingBox()
@@ -98,5 +97,10 @@ test('a 10k-message history renders through the window, not all at once', async 
     () => (window as unknown as { __longTasks: number[] }).__longTasks,
   )
   const worst = longTasks.length === 0 ? 0 : Math.max(...longTasks)
-  expect(worst, `worst long task ${worst}ms (all: ${longTasks.join(", ")})`).toBeLessThan(1_500)
+  /*
+   * 这里是**回归门槛**，不是性能指标：窗口被拿掉时单次渲染是十几秒。
+   * 实测（本机）一次铺 200 个回合本身就要 1.5s 上下，取 1.5s 会随机器负载抖动误报；
+   * 真正要挡住的是“回到没有窗口”的那个数量级。
+   */
+  expect(worst, `worst long task ${worst}ms (all: ${longTasks.join(', ')})`).toBeLessThan(4_000)
 })

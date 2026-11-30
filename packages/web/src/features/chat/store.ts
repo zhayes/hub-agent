@@ -58,6 +58,31 @@ export function writeUnsavedDraft(value: string): void {
 
 const PERMISSION_KEY = 'hubagent.chat.permissionMode'
 const RECENT_WORKSPACES_KEY = 'hubagent.chat.recentWorkspaces'
+const FOLDED_WORKSPACES_KEY = 'hubagent.sidebar.foldedWorkspaces'
+
+/**
+ * 侧栏里被折叠的工作区（存绝对路径）。默认全展开：第一次打开的人不该看到一堆空目录。
+ * 只存路径、不存“展开”状态：工作区消失后残留的条目无所谓，反正列表里不会出现它。
+ */
+export function readFoldedWorkspaces(): string[] {
+  try {
+    const raw = localStorage.getItem(FOLDED_WORKSPACES_KEY)
+    const parsed: unknown = raw === null ? [] : JSON.parse(raw)
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string')
+      : []
+  } catch {
+    return []
+  }
+}
+
+export function writeFoldedWorkspaces(paths: readonly string[]): void {
+  try {
+    localStorage.setItem(FOLDED_WORKSPACES_KEY, JSON.stringify(paths))
+  } catch {
+    // 隐私模式：折叠状态记不住，不影响使用。
+  }
+}
 
 /** 上次选的权限档（新建会话时的默认值）。 */
 export function readPermissionMode(): 'read-only' | 'workspace-write' | 'full' {

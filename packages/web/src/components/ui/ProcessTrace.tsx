@@ -1,5 +1,4 @@
 import type { JSX } from '@solidjs/web'
-import { createSignal } from 'solid-js'
 import { Icon } from './Icon'
 
 export interface ProcessTraceProps {
@@ -7,33 +6,40 @@ export interface ProcessTraceProps {
   title: string
   /** 「7 步 · 用时 1:12」。状态字样不在这里——那是 dock 的事。 */
   meta?: string
-  /** 初始展开；三态默认由调用方决定（在跑展开 / 等你收起 / 跑完收起）。 */
-  open?: boolean
+  /**
+   * 是否展开。**受控**：状态由调用方保存。
+   *
+   * 回合块每次进度更新都会被重建，组件内部的 signal 会被重置——
+   * 那正是“展开后一有新步骤就跳回默认值”的原因。所以这里不持有状态。
+   */
+  open: boolean
+  onToggle: () => void
   children?: JSX.Element
 }
 
 /**
  * 过程流（v8/v9 终稿，PLAN-CONSOLE-INTERACTION §3.5）。
  *
+ * - **默认折叠**：过程是记录，不是现场；展开后由调用方记住用户的选择。
+ * - **展开区有限高**：超过 `max-h` 内部滚动，长任务不会把输入框挤出屏幕。
  * - **不画横线**：节奏靠留白与分组空隙，行内状态用 `· 完成` 而不是另起一列。
  * - **箭头在最左**：与步骤的 18px 身份位对齐，整列读起来是一条竖线。
  * - 无卡片、无底色：过程是记录，不该和「要你拍板」抢体积。
  */
 export function ProcessTrace(props: ProcessTraceProps) {
-  const [open, setOpen] = createSignal(props.open ?? false)
   return (
     <div>
       <button
         type="button"
         class="group/proc flex w-full items-center gap-2 rounded-control py-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-        aria-expanded={open() ? 'true' : 'false'}
-        onClick={() => setOpen(!open())}
+        aria-expanded={props.open ? 'true' : 'false'}
+        onClick={() => props.onToggle()}
       >
         <span class="grid size-[18px] shrink-0 place-items-center text-ink-3" aria-hidden="true">
           <Icon
             name="chevronRight"
             size={11}
-            class={`transition-transform duration-150 ${open() ? 'rotate-90' : ''}`}
+            class={`transition-transform duration-150 ${props.open ? 'rotate-90' : ''}`}
           />
         </span>
         <span class="shrink-0 text-meta font-medium text-ink-2">{props.title}</span>
@@ -42,7 +48,11 @@ export function ProcessTrace(props: ProcessTraceProps) {
         )}
         <span class="flex-1" />
       </button>
-      {open() ? <div class="mt-1 pl-[26px]">{props.children}</div> : null}
+      {props.open ? (
+        <div class="mt-1 max-h-[min(45vh,520px)] overflow-y-auto overscroll-contain pr-1 pl-[26px]">
+          {props.children}
+        </div>
+      ) : null}
     </div>
   )
 }

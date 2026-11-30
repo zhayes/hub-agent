@@ -137,7 +137,8 @@ export interface RunGoalWithBrainResult {
   agent: { id: string; name: string }
   stopReason: string
   attempt?: number
-  verdict: 'pass' | 'fail' | 'manual_required' | 'not_run'
+  /** 没跑检查就没有判定（ADR 0038）：缺省表示「只看执行是否收尾」。 */
+  verdict?: 'pass' | 'fail' | 'manual_required' | 'not_run'
   verification?: RunAcpTaskResult['verification']
   approval?: RunAcpTaskResult['approval']
   evidence?: RunAcpTaskResult['evidence']
@@ -699,27 +700,32 @@ export async function runGoalWithBrain(
         })
       }
       /*
-       * 「验收 通过」只在真配了验收命令时才有信息量。没配命令时 Runner 只跑 diffScope
-       * （改动没有越出工作区），连“什么都没改”也算通过——这种时候说“通过”，
-       * 用户会以为成果被证明过了（真实事故：Agent 文本里写着 HTTP 401，界面却报“验收 通过”）。
+       * 只陈述事实，不代替项目下结论（ADR 0038）。
+       *
+       * - 没有显式检查：只说改动规模。绝不能写「验收通过」——那正是假绿的来源
+       *   （真实事故：Agent 文本里写着 HTTP 401，界面却报「验收 通过」）。
+       * - 有显式检查（CLI / A2A 自带）：才谈判定，并标明是「自检」。
        */
-      const checks = result.verification?.checks ?? []
-      const hasCommand = checks.some((check) => check.kind === 'command')
-      const outcome = result.ok
-        ? hasCommand
-          ? `验收通过：${checks.length} 项检查`
-          : '未配置验收命令，仅校验了改动范围'
-        : `验收 ${verdictLabel(result.verdict)}`
+      const verification = result.verification
+      const files = result.evidence?.changedFiles?.length ?? 0
+      const detail =
+        verification === undefined
+          ? files === 0
+            ? '无文件改动'
+            : `改动 ${files} 个文件`
+          : verification.checks.some((check) => check.kind === 'command')
+            ? `自检 ${verification.checks.length} 项通过`
+            : `检查 ${verdictLabel(verification.verdict)}`
       report(
         result.ok
           ? {
               stage: 'completed',
-              text: `${chosen.name} 执行完成（${outcome}）`,
+              text: `${chosen.name} 执行完成（${detail}）`,
               agent: chosen.name,
             }
           : {
               stage: 'failed',
-              text: `${chosen.name} 执行未通过（${outcome}）`,
+              text: `${chosen.name} 执行未完成（${detail}）`,
               agent: chosen.name,
             },
       )

@@ -801,7 +801,11 @@ export function createCli(version: string): Command {
             if (session !== undefined) {
               const active = session
               session = undefined
-              const delivery = await finalizeWorktreeSession(db, active, result)
+              const delivery = await finalizeWorktreeSession(db, active, {
+                ...result,
+                /* CLI 路径总是带显式检查，缺省只是类型兜底。 */
+                verdict: result.verdict ?? 'not_run',
+              })
               outputResult = {
                 ...result,
                 workspace: {

@@ -1,30 +1,15 @@
-import { useNavigate, useParams } from '@solidjs/router'
-import { createEffect } from 'solid-js'
-import { type SettingsSection, settings } from '../app/settings'
+import { useParams } from '@solidjs/router'
+import { isSettingsSection, SettingsView } from '../features/settings/SettingsView'
 
 /**
- * `/settings` 与 `/settings/:section` 是**深链别名**，不是设置页面（ADR 0033 §2.5）。
+ * `/settings` 与 `/settings/:section` 是**真实页面**（ADR 0039），不再是弹框 + replace 的深链别名。
  *
- * 设置是当前页面上的全局弹框：这里只打开弹框，再 replace 回上一个真实页面，
- * 于是打开设置不会把底层页面换掉，也不会因为重挂载而闪。
- * 从侧栏 / 命令面板进入时不经过路由（见 app/settings.ts）。
+ * 未知分区回落 general：书签写错也不该变成 404。
  */
 export function SettingsRoute() {
   const params = useParams()
-  const navigate = useNavigate()
 
-  const section = (): SettingsSection => {
-    const value = params.section
-    return value === 'model' || value === 'agents' || value === 'connections' ? value : 'general'
-  }
+  const section = () => (isSettingsSection(params.section) ? params.section : 'general')
 
-  createEffect(
-    () => section(),
-    (value) => {
-      settings.show(value)
-      navigate(settings.previousPath(), { replace: true })
-    },
-  )
-
-  return null
+  return <SettingsView section={section()} />
 }

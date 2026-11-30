@@ -159,7 +159,12 @@ describe('chat storage', () => {
       before: latest[0]?.createdAt,
     })
     expect(older).toHaveLength(10)
-    expect(older[0]?.content).toBe('message 5')
+    /*
+     * 边界是**重叠**的：`created_at <= before` 会把游标那条也返回（同一行）。
+     * 宁可重复一次（调用方按 id 去重），也不能因为同一毫秒的多条消息整批丢掉。
+     */
+    expect(older[0]?.content).toBe('message 6')
+    expect(older.at(-1)?.id).toBe(latest[0]?.id)
   })
 
   it('lists only the messages strictly after a cursor', () => {

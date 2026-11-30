@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-/* P8：运行设置（验收命令 / 可用 Agent）与交付（导出补丁）。 */
+/* P8：会话能派给谁（ADR 0038：验收命令已从契约删除）+ 交付（导出补丁）。 */
 
 const token = 'e2e-token'
 const now = new Date().toISOString()
@@ -13,7 +13,7 @@ const thread = {
   status: 'completed',
   worktree: '/tmp/ws',
   permissionMode: 'workspace-write',
-  runSettings: { verifyCommands: [], agents: [] },
+  runSettings: { agents: [] },
   createdAt: now,
   updatedAt: now,
 }
@@ -47,8 +47,8 @@ test.beforeEach(async ({ page }) => {
   }, token)
 })
 
-test('run settings take over the CLI-only knobs and persist per thread', async ({ page }) => {
-  let patched: unknown
+test('the composer scopes which agents this conversation may dispatch to', async ({ page }) => {
+  const patches: unknown[] = []
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request()
     const path = new URL(request.url()).pathname
@@ -59,8 +59,8 @@ test('run settings take over the CLI-only knobs and persist per thread', async (
     if (path === '/api/v1/chat/threads')
       return route.fulfill({ json: { ok: true, threads: [{ ...thread, messageCount: 1 }] } })
     if (path === '/api/v1/chat/threads/t1' && request.method() === 'PATCH') {
-      patched = request.postDataJSON()
-      const body = patched as { runSettings?: unknown }
+      const body = request.postDataJSON() as { runSettings?: { agents?: string[] } }
+      patches.push(body)
       return route.fulfill({
         json: { ok: true, thread: { ...thread, runSettings: body.runSettings } },
       })
@@ -71,27 +71,26 @@ test('run settings take over the CLI-only knobs and persist per thread', async (
   })
 
   await page.goto('/chat/t1')
-  await page.getByRole('button', { name: 'Run settings' }).click()
 
-  const dialog = page.getByRole('dialog', { name: 'Run settings' })
-  await expect(dialog).toBeVisible()
-  /* 不填验收命令时直说只能核对改动范围——不要让人以为这就是验收。 */
-  await expect(dialog.getByText(/diffScope/)).toBeVisible()
+  /* 入口是一个图标按钮，不再是一个必须先打开的弹框。 */
+  await page.getByRole('button', { name: 'Dispatch to' }).click()
+  const picker = page.getByRole('dialog', { name: 'Dispatch to' })
+  await expect(picker).toBeVisible()
 
-  await dialog.getByRole('checkbox', { name: 'Codex' }).check()
-  await dialog.getByRole('button', { name: 'Add a command' }).click()
-  await dialog.getByRole('textbox', { name: 'Verification commands' }).fill('pnpm test:unit')
-  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  /* 没有验收命令这一栏了（ADR 0038）。 */
+  await expect(picker.getByText(/Verification commands/)).toBeHidden()
 
-  await expect(dialog).toBeHidden()
-  await expect
-    .poll(() => patched)
-    .toEqual({
-      runSettings: {
-        verifyCommands: ['pnpm test:unit'],
-        agents: ['Codex'],
-      },
-    })
+  /* 选一个 Agent：立刻落库，没有「保存」按钮。 */
+  await picker.getByRole('button', { name: /Codex/ }).click()
+  await expect.poll(() => patches).toEqual([{ runSettings: { agents: ['Codex'] } }])
+
+  /* 选中的 Agent 变成叠在按钮上的徽标（字母徽标），而不是漏斗。 */
+  await expect(page.getByRole('button', { name: 'Dispatch to' }).getByText('CO')).toBeVisible()
+
+  /* 「恢复全部」把范围清空。 */
+  await picker.getByRole('button', { name: 'Allow every agent' }).click()
+  await expect.poll(() => patches.length).toBe(2)
+  expect(patches[1]).toEqual({ runSettings: { agents: [] } })
 })
 
 test('a passing run can export its patch', async ({ page }) => {

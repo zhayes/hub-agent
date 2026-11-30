@@ -16,7 +16,7 @@ import { emptyState } from '../../src/domain/machine'
 import { createHttpApp } from '../../src/interfaces/http/app'
 import type { AgentRecord } from '../../src/runtime/agent-registry'
 import { ChatService } from '../../src/runtime/chat/chat-service'
-import { scopeAgents, verificationChecks } from '../../src/runtime/chat/run-settings'
+import { scopeAgents } from '../../src/runtime/chat/run-settings'
 import { deliverTask } from '../../src/runtime/workspace/deliver'
 import type { SandboxProvider } from '../../src/sandbox/types'
 import { type Db, openDatabase } from '../../src/storage/db'
@@ -54,48 +54,23 @@ const agent = (name: string): AgentRecord =>
   ({ name, command: name, networkMode: 'agent-managed' }) as unknown as AgentRecord
 
 describe('normalizeRunSettings', () => {
-  it('默认值：不勾 Agent、不填命令', () => {
+  it('默认值：不勾 Agent', () => {
     expect(normalizeRunSettings(undefined)).toEqual(DEFAULT_RUN_SETTINGS)
     expect(normalizeRunSettings('nonsense')).toEqual(DEFAULT_RUN_SETTINGS)
-    expect(normalizeRunSettings({ verifyCommands: 'not-an-array' })).toEqual(DEFAULT_RUN_SETTINGS)
+    expect(normalizeRunSettings({ agents: 'not-an-array' })).toEqual(DEFAULT_RUN_SETTINGS)
   })
 
-  it('命令去空、去重，坏值丢掉', () => {
-    const settings = normalizeRunSettings({
-      verifyCommands: ['  pnpm test:unit  ', '', '   ', 'pnpm test:unit', 42],
-    })
-    expect(settings.verifyCommands).toEqual(['pnpm test:unit'])
-  })
-
-  it('旧数据里的 budget 字段被忽略，不让会话变成不可用', () => {
+  it('旧数据里的 budget / verifyCommands 字段被忽略（ADR 0038）', () => {
     const settings = normalizeRunSettings({
       verifyCommands: ['pnpm test'],
       budget: { maxActions: 6 },
+      agents: [' Codex ', '', 'Codex'],
     })
-    expect(settings).toEqual({ verifyCommands: ['pnpm test'], agents: [] })
+    expect(settings).toEqual({ agents: ['Codex'] })
   })
 })
 
 describe('run settings 落到运行时参数', () => {
-  it('验收命令后面永远跟着 diffScope', () => {
-    const checks = verificationChecks({
-      verifyCommands: ['pnpm test:unit', 'pnpm lint'],
-      agents: [],
-    })
-    expect(checks.map((check) => check.kind)).toEqual(['command', 'command', 'diffScope'])
-    expect(checks[0]).toMatchObject({
-      kind: 'command',
-      cmd: 'pnpm test:unit',
-      expect: { exitCode: 0 },
-    })
-  })
-
-  it('没给命令时只剩 diffScope（证明不了任务做成了）', () => {
-    const checks = verificationChecks(DEFAULT_RUN_SETTINGS)
-    expect(checks).toHaveLength(1)
-    expect(checks[0]?.kind).toBe('diffScope')
-  })
-
   it('可用 Agent 是范围，不是勾选名单以外就禁用', () => {
     const all = [agent('Claude Code'), agent('Codex')]
     expect(scopeAgents(all, DEFAULT_RUN_SETTINGS).map((item) => item.name)).toEqual([
@@ -113,10 +88,9 @@ describe('chat_threads.run_settings', () => {
     const db = freshDb()
     const created = createChatThread(db, {
       title: 't',
-      runSettings: { verifyCommands: ['pnpm test'], agents: ['Codex'] },
+      runSettings: { agents: ['Codex'] },
     })
     expect(getChatThread(db, created.id)?.runSettings).toEqual({
-      verifyCommands: ['pnpm test'],
       agents: ['Codex'],
     })
 
@@ -292,7 +266,6 @@ describe('HTTP：运行设置与交付', () => {
         title: 'T',
         worktree: home(),
         runSettings: {
-          verifyCommands: ['pnpm test'],
           agents: ['Codex'],
         },
       }),
@@ -301,10 +274,9 @@ describe('HTTP：运行设置与交付', () => {
     const createdBody = (await created.json()) as {
       thread: {
         id: string
-        runSettings: { verifyCommands: string[]; agents: string[] }
+        runSettings: { agents: string[] }
       }
     }
-    expect(createdBody.thread.runSettings.verifyCommands).toEqual(['pnpm test'])
     expect(createdBody.thread.runSettings.agents).toEqual(['Codex'])
 
     const patched = await app.request(`/api/v1/chat/threads/${createdBody.thread.id}`, {
@@ -314,10 +286,10 @@ describe('HTTP：运行设置与交付', () => {
     })
     expect(patched.status).toBe(200)
     const patchedBody = (await patched.json()) as {
-      thread: { runSettings: { verifyCommands: string[]; agents: string[] } }
+      thread: { runSettings: { agents: string[] } }
     }
+    /* 旧的 verifyCommands 字段被忽略（ADR 0038），坏 agents 退到默认。 */
     expect(patchedBody.thread.runSettings).toEqual({
-      verifyCommands: ['x'],
       agents: [],
     })
   })

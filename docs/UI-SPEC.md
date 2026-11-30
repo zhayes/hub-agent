@@ -30,7 +30,7 @@
 | token | Light | Dark | 用途 | 实测对比 |
 |---|---|---|---|---|
 | `--bg-desk` | `#E8EBEF` | `#08090B` | 纸外那 8px 桌面（页面底） | — |
-| `--bg-zone` | `#F1F3F6` | `#0E1114` | 左栏 / 右栏 / 设置弹框导航列 | — |
+| `--bg-zone` | `#F1F3F6` | `#0E1114` | 左栏 / 右栏 / 设置页导航列与页头 | — |
 | `--control-surface` | `#FFFFFF` | `#1B1F24` | 输入壳（比纸面高一档） | — |
 | `--control-ring` | `rgb(18 21 26 / 10%)` | `rgb(255 255 255 / 9%)` | 输入壳与搜索框的 1px 环 | — |
 | `--bg-canvas` | `#F6F7F9` | `#0B0C0E` | 命令块 / 代码块（**不再作对话区底色**） | — |
@@ -235,7 +235,7 @@
 | 6 | Inter / JetBrains Mono / Noto SC 子集实际加载 | ✅ | 自托管 woff2（§3.2）；CJK 子集由 `pnpm fonts:write` 从 `packages/web/src` 提取，当前约 167KB（预算 ≤600KB），单测钉住「zh 文案 ⊆ `cjk-chars.txt`」 |
 | 7 | 每页 axe 0 critical / serious | ✅ | `playwright.visual.config.ts` → `tests/visual/console.spec.ts`：8 个目的地（chat / tasks / task-list / approvals / settings / registry / agents-unsupported / agents），0 critical / serious |
 | 8 | 视觉回归覆盖全部目的地（1440 / 768 / 390 × 明暗） | ✅（基线不入库） | 7 个目的地做像素比对（7 × 3 宽度 × 2 主题 = 42 张）：`chat / tasks / task-list / approvals / settings / registry / agents-unsupported`。`/agents` 是 WebGL 舞台、场景非确定 → **只跑 axe**；像素用 `?unsupported=1`（确定性阻断态 DOM）。基线落在 `tests/visual/*-snapshots/`（gitignore），像素比对需 `VISUAL_SNAPSHOTS=1`，CI 只跑 axe |
-| 9 | 10k 消息滚动不掉帧；流式期间无长任务 | ✅ | 历史按 100 条/页从服务端拉；DOM 只保留最近 200 个回合（`ChatView` 的 `visibleTurns` / `RENDER_TURNS`）+ `content-visibility: auto`（`.hx-virtual-row`）。实测 10k：首屏 36.4s → 1.3s、最坏长任务 17.6s → 393ms、DOM 恒 ~400 行。守卫 e2e：`tests/e2e/transcript-window.spec.ts`（断言行数 <600、无 >1.5s 长任务、可一键展开更早回合） |
+| 9 | 10k 消息滚动不掉帧；流式期间无长任务 | ✅ | 历史按 100 条/页从服务端拉；DOM 只保留最近 200 个回合（`ChatView` 的 `visibleTurns` / `RENDER_TURNS`）+ `content-visibility: auto`（`.hx-virtual-row`）。**渲染按回合 key（字符串）而不是回合对象**：`For` 按引用 diff 会在每次更新时重建所有行，`content-visibility` 记住的高度归零、滚动容器变矮，`scrollTop` 被夹回去——表现为“滚上去看历史，一有更新就跳”。字符串按值比较，DOM 复用。实测 10k：首屏 36.4s → 1.3s、最坏长任务 17.6s → 393ms、DOM 恒 ~400 行。守卫 e2e：`tests/e2e/transcript-window.spec.ts`（断言行数 <600、无十几秒级长任务、可一键展开更早回合）。**滚动锚点**（`ChatView` 的 `captureAnchor` / `applyAnchor`）：不贴底时记住“顶部第一条可见回合 + 相对偏移”，高度一变就按它还原；`ResizeObserver` 盯内容高度（不只看 `messages` 信号），并有一段 400ms 的“稳定期”——重排引起的 scroll 事件不算用户换了位置，真实输入（wheel / touch / 按键 / 点按）立即解除。守卫 e2e：`tests/e2e/transcript-scroll.spec.ts`（追加消息、上方内容变长、上方行变高、“加载更早”四种情况下第一条可见回合的屏幕位置不变） |
 | 10 | `features/**`、`routes/**` 无 `@ui-sdk/*`、`@lucide/solid` 直连 | ✅ | 画廊已移出 `features/` → `packages/web/src/dev/DevUiView.tsx`（`import.meta.env.DEV` 才进图）；`packages/web/test/ui-boundary.test.ts` 三条守卫：只有 `components/ui/**` 与画廊可 import、features/routes 一律走门面、画廊不得回到 `features/` |
 
 > 结论：10 项全部达成。唯一“无自动守卫”的是 #5（主操作唯一性），按人工走查记账；其余都能用一条命令复跑。
@@ -310,7 +310,7 @@
 | token | Light | Dark | 用在哪 |
 |---|---|---|---|
 | `--bg-desk` | `#E8EBEF` | `#08090B` | 纸外那 8px 衬边（页面底） |
-| `--bg-zone` | `#F1F3F6` | `#0E1114` | 左栏 / 右栏 / 设置弹框的导航列 |
+| `--bg-zone` | `#F1F3F6` | `#0E1114` | 左栏 / 右栏 / 设置页的导航列与页头 |
 | `--control-surface` | `#FFFFFF` | `#1B1F24` | 输入壳（比纸面高一档） |
 | `--control-ring` | `rgb(18 21 26 / 10%)` | `rgb(255 255 255 / 9%)` | 输入壳与搜索框的 1px 环 |
 | `--bg-surface` | `#FFFFFF` | `#111316` | **角色变更：**由「卡片」升为「纸面」 |
@@ -359,6 +359,7 @@
 | 新建 / 导航行 | 32px 高（新建行是 `raised` + 卡片投影的按钮） |
 | 分区标题 | 26px 高，11 / 600 / `fg-subtle`，左侧 8 |
 | 分组名 | 22px 高，11 / 600 / `fg-subtle`，文件夹图标 12 + `gap 6`，文字与下方会话标题**同一条左基线** |
+| 分组折叠 | 组头整行就是开关（`aria-expanded`）；折叠只留组头，右侧补一个会话条数。图标同时表达**状态**：有事等你 `folder-dot`（accent）> 在跑 `folder-sync` > 展开 `folder-open` / 折叠 `folder`。折叠状态按完整路径存 `localStorage`，搜索时不认折叠；导航进被折叠组里的会话时该组自动展开 |
 | 会话行 | 28px 高，`padding-left 26px`（左侧留状态槽），13 / `fg-muted` |
 | 待审点 | 6px，绝对定位在槽内（`left 11`），因此**不影响标题对齐** |
 | 组间距 | 12px（首个分组紧贴分区标题 4px） |
@@ -367,19 +368,20 @@
 ### 12.6 输入壳（Composer）
 
 - 量度 720 居中，圆角 `--radius-panel`（12），底色 `--control-surface` + `control-ring`，投影只做“浮起一档”。
-- 控件行（22px 高，11 / `fg-subtle`）：权限 = **可点触发器**（盾 11 + 文案 + chevron）；**限制可用 Agent = 只一个漏斗图标**（点开是另一层弹框，本层不展开）。
+- 控件行（22px 高，11 / `fg-subtle`）：权限 = **可点触发器**（盾 11 + 文案 + chevron）；**能派给谁 = 一个就地弹出的小面板**（ADR 0038）：未选时是漏斗图标，选了就把 Agent **字母徽标**叠起来（最多 3 个 + `+N`）。选中项立即落库到该会话，没有「保存」按钮；面板里每行 = 徽标 + 名称 + 状态，空选择 = 全部可用。验收命令已从契约删除，这一层不再承担任何验收语义
 - 页头不再重复权限（只留标题 + mono 路径）。
 
-### 12.7 设置弹框
+### 12.7 设置页（独立页面，ADR 0039）
 
-- 900 × **380 固定高度**（切换分区不跳高；内容多的分区在内部滚动）；左导航 196（`bg-zone`）+ 右内容（`surface`）。
-  - **例外「跨机连接」：桌面 560**。它天然是两个列表（出站对端 / 入站授权），380 会把最后一行切在中间；移动端仍 460。
-- ≤720px：弹框高 **460**；导航由 196 竖列变为横向可滚动条，切换分区时把当前项滚进视野（直接设 `nav.scrollLeft`，不调用 `scrollIntoView`，避免连底层页面一起滚）。
-- 标题栏 56px：左侧标题（15/600），右上角关闭（28×28，`aria-label`）；**底部不放“完成”**——改动即时生效。
-- 分区切换是弹框内的**本地状态，不写路由**：replace 导航会重挂载整个路由、重播 `<dialog>` 入场动画（表现为整框闪一下）；`/settings/:section` 深链仍然生效（只作为初始值）。
-- **设置是当前页面上的全局弹框**：从侧栏 / 命令面板打开时不改变地址栏，底层页面原样留在后面；`/settings`、`/settings/:section` 只是深链别名（打开后 `replace` 回上一个真实页面，“/registry”同理）。
+- **占满整张纸**：进入设置时左栏（工作区）与右栏（运行详情）都不渲染；配置是另一种表面，不与现场并排。
+- **顶部一行 48**：`← 返回`（32×32 图标按钮，`aria-label` 给明确动作语）+ 标题「设置」（h1，13/600）；无边框，靠 `bg-zone` 与纸面区分。
+- **左右布局**：左导航 196（`bg-zone`）+ 右内容（`surface`），内容量度 **720 居中**、**独立滚动**；高度由视口决定，**不再有固定高度档位**。
+- ≤720px：导航由 196 竖列变为横向可滚动条，切分区时把当前项滚进视野（直接设 `nav.scrollLeft`，不调用 `scrollIntoView`）。
+- 导航项是真链接（`<a href="/settings/:section">`），`aria-current="page"` 标当前项；添加分区不需要新建高度常量。
+- `/settings` 渲染「通用」；未知分区回落「通用」。`/registry` 是一跳别名 → `/settings/agents`。
 - 内容**上下布局**：`[图标 18] 标题 13/600` 在上，控件在下，与标题文字同基线（缩进 26）；分区 `padding 18 0 20`，后续分区顶部只留 2。
 - 列表行不用灰块：`min-height 38`，只有 hover 底色；状态（默认/已授权）用 10px accent 文本，操作用 28 图标按钮。
+- **底部不放「完成」**：改动即时生效，返回即离开。
 
 ### 12.8 动效与降级
 
@@ -404,7 +406,7 @@
 | `app/shell.ts` | ✅ 新增：左 / 右折叠状态与持久化（模块级 signal） |
 | `app/Sidebar.tsx` | ✅ 264 ↔ 56 图标条、分组基线对齐、行前 6px dot、搜索态输入框、图标脚注、去掉“等你处理”行 |
 | `app/InspectorPanel.tsx` | ✅ 删除页头与关闭图，只留页头面板图标；宽度收起为 0，内容保持 min-width + opacity |
-| `features/chat/ChatView.tsx`、Composer | ✅ 输入壳新表面 + 控件行（权限触发器 / 漏斗图标）；页头不再重复权限 |
+| `features/chat/ChatView.tsx`、Composer | ✅ 输入壳新表面 + 控件行（权限触发器 / 可派给谁的徽标叠放））；页头不再重复权限 |
 | `features/inbox/*`、`DecisionBody` | ✅ 审核判决改为 ✓ / ✕ 图标（保留 `aria-label` + tooltip）；全局队列已移除，判决在 dock / 详情就地做 |
 | `features/settings/SettingsDialog.tsx` | ✅ 56 标题栏、380 固定高度、上下布局、右上关闭、去底部按钮；列表行去灰块、状态 10px 文字、操作图标按钮 |
 | `packages/web/test`、`tests/e2e` | ✅ 单测全绿；`tests/e2e` 22/24（`transcript-window` 的 1.5s 长任务下限在本机改动前后都略微超过，属既存环境抖动） |

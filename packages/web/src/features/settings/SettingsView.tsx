@@ -1,5 +1,7 @@
+import { useNavigate } from '@solidjs/router'
 import { createEffect, createSignal, For, onSettled, Show } from 'solid-js'
-import type { SettingsSection } from '../../app/settings'
+import { settingsReturnPath } from '../../app/settings'
+import { useApp } from '../../app/store'
 import { Button } from '../../components/ui/Button'
 import { Dialog } from '../../components/ui/Dialog'
 import { Field } from '../../components/ui/Field'
@@ -21,23 +23,22 @@ import {
   SUGGESTED_PRESET,
 } from './model-presets'
 
-export type { SettingsSection }
-
-const SECTIONS: ReadonlyArray<{ key: SettingsSection; icon: IconName; label: MessageKey }> = [
+/**
+ * 分区注册表：加一个分区 = 这里加一行 + 下面加一个 `<Show>` 分支。
+ * 导航、深链校验、active 态都从这里派生，不再各写一份。
+ */
+const SECTIONS = [
   { key: 'general', icon: 'settings', label: 'settingsGeneral' },
   { key: 'model', icon: 'key', label: 'settingsModel' },
   { key: 'agents', icon: 'plug', label: 'settingsAgents' },
   { key: 'connections', icon: 'globe', label: 'settingsConnections' },
-]
+] as const satisfies ReadonlyArray<{ key: string; icon: IconName; label: MessageKey }>
 
-export interface SettingsDialogProps {
-  section: SettingsSection
-  onSection: (section: SettingsSection) => void
-  onClose: () => void
-  theme: ThemeController
-  locale: Locale
-  t: Translator
-  onLocale: (locale: Locale) => void
+export type SettingsSection = (typeof SECTIONS)[number]['key']
+
+/** 深链参数校验：未知分区回落到 general，而不是 404。 */
+export function isSettingsSection(value: string | undefined): value is SettingsSection {
+  return SECTIONS.some((item) => item.key === value)
 }
 
 const navRow =
@@ -46,17 +47,21 @@ const navIdle = 'font-medium text-ink-2 hover:bg-hover hover:text-ink'
 const navActive = 'bg-active font-semibold text-ink'
 
 /**
- * 设置是弹框，不是页面：改完就回到刚才的对话，不用再走一遍导航。
- * 左菜单 + 右内容，和全站同一条量度；Agent 接入（catalog 扫描与授权）也在这里，
- * 它属于「配置」，不属于「现场」。
+ * 设置是**独立页面**（ADR 0039），不再是叠在当前页面上的全局弹框（原 ADR 0033 §2.5）。
+ *
+ * 左导航 + 右内容，内容**独立滚动**，高度由视口决定而不是写死档位——
+ * 这正是把弹框换掉的主要理由：加分区不该再动高度常量。
+ * 顶部一行只有「返回 + 设置」，因为设置占满整张纸，外层没有页头可借。
  */
-export function SettingsDialog(props: SettingsDialogProps) {
-  /* 窄屏时导航变横向可滚动：切分区（包括深链进入）必须把当前项滚进视野。 */
+export function SettingsView(props: { section: SettingsSection }) {
+  const app = useApp()
+  const navigate = useNavigate()
+
+  /* 窄屏时导航变横向可滚动：深链进入某个分区必须把当前项滚进视野。 */
   let nav: HTMLElement | undefined
   createEffect(
     () => props.section,
     (key) => {
-      /* 等一帧：弹框刚 showModal()，此时元素还没布局完，量 offsetLeft 会得到 0。 */
       requestAnimationFrame(() => {
         const container = nav
         const active = container?.querySelector<HTMLElement>(`[data-section="${key}"]`)
@@ -72,64 +77,65 @@ export function SettingsDialog(props: SettingsDialogProps) {
   )
 
   return (
-    <Dialog
-      open
-      onClose={props.onClose}
-      title={props.t('settingsTitle')}
-      closeLabel={props.t('close')}
-      titleLevel={1}
-      panelClass={`relative max-h-[calc(100dvh-48px)] w-[min(900px,calc(100vw-32px))] overflow-hidden rounded-shell max-[720px]:h-[460px] ${
-        props.section === 'connections' ? 'h-[560px]' : 'h-[380px]'
-      }`}
-      bodyClass="flex min-h-0 flex-1 overflow-hidden p-0"
-    >
-      <div class="flex min-h-0 w-full max-[720px]:flex-col">
+    <div class="flex min-h-0 flex-1 flex-col">
+      <header class="flex h-12 flex-none items-center gap-1.5 bg-zone px-2">
+        <IconButton
+          icon="arrowLeft"
+          label={app.t('settingsBack')}
+          onClick={() => navigate(settingsReturnPath())}
+        />
+        <h1 class="min-w-0 truncate text-meta font-semibold text-ink">{app.t('settingsTitle')}</h1>
+      </header>
+
+      <div class="flex min-h-0 flex-1 max-[720px]:flex-col">
         <nav
           ref={(node) => {
             nav = node
           }}
-          class="flex w-[196px] flex-none flex-col gap-0.5 bg-zone px-2 pt-0.5 pb-2 max-[720px]:w-full max-[720px]:flex-row max-[720px]:overflow-x-auto max-[720px]:px-2 max-[720px]:pt-2"
-          aria-label={props.t('settingsTitle')}
+          class="flex w-[196px] flex-none flex-col gap-0.5 bg-zone px-2 pb-2 max-[720px]:w-full max-[720px]:flex-row max-[720px]:overflow-x-auto max-[720px]:pb-0.5"
+          aria-label={app.t('settingsTitle')}
         >
           <For each={SECTIONS}>
             {(item) => (
-              <button
-                type="button"
+              <a
+                href={`/settings/${item.key}`}
                 data-section={item.key}
                 class={`${navRow} max-[720px]:w-auto max-[720px]:whitespace-nowrap ${
                   props.section === item.key ? navActive : navIdle
                 }`}
                 aria-current={props.section === item.key ? 'page' : undefined}
-                onClick={() => props.onSection(item.key)}
               >
                 <Icon name={item.icon} size={15} class="shrink-0" />
-                <span class="truncate">{props.t(item.label)}</span>
-              </button>
+                <span class="truncate">{app.t(item.label)}</span>
+              </a>
             )}
           </For>
         </nav>
 
-        <div class="min-h-0 flex-1 overflow-y-auto bg-surface px-6 pt-0.5 pb-6 max-[720px]:px-4">
-          <Show when={props.section === 'general'}>
-            <GeneralSettings
-              theme={props.theme}
-              locale={props.locale}
-              t={props.t}
-              onLocale={props.onLocale}
-            />
-          </Show>
-          <Show when={props.section === 'model'}>
-            <ModelSettings t={props.t} />
-          </Show>
-          <Show when={props.section === 'agents'}>
-            <RegistryView />
-          </Show>
-          <Show when={props.section === 'connections'}>
-            <ConnectionsView />
-          </Show>
+        <div class="min-h-0 flex-1 overflow-y-auto bg-surface">
+          {/* 720 量度（UI-SPEC §12）：宽屏下不把设置行拉散。 */}
+          <div class="mx-auto w-full max-w-[720px] px-6 pb-6 max-[720px]:px-4">
+            <Show when={props.section === 'general'}>
+              <GeneralSettings
+                theme={app.theme}
+                locale={app.locale()}
+                t={app.t}
+                onLocale={app.setLocale}
+              />
+            </Show>
+            <Show when={props.section === 'model'}>
+              <ModelSettings t={app.t} />
+            </Show>
+            <Show when={props.section === 'agents'}>
+              <RegistryView />
+            </Show>
+            <Show when={props.section === 'connections'}>
+              <ConnectionsView />
+            </Show>
+          </div>
         </div>
       </div>
-    </Dialog>
+    </div>
   )
 }
 

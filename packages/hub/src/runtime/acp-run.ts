@@ -159,7 +159,8 @@ export interface RunAcpTaskResult {
    */
   permissionDenied?: boolean
   attempt: number
-  verdict: VerificationVerdict | 'not_run'
+  /** 无显式检查时为 `undefined`：没跑检查就没有判定（ADR 0038）。 */
+  verdict?: VerificationVerdict | 'not_run'
   replanRequired?: boolean
   verification?: VerificationRun
   approval?: Approval
@@ -612,16 +613,45 @@ export async function runAcpTask(options: RunAcpTaskOptions): Promise<RunAcpTask
       }
     }
 
+    /*
+     * 没有显式检查 = 不判定（ADR 0038）。
+     *
+     * 以前这里必定跑一遍 Verification Runner：因为它总会追加一条 diffScope，
+     * 于是「0 条命令」也被算成 `pass`——判据是「改动没越出工作区」，
+     * 连什么都没改都通过。现在：不跑、不写 verdict，Agent 自己收尾就算完成；
+     * 「什么算做完了」交回项目约束文档、人和复核 Agent。
+     */
+    const checks = options.checks ?? []
+    if (checks.length === 0) {
+      append({ type: 'execution.status', executionId, to: 'succeeded', at: at() })
+      append({ type: 'subtask.status', subtaskId, to: 'succeeded', at: at() })
+      return {
+        ok: true,
+        goalId,
+        taskId,
+        subtaskId,
+        executionId,
+        sessionId: session.sessionId,
+        agent: { id: agent.id, name: agent.name },
+        stopReason: promptResponse.stopReason,
+        attempt,
+        evidence,
+        transcriptRef,
+        updates: eventCount,
+        durationMs: Date.now() - startedAt,
+      }
+    }
+
     /* 记录验收现场：审批通过后可以原地重跑验收，而不是重开任务。 */
     saveExecutionResume(options.db, {
       executionId,
       worktree,
-      checks: options.checks ?? [],
+      checks,
     })
     const verification = await runVerification({
       executionId,
       worktree,
-      checks: options.checks ?? [],
+      checks,
       ...(evidence.changedFiles === undefined ? {} : { changedFiles: evidence.changedFiles }),
       artifactDir: options.artifactDir ?? join(hubDir(), 'artifacts', executionId),
       host,

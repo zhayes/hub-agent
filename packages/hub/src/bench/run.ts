@@ -155,7 +155,7 @@ async function main(): Promise<void> {
           id: task.id,
           category: task.category,
           expectedVerdict: task.expectedVerdict,
-          actualVerdict: result.verdict,
+          actualVerdict: result.verdict ?? 'not_run',
           ok: result.ok,
           shouldNotSplit: task.shouldNotSplit,
           subtasks: subtasks.n,

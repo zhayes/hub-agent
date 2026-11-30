@@ -315,16 +315,13 @@ export interface ChatThread {
   updatedAt: string
 }
 
-/** 与后端 `domain/chat.ts` 的 ChatRunSettings 同构。 */
+/** 与后端 `domain/chat.ts` 的 ChatRunSettings 同构（ADR 0038：只剩派单范围）。 */
 export interface ChatRunSettings {
-  /** 验收命令：退出码 0 为通过。空 = 只有默认的 diffScope。 */
-  verifyCommands: string[]
   /** 允许参与运行的 Agent 名称；空 = 全部。 */
   agents: string[]
 }
 
 export const DEFAULT_RUN_SETTINGS: ChatRunSettings = {
-  verifyCommands: [],
   agents: [],
 }
 

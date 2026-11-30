@@ -130,6 +130,45 @@ describe('runAcpTask：成功链路', () => {
       .get(result.subtaskId) as { status: string }
     expect(subtask.status).toBe('succeeded')
   })
+
+  it('没有显式检查时不跑验收：end_turn 即完成，不写 verification（ADR 0038）', async () => {
+    const db = database()
+    const dir = repo()
+    const provider = new MockProvider({ ...process.env, MOCK_ACP_DELAY_MS: '0' })
+
+    const result = await runAcpTask({
+      db,
+      provider,
+      agent: resolveAgent(db, 'mock'),
+      objective: '写一个 mock-output.txt 并提交',
+      worktree: dir,
+      transcriptDir: join(dir, '.transcripts'),
+    })
+
+    expect(result.ok).toBe(true)
+    expect(result.stopReason).toBe('end_turn')
+    /* 没跑检查 → 没有判定，也不存在“未配置命令只剩 diffScope”那种假通过。 */
+    expect(result.verdict).toBeUndefined()
+    expect(result.verification).toBeUndefined()
+    expect(result.evidence.changedFiles).toContain('mock-output.txt')
+
+    const execution = db
+      .prepare('SELECT status FROM executions WHERE id = ?')
+      .get(result.executionId) as { status: string }
+    expect(execution.status).toBe('succeeded')
+    const subtask = db
+      .prepare('SELECT status FROM subtasks WHERE id = ?')
+      .get(result.subtaskId) as {
+      status: string
+    }
+    expect(subtask.status).toBe('succeeded')
+
+    /* 证据照旧落库：完成不靠判定，但“发生了什么”必须留得下来。 */
+    const runs = db
+      .prepare('SELECT COUNT(*) AS n FROM verification_runs WHERE execution_id = ?')
+      .get(result.executionId) as { n: number }
+    expect(runs.n).toBe(0)
+  })
 })
 
 describe('runAcpTask：验收失败（TC-009 / TC-008）', () => {

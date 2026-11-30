@@ -66,9 +66,9 @@ test('agent activity stays in the center pane and onboarding lives in settings',
   await expect(access).toBeVisible()
   await access.click()
 
-  /* 设置是当前页上的全局弹框：深链 /settings/agents 打开后 replace 回 /agents。 */
-  await expect(page).toHaveURL(/\/agents$/)
-  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
+  /* 设置是独立页面（ADR 0038）：接入一个分区就是一个地址。 */
+  await expect(page).toHaveURL(/\/settings\/agents$/)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Connect' })).toBeVisible()
 })
@@ -80,8 +80,8 @@ test('an empty floor leads straight to connecting an agent', async ({ page }) =>
   await expect(page.getByText('No agents on the floor yet.')).toBeVisible()
   await page.getByRole('link', { name: 'Connect an agent' }).click()
 
-  /* 旧地址 `/registry` 也只是一个深链别名：打开接入分区的弹框，再 replace 回当前页。 */
-  await expect(page).toHaveURL(/\/agents$/)
+  /* 旧地址 `/registry` 仍然是一跳别名：落到设置页的接入分区。 */
+  await expect(page).toHaveURL(/\/settings\/agents$/)
   await expect(page.getByText('No connectable agents found on this machine.')).toBeVisible()
   /* 零 Agent 时给的是能执行的那一步：CLI 注册命令，不是一句“再试试”。 */
   await expect(page.getByText('hubagent agent add --name <name> --cmd "<command>"')).toBeVisible()

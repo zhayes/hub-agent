@@ -297,7 +297,12 @@ export function listChatMessages(
           .all(threadId, limit)
       : db
           .prepare(
-            `SELECT * FROM chat_messages WHERE thread_id = ? AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+            /*
+             * 边界用 `<=`：同一毫秒内可能有十几条消息（进度流），`<` 会把它们
+             * 整批丢掉（不可恢复的缺口）。改成 `<=` 让边界重叠，调用方按 id 去重
+             * ——宁可重复一次，不可丢消息。
+             */
+            `SELECT * FROM chat_messages WHERE thread_id = ? AND created_at <= ? ORDER BY created_at DESC, rowid DESC LIMIT ?`,
           )
           .all(threadId, before, limit)
   ) as MessageRow[]

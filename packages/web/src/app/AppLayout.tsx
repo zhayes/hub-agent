@@ -5,11 +5,10 @@ import type { CommandPaletteProps, PaletteGroup } from '../components/ui/Command
 import { Icon } from '../components/ui/Icon'
 import { IconButton } from '../components/ui/IconButton'
 import { Toaster } from '../components/ui/Toaster'
-import { SettingsDialog } from '../features/settings/SettingsDialog'
 import { InspectorPanel } from './InspectorPanel'
 import { inspector } from './inspector'
 import { Sidebar } from './Sidebar'
-import { settings } from './settings'
+import { rememberSettingsReturnPath } from './settings'
 import { shell } from './shell'
 import { useApp } from './store'
 
@@ -51,6 +50,8 @@ export function AppLayout(props: { children?: JSX.Element }) {
   )
 
   const isChat = (): boolean => path() === '/' || path().startsWith('/chat')
+  /* 设置是独立页面：左栏（工作区）与右栏（运行详情）都不属于它，整张纸归设置。 */
+  const isSettings = (): boolean => path().startsWith('/settings')
 
   const title = (): string => {
     if (path().startsWith('/agents') || path().startsWith('/registry')) return app.t('agents')
@@ -67,25 +68,9 @@ export function AppLayout(props: { children?: JSX.Element }) {
     (current) => {
       setPaletteOpen(false)
       setSidebarOpen(false)
-      /* 记住“真实页面”，供 /settings 深链 replace 回来；settings 与 registry 本身不算。 */
-      if (!current.startsWith('/settings') && current !== '/registry')
-        settings.rememberPath(current)
+      /* 记住“真实页面”，供设置页的返回按钮回落；设置本身与 /registry 别名不算。 */
+      rememberSettingsReturnPath(current)
       if (!current.startsWith('/tasks/')) inspector.close()
-    },
-  )
-
-  /* 弹框关闭后把焦点还给打开它的控件（设置不再是一个页面，没有路由级焦点处理）。 */
-  let settingsTrigger: HTMLElement | undefined
-  createEffect(
-    () => settings.open(),
-    (isOpen) => {
-      if (isOpen) {
-        settingsTrigger =
-          document.activeElement instanceof HTMLElement ? document.activeElement : undefined
-      } else if (settingsTrigger !== undefined) {
-        settingsTrigger.focus()
-        settingsTrigger = undefined
-      }
     },
   )
 
@@ -101,6 +86,8 @@ export function AppLayout(props: { children?: JSX.Element }) {
       }
       if (event.code === 'KeyB' && (event.metaKey || event.ctrlKey)) {
         event.preventDefault()
+        /* 设置页占满整张纸，没有可折叠的左栏 / 右栏。 */
+        if (isSettings()) return
         if (event.altKey) {
           shell.toggleRight(true)
           return
@@ -141,11 +128,6 @@ export function AppLayout(props: { children?: JSX.Element }) {
 
   const runPalette = (value: string): void => {
     onFlush(() => setPaletteOpen(false))
-    /* 设置是弹框，不是目的地：不导航，直接在当前的页面上打开。 */
-    if (value === 'nav:/settings') {
-      settings.show()
-      return
-    }
     if (value.startsWith('nav:')) {
       navigate(value.slice(4))
       return
@@ -177,9 +159,11 @@ export function AppLayout(props: { children?: JSX.Element }) {
         </Show>
 
         {/* ≥961px 常驻左栏；再窄就变成可召回的抽屉（拇指区，不抢正文宽度）。 */}
-        <div class="hidden min-h-0 min-[961px]:flex">
-          <Sidebar locale={app.locale()} t={app.t} collapsed={shell.leftCollapsed()} />
-        </div>
+        <Show when={!isSettings()}>
+          <div class="hidden min-h-0 min-[961px]:flex">
+            <Sidebar locale={app.locale()} t={app.t} collapsed={shell.leftCollapsed()} />
+          </div>
+        </Show>
 
         <Show when={sidebarOpen()}>
           <div
@@ -207,17 +191,19 @@ export function AppLayout(props: { children?: JSX.Element }) {
 
         <div class="relative flex min-h-0 min-w-0 flex-1">
           <main class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
-            {/* 窄屏才有的条：左栏收进抽屉后，需要一个召回入口与当前页面名。 */}
-            <div class="flex h-12 flex-none items-center gap-1.5 px-2 min-[961px]:hidden">
-              <IconButton
-                icon="panelLeft"
-                label={app.t('toggleSidebar')}
-                onClick={() => setSidebarOpen(true)}
-              />
-              <span class="min-w-0 flex-1 truncate text-meta font-semibold text-ink">
-                {title()}
-              </span>
-            </div>
+            {/* 窄屏才有的条：左栏收进抽屉后，需要一个召回入口与当前页面名。设置自带页头。 */}
+            <Show when={!isSettings()}>
+              <div class="flex h-12 flex-none items-center gap-1.5 px-2 min-[961px]:hidden">
+                <IconButton
+                  icon="panelLeft"
+                  label={app.t('toggleSidebar')}
+                  onClick={() => setSidebarOpen(true)}
+                />
+                <span class="min-w-0 flex-1 truncate text-meta font-semibold text-ink">
+                  {title()}
+                </span>
+              </div>
+            </Show>
 
             <Show when={app.error() !== ''}>
               <div
@@ -251,22 +237,11 @@ export function AppLayout(props: { children?: JSX.Element }) {
             <div class="flex min-h-0 flex-1 flex-col">{props.children}</div>
           </main>
 
-          <InspectorPanel locale={app.locale()} t={app.t} />
+          <Show when={!isSettings()}>
+            <InspectorPanel locale={app.locale()} t={app.t} />
+          </Show>
         </div>
       </div>
-
-      {/* 全局设置弹框：挂在壳层上，不卸载底层页面，也不跟着路由走。 */}
-      <Show when={settings.open()}>
-        <SettingsDialog
-          section={settings.section()}
-          onSection={(next) => settings.setSection(next)}
-          onClose={() => settings.close()}
-          theme={app.theme}
-          locale={app.locale()}
-          t={app.t}
-          onLocale={app.setLocale}
-        />
-      </Show>
     </div>
   )
 }

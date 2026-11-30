@@ -1,6 +1,15 @@
-import { hasEvidence, isVerified } from './entities'
+import { hasEvidence, isVerified, type VerificationRun } from './entities'
 import type { DomainState } from './machine'
 import { isActiveExecution } from './status'
+
+/**
+ * 这次执行的验收结论：跑了检查就必须通过（人工接受也算）；
+ * 没跑检查（没有记录）= 不判定，不阻挡（ADR 0038）。
+ */
+function verificationOk(runs: readonly VerificationRun[], executionId: string): boolean {
+  const mine = runs.filter((run) => run.executionId === executionId)
+  return mine.length === 0 || mine.some((run) => isVerified(run))
+}
 
 /**
  * 不变量（ARCHITECTURE §6.1）。
@@ -45,19 +54,20 @@ export function checkInvariants(state: DomainState): InvariantViolation[] {
     }
   }
 
-  // I2：Subtask.succeeded ⇒ 存在成功执行，且该执行有通过验收
+  // I2：Subtask.succeeded ⇒ 存在带证据的成功执行（跑了检查就必须通过，ADR 0038）
   for (const subtask of subtasks) {
     if (subtask.status !== 'succeeded') continue
     const ok = executions.some(
       (execution) =>
         execution.subtaskId === subtask.id &&
         execution.status === 'succeeded' &&
-        verifications.some((run) => run.executionId === execution.id && isVerified(run)),
+        hasEvidence(execution.evidence) &&
+        verificationOk(verifications, execution.id),
     )
     if (!ok) {
       violations.push({
         id: 'I2',
-        message: `subtask ${subtask.id} 已 succeeded，但缺少「成功执行 + 通过验收」`,
+        message: `subtask ${subtask.id} 已 succeeded，但缺少「成功执行 + 证据」`,
         refs: [subtask.id],
       })
     }

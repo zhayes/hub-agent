@@ -98,18 +98,26 @@ function executionsUnderTask(state: DomainState, taskId: TaskId): Execution[] {
   return Object.values(state.executions).filter((execution) => subtaskIds.has(execution.subtaskId))
 }
 
-/** 子任务成功的前提：存在带证据的成功执行，且该执行有通过的验收 */
+/**
+ * 子任务成功的前提：存在**带证据**的成功执行。
+ *
+ * 2026-12-01 起（ADR 0038）：判定不再必需。没跑检查（没有验证记录）= 完成即可；
+ * 一旦跑了检查，就必须通过（人工接受也算），以保证显式要求检查的调用方
+ * （CLI `--verify-command`、A2A 请求方自带 checks）仍拿到原来的保证。
+ */
 function hasVerifiableSuccess(state: DomainState, subtask: Subtask): boolean {
   const succeeded = Object.values(state.executions).filter(
     (execution) => execution.subtaskId === subtask.id && execution.status === 'succeeded',
   )
   if (succeeded.length === 0) return false
 
-  return succeeded.some((execution) =>
-    Object.values(state.verifications).some(
-      (run) => run.executionId === execution.id && isVerified(run),
-    ),
-  )
+  return succeeded.some((execution) => {
+    if (!hasEvidence(execution.evidence)) return false
+    const runs = Object.values(state.verifications).filter(
+      (run) => run.executionId === execution.id,
+    )
+    return runs.length === 0 || runs.some((run) => isVerified(run))
+  })
 }
 
 export function applyEvent(state: DomainState, event: DomainEvent): ApplyOutcome {

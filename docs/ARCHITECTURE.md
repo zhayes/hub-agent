@@ -193,7 +193,7 @@ flowchart TD
   VIEW -.->|用户回答/审批后重新唤醒 Runtime| POINT
 ```
 
-**边界说明：** Brain 只返回结构化 intent；Runtime 对 intent 校验并拥有状态变化、调度、验收和恢复控制权。ACP Agent 与验收命令均通过 `AgentHost → SandboxProvider` 启动；Agent 自述不构成验收证据。Web 的 SSE 用于进度与缓存失效通知，REST/SQLite 投影是读取状态的依据。
+**边界说明：** Brain 只返回结构化 intent；Runtime 对 intent 校验并拥有状态变化、调度和恢复控制权。ACP Agent 与（显式要求的）验收命令均通过 `AgentHost → SandboxProvider` 启动；Agent 自述不构成交付证据。控制台不内置验收门禁（ADR 0038）：执行完成只看「Agent 自己收尾 + 采到证据」，判定交给人或复核 Agent。Web 的 SSE 用于进度与缓存失效通知，REST/SQLite 投影是读取状态的依据。
 
 ### 1.2.3 事件、投影与界面读取
 
@@ -932,7 +932,7 @@ Brain 流式：`OrchestratorBrain.step(input, sink)` 的 `BrainDeltaSink` 由 Pi
 精确续跑：`execution_resume`（迁移 013）保存 worktree + checks；`resumeExecution` 审批后原地重跑验收（同一 execution）；`ChatService.continueWaitingTask` 对 waiting_input 子任务沿用同一 Task 开新 attempt。
 Agent 进程沙箱的写授权 = `options.allowedWrite` + `agent.allowedWrite`（Agent 自身状态目录），否则 profile boot 会 EPERM 退出。dsh 的内层沙箱通过 `DSH_PERMISSION_MODE=danger-full-access` 关闭，避免与 srt 嵌套（ADR 0025）。
 文件预览：`GET /api/v1/tasks/:id/file` 只读，限定 evidence.changedFiles，根为最新 lease worktree 或 project root，带路径/大小/二进制防护。
-执行过程：`runAcpTask` 的 `onEvent`（message.delta / tool.call / plan.updated）由 ChatService 折叠成 `kind='progress'` 行，`stage` 区分 thinking/tool/thought/output；思考与输出按 450ms 合并后原地更新，`chat_messages.updated_at`（迁移 012）作为 SSE 水位，增量推送 `message.update` 帧；A 侧注入的 `thinking` 步骤来自 DecisionRecord.rationale。右侧资源栏读取 `/api/v1/tasks/:id` 的 evidence（changedFiles、verification、approvals、以及每次执行的 Agent 最终回答 `result`，标题为「Agent 原文」）。**中断**：`POST /api/v1/chat/threads/:id/cancel` → `ChatService.cancel` abort 掉本轮 → `runAcpTask` 发 `session/cancel`（5s 宽限后断连）→ Execution/Subtask/Task 落 `canceled`（不是 `failed`，不进重试），会话回到 `idle`。消息 100 条分页，1,000 条 E2E 覆盖。**最终回答按回合形状选**：一个回合命中了多个子任务时，回答是 Brain 的收尾总结（`finish.summary`，必须是对比与汇总），各 Agent 的原文留在运行详情/证据面，不再把几万字原始 markdown 当结论倒进对话；单子任务仍直接用 Agent 输出。历史版本曾经按执行逐条分段（`runtime/chat/agent-outputs.ts`），它作为**证据收集**仍保留，但不再默认当回答。助手文本按 Markdown 子集渲染（`components/ui/markdown-parse.ts` + `Markdown.tsx`：标题/列表/表格/引用/围栏代码/行内标记），不再以原字符显示。Approval/Clarification 的“继续”首版是 `/chat/threads/:id/resume` 新 attempt，不是原 execution 精确恢复（已记入 ADR 0018）。
+执行过程：`runAcpTask` 的 `onEvent`（message.delta / tool.call / plan.updated）由 ChatService 折叠成 `kind='progress'` 行，`stage` 区分 thinking/tool/thought/output；思考与输出按 450ms 合并后原地更新，`chat_messages.updated_at`（迁移 012）作为 SSE 水位，增量推送 `message.update` 帧；A 侧注入的 `thinking` 步骤来自 DecisionRecord.rationale。右侧资源栏读取 `/api/v1/tasks/:id` 的 evidence（changedFiles、verification、approvals、以及每次执行的 Agent 最终回答 `result`，标题为「Agent 原文」）。**中断**：`POST /api/v1/chat/threads/:id/cancel` → `ChatService.cancel` abort 掉本轮 → `runAcpTask` 发 `session/cancel`（5s 宽限后断连）→ Execution/Subtask/Task 落 `canceled`（不是 `failed`，不进重试），会话回到 `idle`。消息 100 条分页，1,000 条 E2E 覆盖（“加载更早”的游标是**边界重叠**的：`created_at <= before`，客户端按 id 去重；早先的严格 `<` 会把同一毫秒的多条进度消息整批丢掉）。**最终回答按回合形状选**：一个回合命中了多个子任务时，回答是 Brain 的收尾总结（`finish.summary`，必须是对比与汇总），各 Agent 的原文留在运行详情/证据面，不再把几万字原始 markdown 当结论倒进对话；单子任务仍直接用 Agent 输出。历史版本曾经按执行逐条分段（`runtime/chat/agent-outputs.ts`），它作为**证据收集**仍保留，但不再默认当回答。助手文本按 Markdown 子集渲染（`components/ui/markdown-parse.ts` + `Markdown.tsx`：标题/列表/表格/引用/围栏代码/行内标记），不再以原字符显示。Approval/Clarification 的“继续”首版是 `/chat/threads/:id/resume` 新 attempt，不是原 execution 精确恢复（已记入 ADR 0018）。
 
 **M11 落地（P1 生产基础）。** `interfaces/http/app.ts` 提供 tasks/evidence/decisions/agents/approvals/SSE；`hubagentd` 默认监听 `127.0.0.1:7788`，token 写入 `$HUBAGENT_HOME/token`（0600）。`packages/web` 是 Solid 2 + Vite + `@solidjs/router@2.0.1` 控制台，使用真实路由、三态主题、typed i18n、图标按钮与无边框选中；Chat 后端/UI 仍按 WEB-CONSOLE-PLAN P2/P3 推进。
 

@@ -57,10 +57,21 @@ describe('不变量：能抓到被破坏的状态', () => {
     expect(ids).toContain('I1')
   })
 
-  it('I2：subtask succeeded 但没有验收记录', () => {
+  it('I2：跑了检查但没通过，不能算 succeeded', () => {
+    const happy = happyPath()
+    const runId = Object.keys(happy.verifications)[0] as keyof typeof happy.verifications
+    const failed = happy.verifications[runId]
+    if (failed === undefined) throw new Error('fixture 缺少验收记录')
+    const broken: DomainState = {
+      ...happy,
+      verifications: { [runId]: { ...failed, verdict: 'fail' } } as typeof happy.verifications,
+    }
+    expect(checkInvariants(broken).map((violation) => violation.id)).toContain('I2')
+  })
+
+  it('I2：没有任何检查记录且执行有证据（ADR 0038）→ 不算违规', () => {
     const broken: DomainState = { ...happyPath(), verifications: {} }
-    const ids = checkInvariants(broken).map((violation) => violation.id)
-    expect(ids).toContain('I2')
+    expect(checkInvariants(broken).map((violation) => violation.id)).not.toContain('I2')
   })
 
   it('I3：execution succeeded 但没有证据', () => {

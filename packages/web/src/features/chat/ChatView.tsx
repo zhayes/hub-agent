@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { inspector } from '../../app/inspector'
+import { AgentAvatar } from '../../components/ui/AgentAvatar'
 import { Button } from '../../components/ui/Button'
 import { fieldControl } from '../../components/ui/Field'
 import { Icon, type IconName } from '../../components/ui/Icon'
@@ -15,11 +16,9 @@ import {
   type AuthMethodView,
   api,
   type ChatMessage,
-  type ChatRunSettings,
   type ChatThread,
   type ClarificationView,
   chatApi,
-  DEFAULT_RUN_SETTINGS,
   getToken,
   type PermissionMode,
   type ProbeResultView,
@@ -29,9 +28,9 @@ import {
 import { deriveAttention } from '../../shared/attention'
 import { shortenId } from '../../shared/format'
 import { type Locale, type MessageKey, statusKey, type Translator } from '../../shared/i18n'
+import { AgentPicker } from './AgentPicker'
 import { draft } from './draft'
 import { agentBadge, type DockAgent, type DockStep, RunDock, type RunPhase } from './RunDock'
-import { RunSettingsDialog } from './RunSettingsDialog'
 import {
   readCachedThread,
   readPermissionMode,
@@ -42,6 +41,9 @@ import {
   writePermissionMode,
   writeUnsavedDraft,
 } from './store'
+
+/** 视线锚点：某条回合 + 它相对滚动容器顶边的位置（可为负，表示行被顶部截掉一截）。 */
+type Anchor = { key: string; offset: number }
 
 export interface ChatViewProps {
   threadId?: string
@@ -80,6 +82,26 @@ const starterPrompts: MessageKey[] = [
 export function ChatView(props: ChatViewProps) {
   const [thread, setThread] = createSignal<ChatThread>()
   const [messages, setMessages] = createSignal<ChatMessage[]>([])
+  /*
+   * 服务端快照 + 本地已有的：按 id 合并。
+   *
+   * 不能直接 `setMessages(快照)`：SSE 已经推过来的消息可能还没落进快照
+   * （轮询兜底、迟到的一次 loadThread），整份替换会把它们吞掉——
+   * 表现就是“刚看到的回答一刷新就没了”。服务端版本优先，本地流式独有的保留。
+   */
+  const mergeMessages = (
+    previous: readonly ChatMessage[],
+    incoming: readonly ChatMessage[],
+  ): ChatMessage[] => {
+    const byId = new Map(incoming.map((message) => [message.id, message]))
+    const merged = previous.map((message) => byId.get(message.id) ?? message)
+    const seen = new Set(merged.map((message) => message.id))
+    for (const message of incoming) {
+      if (!seen.has(message.id)) merged.push(message)
+    }
+    merged.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+    return merged
+  }
   const [text, setText] = createSignal(readUnsavedDraft())
   const [busy, setBusy] = createSignal(false)
   /* 点过停止之后到 Runtime 真正收尾之间，按钮置灰（避免连点）。 */
@@ -97,7 +119,7 @@ export function ChatView(props: ChatViewProps) {
     },
   )
   const [permissionMode, setPermissionMode] = createSignal<PermissionMode>(readPermissionMode())
-  const [runSettingsOpen, setRunSettingsOpen] = createSignal(false)
+  const [agentPickerOpen, setAgentPickerOpen] = createSignal(false)
   const [picking, setPicking] = createSignal(false)
   const [hasMore, setHasMore] = createSignal(false)
   const [thinkingMs, setThinkingMs] = createSignal(0)
@@ -111,6 +133,8 @@ export function ChatView(props: ChatViewProps) {
   let messagesEl: HTMLDivElement | undefined
   let composerEl: HTMLTextAreaElement | undefined
   let stick = true
+  /* “加载更早”在飞时不重复发（连点会把同一页插两份）。 */
+  let loadingOlder = false
 
   const scrollToBottom = (): void => {
     if (messagesEl !== undefined) messagesEl.scrollTop = messagesEl.scrollHeight
@@ -119,6 +143,100 @@ export function ChatView(props: ChatViewProps) {
   const isNearBottom = (): boolean =>
     messagesEl === undefined ||
     messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80
+
+  /*
+   * 滚动锚点：不贴底时，记住“顶部第一条可见回合 + 它的相对偏移”，
+   * 高度变了以后按它把视线拉回原处。
+   *
+   * 为什么不能只靠“行不重建”：可见区**上方**的任何高度变化（早先回合展开过程流、
+   * 图片/表格重排、`content-visibility` 跳过渲染的行按真实高度回来）都会把内容
+   * 整体推走。锚点恢复对“为什么高度变了”不做假设。
+   */
+  let anchor: Anchor | undefined
+
+  const captureAnchor = (): Anchor | undefined => {
+    const el = messagesEl
+    if (el === undefined) return undefined
+    const top = el.getBoundingClientRect().top
+    for (const row of el.querySelectorAll<HTMLElement>('[data-turn]')) {
+      const box = row.getBoundingClientRect()
+      if (box.bottom > top) {
+        const key = row.dataset.turn
+        return key === undefined || key === '' ? undefined : { key, offset: box.top - top }
+      }
+    }
+    return undefined
+  }
+
+  const applyAnchor = (pin: Anchor | undefined): void => {
+    const el = messagesEl
+    if (el === undefined || pin === undefined) return
+    /* 逐行比对而不是拼选择器：回合 key 来自数据库，不该假设它能安全进 attribute selector。 */
+    for (const row of el.querySelectorAll<HTMLElement>('[data-turn]')) {
+      if (row.dataset.turn !== pin.key) continue
+      const delta = row.getBoundingClientRect().top - el.getBoundingClientRect().top - pin.offset
+      if (delta !== 0) el.scrollTop += delta
+      return
+    }
+  }
+
+  const restoreAnchor = (): void => {
+    applyAnchor(anchor)
+  }
+
+  /* 下一帧再校一次：屏幕外的行会在这一帧按 content-visibility 重新估算高度。 */
+  let anchorFrame: number | undefined
+  const restoreAnchorNextFrame = (): void => {
+    if (anchorFrame !== undefined) cancelAnimationFrame(anchorFrame)
+    anchorFrame = requestAnimationFrame(() => {
+      anchorFrame = undefined
+      restoreAnchor()
+    })
+  }
+
+  /*
+   * 「加载更早」把一整页插到**列表顶部**：这次更新必须按更新前的视线还原，
+   * 与是否贴底无关。不能拿 `scrollHeight` 差值兜：插进来的是 `content-visibility`
+   * 的行，此刻只有 40px 占位高，算出来的差值一定是错的（实测点一下跳一页）。
+   */
+  let pinForNextUpdate: Anchor | undefined
+
+  /*
+   * 盯布局，而不是只盯 messages 信号：上方高度变化的来源不止“消息更新”
+   * （惰性行按真实高度回来、图片/表格重排、过程区展开），
+   * 而原生 scroll anchoring 在 Safari 上并不存在。
+   */
+  let contentObserver: ResizeObserver | undefined
+
+  /*
+   * “稳定期”：内容刚变过（或我们刚调过 scrollTop）的一小段时间里，
+   * 浏览器会因为重排、`content-visibility` 重算、`scrollTop` 被夹回而自己滚一下。
+   * 那些 scroll 事件不能当成“用户换了阅读位置”——否则就会把噪声当作新锚点，
+   * 一路漂到列表顶部（实测：加载更早时 Chrome 把 scrollTop 打成 0，位置直接被吞掉）。
+   *
+   * 稳定期内的 scroll 事件一律“拉回锚点”；真实输入（滚轮/触摸/按键/拖滚动条）
+   * 立即解除稳定期，绝不和用户抢。
+   */
+  let settleUntil = 0
+  const settle = (): void => {
+    settleUntil = performance.now() + 400
+  }
+  const takeOver = (): void => {
+    settleUntil = 0
+  }
+  const settling = (): boolean => performance.now() < settleUntil
+
+  const observeContent = (el: HTMLDivElement): void => {
+    if (typeof ResizeObserver === 'undefined') return
+    contentObserver?.disconnect()
+    contentObserver = new ResizeObserver(() => {
+      if (stick || anchor === undefined) return
+      settle()
+      restoreAnchor()
+      restoreAnchorNextFrame()
+    })
+    contentObserver.observe(el)
+  }
 
   const stopPolling = (): void => {
     if (poll !== undefined) clearInterval(poll)
@@ -190,28 +308,35 @@ export function ChatView(props: ChatViewProps) {
     })
   }
 
+  /* 行��切换保护：慢请求返回时，当前会话可能已经变了，不能把旧消息写进来。 */
+  let threadRequestSeq = 0
+
   const loadThread = async (id: string): Promise<void> => {
     /* Without credentials the request falls through to the dev server's HTML
        fallback and surfaces as "Unexpected token '<'". The shell already shows
        the token banner, so stay quiet instead of painting a decode error. */
     if (getToken() === '') return
+    threadRequestSeq += 1
+    const seq = threadRequestSeq
     try {
       setError('')
       const shouldStick = stick
       const detail = await chatApi.thread(id, { limit: 100 })
+      if (seq !== threadRequestSeq) return
       setThread(detail.thread)
       /* Same thread → merge, so a refresh cannot drop a message the stream
          already delivered. Different thread → replace outright. */
-      setMessages((previous) => {
-        if (previous[0]?.threadId !== detail.thread.id) return detail.messages
-        const seen = new Set(previous.map((message) => message.id))
-        return [...previous, ...detail.messages.filter((message) => !seen.has(message.id))]
-      })
+      setMessages((previous) =>
+        previous[0]?.threadId === detail.thread.id
+          ? mergeMessages(previous, detail.messages)
+          : detail.messages,
+      )
       setHasMore(detail.messages.length === 100)
       if (shouldStick) queueMicrotask(scrollToBottom)
       if (detail.thread.status === 'active') watch(id)
       else stopWatching()
     } catch (cause) {
+      if (seq !== threadRequestSeq) return
       setError(cause instanceof Error ? cause.message : String(cause))
     }
   }
@@ -219,31 +344,50 @@ export function ChatView(props: ChatViewProps) {
   const loadOlder = async (): Promise<void> => {
     const current = thread()
     const first = messages()[0]
-    if (current === undefined || first === undefined || !hasMore()) return
+    if (current === undefined || first === undefined || !hasMore() || loadingOlder) return
+    loadingOlder = true
     try {
-      const previousHeight = messagesEl?.scrollHeight ?? 0
       const older = await chatApi.thread(current.id, { limit: 100, before: first.createdAt })
-      setMessages([...older.messages, ...messages()])
+      if (thread()?.id !== current.id) return
+      /* 插到顶部之前先记下视线：更新后按它还原（与是否贴底无关）。 */
+      pinForNextUpdate = captureAnchor() ?? anchor
+      settle()
+      setMessages((existing) =>
+        /*
+         * 必须按 id 合并：连点“加载更早”或并发请求会拿到同一页，
+         * 直接插两份会把消息插重——
+         * 重复的用户消息会被渲染成两个回合（真实事故：一个提问、两段过程）。
+         */
+        mergeMessages(existing, older.messages),
+      )
       setHasMore(older.messages.length === 100)
-      queueMicrotask(() => {
-        if (messagesEl !== undefined) {
-          messagesEl.scrollTop = messagesEl.scrollHeight - previousHeight
-        }
-      })
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      loadingOlder = false
     }
   }
 
   const startPolling = (id: string): void => {
     stopPolling()
     poll = setInterval(() => {
+      /* 轮询是旧会话的闭包：切走之后不能把它的消息写进当前会话。 */
+      if (thread()?.id !== id) {
+        stopPolling()
+        return
+      }
       const shouldStick = stick || isNearBottom()
       void chatApi
         .thread(id)
         .then((detail) => {
+          if (thread()?.id !== id) return
           setThread(detail.thread)
-          setMessages(detail.messages)
+          /* 合并而不是替换：轮询是兜底，不能把刚推过来的那条吞掉。 */
+          setMessages((previous) =>
+            previous[0]?.threadId === detail.thread.id
+              ? mergeMessages(previous, detail.messages)
+              : detail.messages,
+          )
           if (shouldStick) queueMicrotask(scrollToBottom)
           if (detail.thread.status !== 'active') {
             stopPolling()
@@ -425,6 +569,8 @@ export function ChatView(props: ChatViewProps) {
         return
       }
       stick = true
+      anchor = undefined
+      settleUntil = 0
       const cached = readCachedThread(id)
       if (cached === undefined) {
         setThread(undefined)
@@ -464,8 +610,41 @@ export function ChatView(props: ChatViewProps) {
     },
   )
 
+  /*
+   * 更新后的位置修正（`createEffect` 在 DOM 更新之后跑）：
+   *   - 前置插入（「加载更早」）→ 按更新前记下的视线还原；
+   *   - 贴底 → 跟到底；
+   *   - 已在阅读历史（不贴底）→ 按锚点把顶部那条回合拉回原位置，避免内容被推走。
+   */
+  createEffect(
+    () => messages(),
+    () => {
+      const pin = pinForNextUpdate
+      if (pin !== undefined) {
+        pinForNextUpdate = undefined
+        anchor = pin
+        settle()
+        restoreAnchor()
+        restoreAnchorNextFrame()
+        return
+      }
+      if (stick) {
+        anchor = undefined
+        queueMicrotask(scrollToBottom)
+        return
+      }
+      settle()
+      restoreAnchor()
+      restoreAnchorNextFrame()
+      /* 还原本身会触发 onScroll，那里会重新捕获；这里先保持锚点不变。 */
+    },
+  )
+
   onCleanup(() => {
     stopElapsedClock()
+    if (anchorFrame !== undefined) cancelAnimationFrame(anchorFrame)
+    contentObserver?.disconnect()
+    contentObserver = undefined
     const current = thread()
     if (current !== undefined && messagesEl !== undefined) {
       writeCachedThread(current.id, { scrollTop: messagesEl.scrollTop })
@@ -489,21 +668,37 @@ export function ChatView(props: ChatViewProps) {
     return props.t('permissionWorkspaceWrite')
   }
 
-  const runSettingsDirty = (): boolean => {
-    const settings = thread()?.runSettings ?? DEFAULT_RUN_SETTINGS
-    return settings.verifyCommands.length > 0 || settings.agents.length > 0
-  }
+  /* 本次会话圈定的 Agent（空 = 全部可用）。 */
+  const scopedAgents = (): string[] => thread()?.runSettings?.agents ?? []
 
-  /* 保存运行设置：只影响后续回合，所以存完刷新线程即可，不碰正在跑的那个。 */
-  const saveRunSettings = (settings: ChatRunSettings): void => {
+  /**
+   * 选择**立刻**落库（ADR 0038）：会话级偏好不是表单，没有「保存」。
+   * 只影响之后的回合，所以不碰正在跑的那个；先乐观更新，失败再回滚并报错。
+   */
+  const saveAgentScope = (agents: string[]): void => {
     const current = thread()
     if (current === undefined) return
-    setRunSettingsOpen(false)
+    const previous = scopedAgents()
+    setThread({ ...current, runSettings: { agents } })
     void chatApi
-      .setRunSettings(current.id, settings)
-      .then((result) => setThread(result.thread))
-      .then(() => props.onRefreshThreads())
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
+      .setRunSettings(current.id, { agents })
+      .then((result) => {
+        setThread(result.thread)
+        void props.onRefreshThreads()
+      })
+      .catch((cause: unknown) => {
+        setThread((value) =>
+          value === undefined ? value : { ...value, runSettings: { agents: previous } },
+        )
+        setError(cause instanceof Error ? cause.message : String(cause))
+      })
+  }
+
+  const toggleScopedAgent = (name: string): void => {
+    const selected = scopedAgents()
+    saveAgentScope(
+      selected.includes(name) ? selected.filter((item) => item !== name) : [...selected, name],
+    )
   }
 
   const contextTask = (): TaskRow | undefined => {
@@ -520,6 +715,16 @@ export function ChatView(props: ChatViewProps) {
         if (seq === taskRequestSeq) setTaskDetail(view)
       })
       .catch(() => undefined)
+  }
+
+  /* 旧数据里可能存在 status=active 但没有消息的空 thread：不能当成运行中。 */
+  const active = (): boolean => thread()?.status === 'active' && messages().length > 0
+
+  /* 旧数据里“新建后没发消息”的 thread 仍是 active；展示成空闲，和新建保持一致。 */
+  const threadStatus = (): string => {
+    const current = thread()
+    if (current === undefined) return 'idle'
+    return current.status === 'active' && messages().length === 0 ? 'idle' : current.status
   }
 
   /* 变更文件清单来自运行证据：它在回合过程里显示，不依赖右栏是否打开。 */
@@ -661,16 +866,6 @@ export function ChatView(props: ChatViewProps) {
     void send()
   }
 
-  /* 旧数据里可能存在 status=active 但没有消息的空 thread：不能当成运行中。 */
-  const active = (): boolean => thread()?.status === 'active' && messages().length > 0
-
-  /* 旧数据里“新建后没发消息”的 thread 仍是 active；展示成空闲，和新建保持一致。 */
-  const threadStatus = (): string => {
-    const current = thread()
-    if (current === undefined) return 'idle'
-    return current.status === 'active' && messages().length === 0 ? 'idle' : current.status
-  }
-
   /* Real elapsed time for the loading line: no fake progress, just the clock.
      必须显式停掉上一支 interval：切换 thread 时只依赖 effect 的 cleanup，
      旧 timer 会留下来叠加，读数就会“越跳越快”。 */
@@ -709,11 +904,21 @@ export function ChatView(props: ChatViewProps) {
   }
 
   /* 一次用户消息 = 一个回合：执行步骤收进同一条折叠头，回答放在它下面。
-     这样不会再出现“过程卡 / 任务卡 / 授权卡 / 回答”各带一个身份的三角色观感。 */
+     这样不会再出现“过程卡 / 任务卡 / 授权卡 / 回答”各带一个身份的三角色观感。
+
+     按 id 去重、按时间重排：增量推送 + 分页合并 + 缓存回填三条来源可能让数组里
+     出现重复或错序（真实事故：同一个提问被渲染成两个回合，各自 154/58 步）。
+     渲染层收口，不依赖上游一定干净。 */
   const turns = createMemo<TurnView[]>(() => {
     const list: TurnView[] = []
-    for (const message of messages()) {
+    const seen = new Set<string>()
+    const ordered = [...messages()].sort(
+      (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+    )
+    for (const message of ordered) {
       if (message.role === 'system') continue
+      if (seen.has(message.id)) continue
+      seen.add(message.id)
       if (message.role === 'user') {
         list.push({ key: message.id, user: message, steps: [] })
         continue
@@ -741,10 +946,54 @@ export function ChatView(props: ChatViewProps) {
      而屏幕上一次只看得到三四个回合。多出来的仍留在内存里，点一下就能展开。 */
   const RENDER_TURNS = 200
   const [renderLimit, setRenderLimit] = createSignal(RENDER_TURNS)
-  const visibleTurns = createMemo<TurnView[]>(() => turns().slice(-renderLimit()))
-  const hiddenTurns = (): number => Math.max(0, turns().length - renderLimit())
+  const visibleTurns = createMemo<TurnView[]>(() => {
+    const all = turns()
+    const size = renderLimit()
+    if (all.length <= size) return all
+    let start = all.length - size
+    /*
+     * 不贴底时，窗口不能切过视线：从顶部裁掉一行就是“上方高度变矮”，
+     * 而锚点就在被裁掉的那一行上，还原必然失败（表现为突然往上跳一屏）。
+     */
+    if (!stick && anchor !== undefined) {
+      const pinned = all.findIndex((turn) => turn.key === anchor?.key)
+      if (pinned >= 0 && pinned < start) start = pinned
+    }
+    return all.slice(start)
+  })
+  /*
+   * 渲染按**回合 key**（字符串）而不是回合对象：
+   * `turns()` 每次更新都会生成新对象，`For` 按引用 diff 会把所有行销毁重建——
+   * 这正是“滚上去看历史，一有更新就跳回上方”的原因（行被重建，
+   * `content-visibility` 记住的高度归零，容器变矮，`scrollTop` 被夹回去）。
+   * 字符串按值比较，同一回合的 DOM 会被复用，只更新内部节点。
+   */
+  const visibleTurnKeys = createMemo<string[]>(() => visibleTurns().map((turn) => turn.key))
+  const turnByKey = createMemo<Map<string, TurnView>>(
+    () => new Map(turns().map((turn) => [turn.key, turn])),
+  )
+  const hiddenTurns = (): number => Math.max(0, turns().length - visibleTurns().length)
 
   const lastTurnKey = (): string | undefined => turns().at(-1)?.key
+
+  /*
+   * 过程区展开状态：按回合 key 存在外面。
+   *
+   * 回合块每次进度更新都会被重建（For 按引用 diff），组件内的 signal 会被
+   * 重置——那正是“展开后一有新步骤就跳回默认值”的根本原因。
+   * 默认折叠；唯一例外是回合里有授权/澄清：那是“要你拍板”的现场，不能藏起来。
+   */
+  const [processOpen, setProcessOpen] = createSignal<Record<string, boolean>>({})
+  const hasDecisionStep = (steps: readonly ChatMessage[]): boolean =>
+    steps.some((step) => step.kind === 'auth' || step.kind === 'clarification')
+  const processIsOpen = (turn: TurnView): boolean => {
+    const override = processOpen()[turn.key]
+    return override ?? hasDecisionStep(turn.steps)
+  }
+  const toggleProcess = (turn: TurnView): void => {
+    const next = !processIsOpen(turn)
+    setProcessOpen((previous) => ({ ...previous, [turn.key]: next }))
+  }
 
   const turnElapsed = (turn: TurnView): number => {
     /* 运行中的回合跟着计时器走，别让标题停在“0秒”。 */
@@ -931,8 +1180,23 @@ export function ChatView(props: ChatViewProps) {
           ref={(el) => {
             messagesEl = el
           }}
+          /* 真实输入 → 立刻解除稳定期（把阅读位置交还给用户）。 */
+          onWheel={takeOver}
+          onTouchStart={takeOver}
+          onKeyDown={takeOver}
+          onPointerDown={takeOver}
           onScroll={() => {
+            /*
+             * 稳定期里的 scroll 事件是重排噪声（也可能是 scrollTop 被夹回），
+             * 不能当成用户换了阅读位置：拉回锚点，不动 stick/anchor。
+             */
+            if (settling()) {
+              if (!stick) restoreAnchor()
+              return
+            }
             stick = isNearBottom()
+            /* 贴底时不需要锚点；一旦离开底部，就把当前位置记下来。 */
+            anchor = stick ? undefined : captureAnchor()
             const current = thread()
             if (current !== undefined && messagesEl !== undefined) {
               writeCachedThread(current.id, { scrollTop: messagesEl.scrollTop })
@@ -941,7 +1205,10 @@ export function ChatView(props: ChatViewProps) {
         >
           {/* Reading measure, matching MessageRow's width so the transcript and
               the composer line up instead of the composer running full-bleed. */}
-          <div class="mx-auto flex w-full max-w-[720px] flex-1 flex-col gap-[22px]">
+          <div
+            class="mx-auto flex w-full max-w-[720px] flex-1 flex-col gap-[22px]"
+            ref={(el) => observeContent(el)}
+          >
             <Show
               when={thread() !== undefined && messages().length > 0}
               fallback={
@@ -984,39 +1251,22 @@ export function ChatView(props: ChatViewProps) {
                   </Button>
                 </div>
               </Show>
-              <For each={visibleTurns()}>
-                {(turn) => (
-                  /* 长历史里只有看得到的那几回合需要参与布局/绘制（motion.css 的
-                     hx-virtual-row = content-visibility:auto）：10k 条一次铺开会把首屏
-                     拖到几十秒。高度用 auto 记住上一次的大小，避免滚动时跳。 */
-                  <div class="hx-virtual-row">
-                    <Show when={turn.user}>
-                      {(user) => (
-                        <MessageRow
-                          message={user()}
-                          t={props.t}
-                          locale={props.locale}
-                          streaming={false}
-                          showMeta
-                          threadId={thread()?.id}
-                          onOpenTask={openTask}
-                          onApprove={(id) => void decideApproval(id, 'approve')}
-                          onReject={(id) => void decideApproval(id, 'reject')}
-                          onAnswer={(id, answer) => void answerClarification(id, answer)}
-                          onAuthRetried={handleAuthRetried}
-                        />
-                      )}
-                    </Show>
-                    <Show
-                      when={turn.steps.length > 0}
-                      fallback={
-                        <Show when={turn.final}>
-                          {(final) => (
+              <For each={visibleTurnKeys()}>
+                {(key) => (
+                  <Show when={turnByKey().get(key)}>
+                    {(turn) => (
+                      /* 长历史里只有看得到的那几回合需要参与布局/绘制（motion.css 的
+                         hx-virtual-row = content-visibility:auto）：10k 条一次铺开会把首屏
+                         拖到几十秒。高度用 auto 记住上一次的大小，避免滚动时跳。
+                         `data-turn` 给滚动锚点用：不贴底时更新后按它还原位置。 */
+                      <div class="hx-virtual-row" data-turn={key}>
+                        <Show when={turn().user}>
+                          {(user) => (
                             <MessageRow
-                              message={final()}
+                              message={user()}
                               t={props.t}
                               locale={props.locale}
-                              streaming={active() && lastTurnKey() === turn.key}
+                              streaming={false}
                               showMeta
                               threadId={thread()?.id}
                               onOpenTask={openTask}
@@ -1027,39 +1277,62 @@ export function ChatView(props: ChatViewProps) {
                             />
                           )}
                         </Show>
-                      }
-                    >
-                      <TurnBlock
-                        turn={turn}
-                        t={props.t}
-                        locale={props.locale}
-                        phase={
-                          /* 有审批在等 → 这个回合不是“在跑”，是“等你”：
-                             过程流随之收起，不让它把判断现场顶下去。 */
-                          lastTurnKey() === turn.key && dockApprovals().length > 0
-                            ? 'waiting'
-                            : active() && lastTurnKey() === turn.key
-                              ? 'running'
-                              : threadStatus() === 'failed'
-                                ? 'failed'
-                                : threadStatus() === 'waiting'
-                                  ? 'waiting'
-                                  : 'done'
-                        }
-                        elapsedMs={turnElapsed(turn)}
-                        streaming={active() && lastTurnKey() === turn.key}
-                        threadId={thread()?.id}
-                        task={contextTask()}
-                        files={changedFiles()}
-                        onOpenTask={openTask}
-                        onOpenFile={openFile}
-                        onApprove={(id) => void decideApproval(id, 'approve')}
-                        onReject={(id) => void decideApproval(id, 'reject')}
-                        onAnswer={(id, answer) => void answerClarification(id, answer)}
-                        onAuthRetried={handleAuthRetried}
-                      />
-                    </Show>
-                  </div>
+                        <Show
+                          when={turn().steps.length > 0}
+                          fallback={
+                            <Show when={turn().final}>
+                              {(final) => (
+                                <MessageRow
+                                  message={final()}
+                                  t={props.t}
+                                  locale={props.locale}
+                                  streaming={active() && lastTurnKey() === turn().key}
+                                  showMeta
+                                  threadId={thread()?.id}
+                                  onOpenTask={openTask}
+                                  onApprove={(id) => void decideApproval(id, 'approve')}
+                                  onReject={(id) => void decideApproval(id, 'reject')}
+                                  onAnswer={(id, answer) => void answerClarification(id, answer)}
+                                  onAuthRetried={handleAuthRetried}
+                                />
+                              )}
+                            </Show>
+                          }
+                        >
+                          <TurnBlock
+                            turn={turn()}
+                            t={props.t}
+                            locale={props.locale}
+                            phase={
+                              /* 阶段只决定 dock / 收尾区怎么显示；过程区的展开与否由用户控制（默认折叠）。 */
+                              lastTurnKey() === turn().key && dockApprovals().length > 0
+                                ? 'waiting'
+                                : active() && lastTurnKey() === turn().key
+                                  ? 'running'
+                                  : threadStatus() === 'failed'
+                                    ? 'failed'
+                                    : threadStatus() === 'waiting'
+                                      ? 'waiting'
+                                      : 'done'
+                            }
+                            elapsedMs={turnElapsed(turn())}
+                            streaming={active() && lastTurnKey() === turn().key}
+                            processOpen={processIsOpen(turn())}
+                            onToggleProcess={() => toggleProcess(turn())}
+                            threadId={thread()?.id}
+                            task={contextTask()}
+                            files={changedFiles()}
+                            onOpenTask={openTask}
+                            onOpenFile={openFile}
+                            onApprove={(id) => void decideApproval(id, 'approve')}
+                            onReject={(id) => void decideApproval(id, 'reject')}
+                            onAnswer={(id, answer) => void answerClarification(id, answer)}
+                            onAuthRetried={handleAuthRetried}
+                          />
+                        </Show>
+                      </div>
+                    )}
+                  </Show>
                 )}
               </For>
               <Show when={active() && (turns().at(-1)?.steps.length ?? 0) === 0}>
@@ -1192,25 +1465,49 @@ export function ChatView(props: ChatViewProps) {
                     <option value="full">{props.t('permissionFull')}</option>
                   </select>
                 </label>
-                {/* 限制可用 Agent：只给一个漏斗图标（§12.6），点开是另一层弹框。
-                    非默认时带一个小圆点，否则没人记得自己改过。 */}
-                <button
-                  type="button"
-                  class="relative inline-flex size-6 items-center justify-center rounded-control text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:opacity-45"
-                  title={props.t('runSettings')}
-                  aria-label={props.t('runSettings')}
-                  disabled={thread() === undefined}
-                  onClick={() => setRunSettingsOpen(true)}
-                >
-                  <Icon name="funnel" size={12} />
-                  <Show when={runSettingsDirty()}>
-                    <span
-                      class="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-ink-2"
-                      aria-hidden="true"
-                      title={props.t('runSettingsCustom')}
+                {/* 本次会话能派给谁（ADR 0038）。没选时是漏斗；选了就把 Agent 徽标叠起来。
+                    空选择 = 全部可用，所以不选也是“正常状态”，不再画小圆点提醒改过。 */}
+                <div class="relative">
+                  <button
+                    type="button"
+                    class={`relative inline-flex h-6 items-center gap-1 rounded-control px-1 transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:opacity-45 ${
+                      scopedAgents().length > 0 ? 'text-ink-2' : 'text-ink-3 hover:text-ink'
+                    }`}
+                    title={props.t('agentScope')}
+                    aria-label={props.t('agentScope')}
+                    aria-haspopup="dialog"
+                    aria-expanded={agentPickerOpen() ? 'true' : 'false'}
+                    disabled={thread() === undefined}
+                    onClick={() => setAgentPickerOpen((open) => !open)}
+                  >
+                    <Show
+                      when={scopedAgents().length > 0}
+                      fallback={<Icon name="funnel" size={12} />}
+                    >
+                      {/* 最多叠 3 个，再多的给一个 +N。叠得不能太狠：每个字母都要看得清。 */}
+                      <span class="flex -space-x-1">
+                        <For each={scopedAgents().slice(0, 3)}>
+                          {(name) => <AgentAvatar name={name} size={18} stacked />}
+                        </For>
+                      </span>
+                      <Show when={scopedAgents().length > 3}>
+                        <span class="text-badge tabular-nums text-ink-3">
+                          +{scopedAgents().length - 3}
+                        </span>
+                      </Show>
+                    </Show>
+                  </button>
+                  <Show when={agentPickerOpen()}>
+                    <AgentPicker
+                      agents={props.agents}
+                      selected={scopedAgents()}
+                      t={props.t}
+                      onToggle={toggleScopedAgent}
+                      onClear={() => saveAgentScope([])}
+                      onClose={() => setAgentPickerOpen(false)}
                     />
                   </Show>
-                </button>
+                </div>
                 <span class="flex-1" />
                 <span class="hidden items-center gap-[5px] text-badge text-ink-3 min-[560px]:inline-flex">
                   <kbd class="rounded border border-line px-1 text-[10px] leading-4">⏎</kbd>
@@ -1248,15 +1545,6 @@ export function ChatView(props: ChatViewProps) {
             </div>
           </div>
         </form>
-
-        <RunSettingsDialog
-          open={runSettingsOpen()}
-          onClose={() => setRunSettingsOpen(false)}
-          settings={thread()?.runSettings ?? DEFAULT_RUN_SETTINGS}
-          agents={props.agents}
-          t={props.t}
-          onSave={saveRunSettings}
-        />
       </section>
     </div>
   )
@@ -1279,6 +1567,9 @@ function TurnBlock(props: {
   phase: 'running' | 'failed' | 'waiting' | 'done'
   elapsedMs: number
   streaming: boolean
+  /** 过程区展开状态由调用方保存（回合块会被重建，不能放在组件内）。 */
+  processOpen: boolean
+  onToggleProcess: () => void
   threadId?: string
   task?: TaskRow
   files: string[]
@@ -1289,13 +1580,8 @@ function TurnBlock(props: {
   onAnswer: (id: string, answer: string) => void
   onAuthRetried: (result: { thread: ChatThread; messages: ChatMessage[] }) => void
 }) {
-  /* 状态字样只在 dock；过程头只说“这一段是什么”。
-     但授权/澄清是判断现场，不能被折叠藏住（v7 决定 O）。 */
-  const open = (): boolean =>
-    props.phase === 'running' ||
-    props.phase === 'failed' ||
-    props.turn.steps.some((step) => step.kind === 'auth' || step.kind === 'clarification')
-
+  /* 展开状态是受控的：默认折叠，用户改过就保持（见 ChatView 的 processIsOpen）。
+     授权/澄清那类回合由调用方默认展开，不让判断现场被折叠藏住。 */
   return (
     <article class="flex flex-col">
       <ProcessTrace
@@ -1303,7 +1589,8 @@ function TurnBlock(props: {
         meta={`${props.turn.steps.length} ${props.t('chatSteps')} · ${props.t('chatTurnElapsed', {
           duration: formatDuration(props.elapsedMs, props.t),
         })}`}
-        open={open()}
+        open={props.processOpen}
+        onToggle={() => props.onToggleProcess()}
       >
         <ol class="flex list-none flex-col gap-1.5 p-0">
           <For each={props.turn.steps}>

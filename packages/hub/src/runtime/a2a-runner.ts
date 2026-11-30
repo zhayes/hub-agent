@@ -96,7 +96,7 @@ export function createInboundTaskRunner(deps: InboundRunnerDeps): InboundTaskRun
               }
             : {
                 state: 'failed' as const,
-                error: failureOf(result),
+                error: failureOf({ ...result, verdict: result.verdict ?? 'not_run' }),
               }
         } finally {
           /* worktree 保留供审计；只释放租约、回收 git host。 */

@@ -1,16 +1,20 @@
 import { useLocation, useNavigate } from '@solidjs/router'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { Button } from '../components/ui/Button'
 import { Dialog } from '../components/ui/Dialog'
-import { Icon } from '../components/ui/Icon'
+import { Icon, type IconName } from '../components/ui/Icon'
 import { toast } from '../components/ui/Toaster'
 import { draft } from '../features/chat/draft'
-import { forgetThread, rememberWorkspace } from '../features/chat/store'
+import {
+  forgetThread,
+  readFoldedWorkspaces,
+  rememberWorkspace,
+  writeFoldedWorkspaces,
+} from '../features/chat/store'
 import { type ChatThreadSummary, chatApi } from '../shared/api'
 import { deriveAttention } from '../shared/attention'
 import { relativeTime } from '../shared/format'
 import type { Locale, Translator } from '../shared/i18n'
-import { settings } from './settings'
 import { RAIL_WIDTH, SIDEBAR_WIDTH, shell } from './shell'
 import { useApp } from './store'
 
@@ -59,6 +63,8 @@ export function Sidebar(props: SidebarProps) {
   const [renameDraft, setRenameDraft] = createSignal('')
   const [deleting, setDeleting] = createSignal<ChatThreadSummary>()
   const [picking, setPicking] = createSignal(false)
+  /* 折叠的工作区（按完整路径）。持久化：切页面/刷新后仍然是用户上次的样子。 */
+  const [folded, setFolded] = createSignal<readonly string[]>(readFoldedWorkspaces())
   let searchEl: HTMLInputElement | undefined
 
   const currentId = (): string | undefined => {
@@ -68,6 +74,9 @@ export function Sidebar(props: SidebarProps) {
 
   const isAgents = (): boolean =>
     location.pathname.startsWith('/agents') || location.pathname.startsWith('/registry')
+
+  /* 设置是独立页面：脚注齿轮变成普通导航，active 态跟着路由走。 */
+  const isSettings = (): boolean => location.pathname.startsWith('/settings')
 
   const go = (href: string): void => {
     navigate(href)
@@ -113,6 +122,61 @@ export function Sidebar(props: SidebarProps) {
 
   const needsYou = (item: ChatThreadSummary): boolean =>
     waitingStatus(item) || (item.taskId !== undefined && attentionTaskIds().has(item.taskId))
+
+  /* 当前会话所在的工作区：切到被折叠的组里时，它要自己展开（否则“跳到会话”后看不到那一行）。 */
+  const currentGroupPath = (): string | undefined => {
+    const id = currentId()
+    if (id === undefined) return undefined
+    const item = visible().find((entry) => entry.id === id)
+    return item === undefined ? undefined : (item.worktree ?? '')
+  }
+
+  /**
+   * 折叠状态。搜索时不认它：过滤结果要一次看全，否则“搜到了却看不到”。
+   * 当前会话所在的组**不**特殊对待：点它就得能折，折叠期间它的状态照样写在组头图标上。
+   */
+  const isFolded = (path: string): boolean => query().trim() === '' && folded().includes(path)
+
+  /* 进入一个折叠组里的会话（深链、侧栏搜索、任务页跳回）时，把那个组展开。 */
+  createEffect(
+    () => currentGroupPath(),
+    (path) => {
+      if (path === undefined || !folded().includes(path)) return
+      const next = folded().filter((item) => item !== path)
+      setFolded(next)
+      writeFoldedWorkspaces(next)
+    },
+  )
+
+  const toggleGroup = (path: string): void => {
+    const next = isFolded(path) ? folded().filter((item) => item !== path) : [...folded(), path]
+    setFolded(next)
+    writeFoldedWorkspaces(next)
+  }
+
+  /*
+   * 组图标反映**状态**，不只是开合：有事等你 > 在跑 > 收起/展开的静态图标。
+   * 收起时行都藏起来了，图标是唯一还能说明“这个目录里有活”的地方。
+   */
+  const groupState = (group: { items: ChatThreadSummary[] }): 'attention' | 'running' | 'idle' => {
+    if (group.items.some(needsYou)) return 'attention'
+    if (group.items.some((item) => item.status === 'active')) return 'running'
+    return 'idle'
+  }
+
+  const groupIcon = (group: { path: string; items: ChatThreadSummary[] }): IconName => {
+    const state = groupState(group)
+    if (state === 'attention') return 'folderDot'
+    if (state === 'running') return 'folderSync'
+    return isFolded(group.path) ? 'folder' : 'folderOpen'
+  }
+
+  const groupTone = (group: { items: ChatThreadSummary[] }): string => {
+    const state = groupState(group)
+    if (state === 'attention') return 'text-accent'
+    if (state === 'running') return 'text-ink-2'
+    return 'text-ink-3'
+  }
 
   /**
    * 新建工作区：系统目录框先选目录，再把请求交给对话页（见 features/chat/draft.ts）。
@@ -380,14 +444,35 @@ export function Sidebar(props: SidebarProps) {
             {(group, index) => (
               <>
                 <div
-                  class={`group/ws flex h-[22px] items-center gap-1.5 px-2 text-badge font-semibold text-ink-3 ${
+                  class={`group/ws flex h-[22px] items-center gap-1.5 px-2 ${
                     index() === 0 ? 'mt-1' : 'mt-3'
                   }`}
                 >
-                  <Icon name="folder" size={12} class="shrink-0 text-ink-3" />
-                  <span class="min-w-0 truncate" title={group.path === '' ? undefined : group.path}>
-                    {group.path === '' ? props.t('noWorkspaceLabel') : folderName(group.path)}
-                  </span>
+                  {/* 组头就是折叠开关：图标按状态变（等你 / 在跑 / 收起 / 展开）。 */}
+                  <button
+                    type="button"
+                    class="flex h-[22px] min-w-0 flex-1 items-center gap-1.5 rounded-control text-left transition-colors hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                    aria-expanded={isFolded(group.path) ? 'false' : 'true'}
+                    onClick={() => toggleGroup(group.path)}
+                  >
+                    <Icon
+                      name={groupIcon(group)}
+                      size={12}
+                      class={`shrink-0 ${groupTone(group)}`}
+                    />
+                    <span
+                      class="min-w-0 truncate text-badge font-semibold text-ink-3"
+                      title={group.path === '' ? undefined : group.path}
+                    >
+                      {group.path === '' ? props.t('noWorkspaceLabel') : folderName(group.path)}
+                    </span>
+                    {/* 收起时给个数量：知道里面有几条，才决定要不要展开。 */}
+                    <Show when={isFolded(group.path)}>
+                      <span class="shrink-0 text-badge font-medium text-ink-3 tabular-nums">
+                        {group.items.length}
+                      </span>
+                    </Show>
+                  </button>
                   {/* 组内新对话：直接用这个工作区，不再弹目录框。没有工作区的组不给入口。 */}
                   <Show when={group.path !== ''}>
                     <button
@@ -401,110 +486,129 @@ export function Sidebar(props: SidebarProps) {
                     </button>
                   </Show>
                 </div>
-                <For each={group.items}>
-                  {(item) => (
-                    <div
-                      class={`group relative rounded-control ${
-                        currentId() === item.id ? 'bg-active' : 'hover:bg-hover'
-                      }`}
-                    >
-                      <Show
-                        when={renamingId() === item.id}
-                        fallback={
+                <Show when={!isFolded(group.path)}>
+                  <For each={group.items}>
+                    {(item) => (
+                      <div
+                        class={`group relative rounded-control ${
+                          currentId() === item.id ? 'bg-active' : 'hover:bg-hover'
+                        }`}
+                      >
+                        <Show
+                          when={renamingId() === item.id}
+                          fallback={
+                            <button
+                              type="button"
+                              class="relative flex h-[28px] w-full min-w-0 items-center gap-2 rounded-control pr-2 pl-[26px] text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                              onClick={() => go(`/chat/${item.id}`)}
+                              aria-current={currentId() === item.id ? 'page' : undefined}
+                              title={item.title}
+                            >
+                              <Show when={needsYou(item)}>
+                                <span
+                                  class="absolute top-1/2 left-[11px] size-[6px] -translate-y-1/2 rounded-full bg-accent"
+                                  aria-hidden="true"
+                                />
+                                <span class="visually-hidden">
+                                  {props.t('threadNeedYou', { count: 1 })}
+                                </span>
+                              </Show>
+                              <span
+                                class={`min-w-0 flex-1 truncate text-meta ${
+                                  currentId() === item.id
+                                    ? 'font-semibold text-ink'
+                                    : 'font-medium text-ink-2'
+                                }`}
+                              >
+                                {item.title}
+                              </span>
+                              <Show
+                                when={item.status === 'active'}
+                                fallback={
+                                  <span
+                                    class={`shrink-0 text-badge tabular-nums group-hover:opacity-0 ${
+                                      currentId() === item.id ? 'text-ink-2' : 'text-ink-3'
+                                    }`}
+                                  >
+                                    {relativeTime(props.locale, item.updatedAt)}
+                                  </span>
+                                }
+                              >
+                                {/* 跑着的会话给一个转圈，和已完成的“多久之前”区分开。 */}
+                                <span
+                                  class="grid size-4 shrink-0 place-items-center group-hover:opacity-0"
+                                  title={props.t('chatTurnRunning')}
+                                >
+                                  <span
+                                    class="size-[10px] animate-spin rounded-full border-[1.5px] border-line-strong border-t-ink-3"
+                                    aria-hidden="true"
+                                  />
+                                  <span class="visually-hidden">{props.t('chatTurnRunning')}</span>
+                                </span>
+                              </Show>
+                            </button>
+                          }
+                        >
+                          <div class="px-2 py-1.5">
+                            <input
+                              class="h-7 w-full rounded-control bg-field px-2 text-meta text-ink ring-1 ring-field-ring focus-visible:outline-2 focus-visible:outline-ring"
+                              value={renameDraft()}
+                              aria-label={props.t('rename')}
+                              ref={(element) =>
+                                queueMicrotask(() => {
+                                  element.focus()
+                                  element.select()
+                                })
+                              }
+                              onInput={(event) => setRenameDraft(event.currentTarget.value)}
+                              onBlur={() => void commitRename(item.id)}
+                              onKeyDown={(event) => {
+                                if (event.key === 'Enter') {
+                                  event.preventDefault()
+                                  void commitRename(item.id)
+                                } else if (event.key === 'Escape') {
+                                  event.preventDefault()
+                                  setRenamingId(undefined)
+                                }
+                              }}
+                            />
+                          </div>
+                        </Show>
+
+                        <Show when={renamingId() !== item.id}>
                           <button
                             type="button"
-                            class="relative flex h-[28px] w-full min-w-0 items-center gap-2 rounded-control pr-2 pl-[26px] text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-                            onClick={() => go(`/chat/${item.id}`)}
-                            aria-current={currentId() === item.id ? 'page' : undefined}
-                            title={item.title}
-                          >
-                            <Show when={needsYou(item)}>
-                              <span
-                                class="absolute top-1/2 left-[11px] size-[6px] -translate-y-1/2 rounded-full bg-accent"
-                                aria-hidden="true"
-                              />
-                              <span class="visually-hidden">
-                                {props.t('threadNeedYou', { count: 1 })}
-                              </span>
-                            </Show>
-                            <span
-                              class={`min-w-0 flex-1 truncate text-meta ${
-                                currentId() === item.id
-                                  ? 'font-semibold text-ink'
-                                  : 'font-medium text-ink-2'
-                              }`}
-                            >
-                              {item.title}
-                            </span>
-                            <span
-                              class={`shrink-0 text-badge tabular-nums group-hover:opacity-0 ${
-                                currentId() === item.id ? 'text-ink-2' : 'text-ink-3'
-                              }`}
-                            >
-                              {relativeTime(props.locale, item.updatedAt)}
-                            </span>
-                          </button>
-                        }
-                      >
-                        <div class="px-2 py-1.5">
-                          <input
-                            class="h-7 w-full rounded-control bg-field px-2 text-meta text-ink ring-1 ring-field-ring focus-visible:outline-2 focus-visible:outline-ring"
-                            value={renameDraft()}
-                            aria-label={props.t('rename')}
-                            ref={(element) =>
-                              queueMicrotask(() => {
-                                element.focus()
-                                element.select()
-                              })
-                            }
-                            onInput={(event) => setRenameDraft(event.currentTarget.value)}
-                            onBlur={() => void commitRename(item.id)}
-                            onKeyDown={(event) => {
-                              if (event.key === 'Enter') {
-                                event.preventDefault()
-                                void commitRename(item.id)
-                              } else if (event.key === 'Escape') {
-                                event.preventDefault()
-                                setRenamingId(undefined)
+                            class={`absolute top-1/2 right-1 grid size-6 -translate-y-1/2 place-items-center rounded-control text-ink-3 transition-opacity hover:bg-subtle hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring ${
+                              menuFor() === item.id
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+                            }`}
+                            aria-label={props.t('threadActions')}
+                            title={props.t('threadActions')}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              if (menuFor() === item.id) {
+                                setMenuFor(undefined)
+                                return
                               }
+                              const rect = event.currentTarget.getBoundingClientRect()
+                              const width = 128
+                              const height = 108
+                              const top =
+                                rect.bottom + 4 + height > window.innerHeight
+                                  ? Math.max(8, rect.top - height - 4)
+                                  : rect.bottom + 4
+                              setMenuPos({ left: Math.max(8, rect.right - width), top })
+                              setMenuFor(item.id)
                             }}
-                          />
-                        </div>
-                      </Show>
-
-                      <Show when={renamingId() !== item.id}>
-                        <button
-                          type="button"
-                          class={`absolute top-1/2 right-1 grid size-6 -translate-y-1/2 place-items-center rounded-control text-ink-3 transition-opacity hover:bg-subtle hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring ${
-                            menuFor() === item.id
-                              ? 'opacity-100'
-                              : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
-                          }`}
-                          aria-label={props.t('threadActions')}
-                          title={props.t('threadActions')}
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            if (menuFor() === item.id) {
-                              setMenuFor(undefined)
-                              return
-                            }
-                            const rect = event.currentTarget.getBoundingClientRect()
-                            const width = 128
-                            const height = 108
-                            const top =
-                              rect.bottom + 4 + height > window.innerHeight
-                                ? Math.max(8, rect.top - height - 4)
-                                : rect.bottom + 4
-                            setMenuPos({ left: Math.max(8, rect.right - width), top })
-                            setMenuFor(item.id)
-                          }}
-                        >
-                          <Icon name="more" size={14} />
-                        </button>
-                      </Show>
-                    </div>
-                  )}
-                </For>
+                          >
+                            <Icon name="more" size={14} />
+                          </button>
+                        </Show>
+                      </div>
+                    )}
+                  </For>
+                </Show>
               </>
             )}
           </For>
@@ -526,15 +630,14 @@ export function Sidebar(props: SidebarProps) {
         <button
           type="button"
           class={`grid size-[32px] place-items-center rounded-control transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
-            settings.open() ? 'bg-active text-ink' : 'text-ink-3 hover:bg-hover hover:text-ink'
+            isSettings() ? 'bg-active text-ink' : 'text-ink-3 hover:bg-hover hover:text-ink'
           }`}
           aria-label={props.t('navSettings')}
-          aria-haspopup="dialog"
-          aria-expanded={settings.open() ? 'true' : 'false'}
+          aria-current={isSettings() ? 'page' : undefined}
           title={props.t('navSettings')}
           onClick={() => {
             props.onNavigate?.()
-            settings.show()
+            navigate('/settings')
           }}
         >
           <Icon name="settings" size={15} />

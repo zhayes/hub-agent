@@ -25,40 +25,26 @@ export function isDeliveryMode(value: unknown): value is DeliveryMode {
 }
 
 /**
- * 会话级运行设置：控制台接管 CLI 独有能力的载体（ADR 0029 §2.4）。
+ * 会话级运行设置：控制台接管 CLI 独有能力的载体（ADR 0029 §2.4 / ADR 0038）。
  *
- * 只放**用户与项目策略**，不放任务语义：审批、验收判定、交付执行仍归 Runtime。
+ * 2026-12-01 起只留**派单范围**：验收命令已删除（ADR 0038）。
+ * 执行完成 = Agent 自己收尾（`stopReason === 'end_turn'`）+ 采集到证据；
+ * 「什么算做完了」由项目自己的约束文档（AGENTS.md / package.json / CI）和
+ * 人（或另派一个复核 Agent）回答，不由 HubAgent 内置判定器代为回答。
  *
  * 没有预算字段：成本/用量在运行时没有计量源，给一个无法执行的旋钮比没有更糟
  * （ADR 0031）。回合超时与动作上限是内部护栏，不是可配置项。
- *
- * 交付方式是**显式动作**（任务页的「导出补丁」）而不是会话设置：
- * PRD §6.12.4 的第一优先级就是“用户单次显式指定”。
  */
 export interface ChatRunSettings {
-  /** 验收命令：退出码 0 为通过。空数组 = 只有默认的 diffScope 检查。 */
-  verifyCommands: string[]
   /** 允许参与本次运行的 Agent 名称；空数组 = 全部可用 Agent。 */
   agents: string[]
 }
 
 export const DEFAULT_RUN_SETTINGS: ChatRunSettings = {
-  verifyCommands: [],
   agents: [],
 }
 
-const MAX_COMMAND_LENGTH = 500
-const MAX_COMMANDS = 8
 const MAX_AGENTS = 16
-
-function readCommands(value: unknown): string[] {
-  if (!Array.isArray(value)) return []
-  const commands = value
-    .filter((item): item is string => typeof item === 'string')
-    .map((item) => item.trim())
-    .filter((item) => item !== '' && item.length <= MAX_COMMAND_LENGTH)
-  return [...new Set(commands)].slice(0, MAX_COMMANDS)
-}
 
 function readAgents(value: unknown): string[] {
   if (!Array.isArray(value)) return []
@@ -72,12 +58,13 @@ function readAgents(value: unknown): string[] {
 /**
  * 把任意来源的值规范成运行设置：坏字段退到默认值。
  * HTTP 入参与库里读出来的 JSON 走同一份规则，两边不会一个严格一个宽松。
+ *
+ * 旧数据里的 `verifyCommands` 直接忽略（ADR 0038）——不回写、不报错。
  */
 export function normalizeRunSettings(value: unknown): ChatRunSettings {
   if (value === null || typeof value !== 'object') return DEFAULT_RUN_SETTINGS
   const record = value as Record<string, unknown>
   return {
-    verifyCommands: readCommands(record['verifyCommands']),
     agents: readAgents(record['agents']),
   }
 }

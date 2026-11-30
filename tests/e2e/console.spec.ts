@@ -79,10 +79,16 @@ test('chat stream appends pushed messages without polling', async ({ page }) => 
     content: 'Pushed over the stream',
     createdAt: new Date().toISOString(),
   }
-  await page.route('**/api/v1/**', (route) => {
+  await page.route('**/api/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     if (path === '/api/v1/events/stream') return route.abort()
     if (path === '/api/v1/chat/threads/t1/stream') {
+      /*
+       * 先让首屏落地再推消息。这条用例要证明两件事：初始记录看得到、流式消息能追加。
+       * 推送一到，m2（result）就变成同一回合里的过程步（默认折叠），
+       * 所以两个断言不能并发——否则就是看谁先到。
+       */
+      await new Promise((resolve) => setTimeout(resolve, 800))
       return route.fulfill({
         status: 200,
         headers: { 'content-type': 'text/event-stream; charset=utf-8' },
@@ -187,11 +193,12 @@ test('route-based chat, tasks navigation, theme and language controls', async ({
   await expect(page).toHaveURL(/\/tasks$/)
   await expect(page.getByRole('heading', { name: 'Tasks' })).toBeVisible()
 
-  /* Theme and language live in Settings only. 设置是当前页上的弹框：URL 不变。 */
+  /* Theme and language live in Settings only. 设置是独立页面（ADR 0038）：地址栏跟着走。 */
   await expect(page.getByRole('button', { name: /^Theme:/ })).toHaveCount(0)
   await page.getByRole('button', { name: 'Settings' }).click()
-  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
-  await expect(page).toHaveURL(/\/tasks$/)
+  await expect(page).toHaveURL(/\/settings$/)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
 
   const before = await page.locator('meta[name="color-scheme"]').getAttribute('content')
   await page.getByRole('button', { name: 'Dark' }).click()
@@ -201,13 +208,13 @@ test('route-based chat, tasks navigation, theme and language controls', async ({
   await page.getByRole('button', { name: '中文' }).click()
   // The locale switch renames the controls; the shell must stay mounted and usable.
   await expect(page.getByRole('heading', { name: '设置' })).toBeVisible()
-  await expect(page.getByRole('button', { name: '通用' })).toBeVisible()
+  await expect(page.getByRole('link', { name: '通用' })).toBeVisible()
 
-  /* 切分区不改路由：弹框在当前页上就地换内容，底层页面不重挂载。 */
-  await page.getByRole('button', { name: '模型' }).click()
-  await expect(page).toHaveURL(/\/tasks$/)
-  await page.getByRole('button', { name: '通用' }).click()
-  await expect(page).toHaveURL(/\/tasks$/)
+  /* 切分区走路由：设置现在是有地址的页面，浏览器后退天然可用。 */
+  await page.getByRole('link', { name: '模型' }).click()
+  await expect(page).toHaveURL(/\/settings\/model$/)
+  await page.getByRole('link', { name: '通用' }).click()
+  await expect(page).toHaveURL(/\/settings\/general$/)
 })
 
 test('a pending approval resolves in place from the run dock', async ({ page }) => {
@@ -303,9 +310,14 @@ test('task evidence opens in the run detail pane, not in the header', async ({ p
   await expect(panel).toHaveCount(0)
 
   const chat = page.getByRole('region', { name: 'Chat' })
-  await chat.getByRole('button', { name: /Fix login redirect loop/ }).first().click()
+  await chat
+    .getByRole('button', { name: /Fix login redirect loop/ })
+    .first()
+    .click()
   await expect(panel).toBeVisible()
-  await expect(panel.getByRole('heading', { name: 'Fix login redirect loop', level: 2 })).toBeVisible()
+  await expect(
+    panel.getByRole('heading', { name: 'Fix login redirect loop', level: 2 }),
+  ).toBeVisible()
 
   /* 右栏没有关闭图标（UI-SPEC §12.4）：收起靠页头右侧那颗面板开关。 */
   await page.getByRole('button', { name: 'Task progress' }).click()
@@ -603,9 +615,9 @@ test('registry scans the built-in catalog and adopts an agent', async ({ page })
   })
 
   await page.goto('/registry')
-  /* `/registry` 只是深链别名：直接打开“Agent 接入”弹框，再 replace 回当前页（这里是 /chat）。 */
-  await expect(page).toHaveURL(/\/chat$/)
-  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
+  /* `/registry` 是一跳别名：落到设置页的接入分区，不再是弹框 + replace。 */
+  await expect(page).toHaveURL(/\/settings\/agents$/)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Connect' })).toBeVisible()
   await expect(page.getByText('DSH')).toBeVisible()

@@ -18,6 +18,9 @@ import Eye from '@lucide/solid/icons/eye'
 import EyeOff from '@lucide/solid/icons/eye-off'
 import FileCode from '@lucide/solid/icons/file-code'
 import Folder from '@lucide/solid/icons/folder'
+import FolderDot from '@lucide/solid/icons/folder-dot'
+import FolderOpen from '@lucide/solid/icons/folder-open'
+import FolderSync from '@lucide/solid/icons/folder-sync'
 import Funnel from '@lucide/solid/icons/funnel'
 import Globe from '@lucide/solid/icons/globe'
 import KeyRound from '@lucide/solid/icons/key-round'
@@ -73,6 +76,9 @@ export type IconName =
   | 'eyeOff'
   | 'file'
   | 'folder'
+  | 'folderDot'
+  | 'folderOpen'
+  | 'folderSync'
   | 'funnel'
   | 'globe'
   | 'key'
@@ -117,6 +123,9 @@ const icons: Record<IconName, LucideIcon> = {
   eyeOff: EyeOff,
   file: FileCode,
   folder: Folder,
+  folderDot: FolderDot,
+  folderOpen: FolderOpen,
+  folderSync: FolderSync,
   funnel: Funnel,
   globe: Globe,
   key: KeyRound,
