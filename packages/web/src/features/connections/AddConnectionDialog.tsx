@@ -3,6 +3,7 @@ import { useApp } from '../../app/store'
 import { Button } from '../../components/ui/Button'
 import { Dialog } from '../../components/ui/Dialog'
 import { Field } from '../../components/ui/Field'
+import { SelectInput } from '../../components/ui/SelectInput'
 import { TextInput } from '../../components/ui/TextInput'
 import { type A2aProbeResult, a2aApi } from '../../shared/api'
 
@@ -25,6 +26,8 @@ export function AddConnectionDialog(props: AddConnectionDialogProps) {
   const [trusted, setTrusted] = createSignal(false)
   const [token, setToken] = createSignal('')
   const [name, setName] = createSignal('')
+  /** 出站工作区模式：直建时就能选，不用建完再进去改一次（ADR 0040）。 */
+  const [workspaceMode, setWorkspaceMode] = createSignal<'repo' | 'snapshot'>('repo')
   const [adding, setAdding] = createSignal(false)
   const [error, setError] = createSignal('')
 
@@ -54,6 +57,7 @@ export function AddConnectionDialog(props: AddConnectionDialogProps) {
       await a2aApi.addRemote({
         address: address(),
         token: token(),
+        workspaceMode: workspaceMode(),
         ...(name().trim() === '' ? {} : { displayName: name().trim() }),
         ...(result.tls !== undefined && !result.tls.systemTrusted
           ? { fingerprint: result.tls.fingerprint }
@@ -164,6 +168,22 @@ export function AddConnectionDialog(props: AddConnectionDialogProps) {
               value={name()}
               onInput={setName}
               placeholder={probe()?.card?.name ?? ''}
+            />
+          )}
+        </Field>
+        <Field
+          label={app.t('connectionsWorkspaceMode')}
+          hint={app.t('connectionsOutboundWorkspaceHint')}
+        >
+          {(control) => (
+            <SelectInput
+              id={control.id}
+              value={workspaceMode()}
+              onChange={(value) => setWorkspaceMode(value === 'snapshot' ? 'snapshot' : 'repo')}
+              options={[
+                { value: 'repo', label: app.t('connectionsWorkspaceModeRepo') },
+                { value: 'snapshot', label: app.t('connectionsWorkspaceModeSnapshot') },
+              ]}
             />
           )}
         </Field>

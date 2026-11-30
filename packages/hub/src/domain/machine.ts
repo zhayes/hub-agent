@@ -362,6 +362,9 @@ export function applyEvent(state: DomainState, event: DomainEvent): ApplyOutcome
               ? { startedAt: event.at }
               : {}),
             ...(isTerminalStatus(EXECUTION_TRANSITIONS, event.to) ? { finishedAt: event.at } : {}),
+            ...(event.failureCategory === undefined
+              ? {}
+              : { failureCategory: event.failureCategory }),
           },
         },
       })

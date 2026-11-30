@@ -3,7 +3,7 @@ import type { RemoteAgentClient } from '../adapters/a2a/client'
 import { connectRemoteAgent } from '../adapters/a2a/client'
 import { isTaskNotFound } from '../adapters/a2a/errors'
 import { fromTaskState } from '../adapters/a2a/mapping'
-import type { WorkspaceEvidence } from '../domain/entities'
+import type { FailureCategory, WorkspaceEvidence, WorkspaceFailureCode } from '../domain/entities'
 import { isTerminalRemoteState, type RemoteObservedState } from '../domain/status'
 import type { Db } from '../storage/db'
 import { enqueueDecisionPoint } from './decision-queue'
@@ -14,6 +14,7 @@ import {
   ensureRemoteExecution,
   type RemoteSettlementArtifact,
   type RemoteVerifyResult,
+  remoteFailureCategory,
   settleRemoteExecution,
 } from './remote-execution'
 import {
@@ -98,12 +99,21 @@ export async function reconcileRemoteTasks(
       try {
         options.db.transaction(() => {
           closeRemoteTask(options.db, { id: ref.id, observedState: 'unknown', now })
-          settleRemoteExecution(options.db, { ref, observed: 'unknown', now })
+          settleRemoteExecution(options.db, {
+            ref,
+            observed: 'unknown',
+            now,
+            failure: { code: 'timeout', detail: '远端任务超过截止时间仍未给出终态' },
+          })
           enqueueDecisionPoint(options.db, {
             goalId: ref.goalId,
             reason: 'remote_timeout',
             dedupeKey: `remote:${ref.id}:timeout`,
-            payload: refPayload(ref, 'unknown'),
+            payload: refPayload(ref, 'unknown', {
+              code: 'timeout',
+              category: 'protocol',
+              detail: '远端任务超过截止时间仍未给出终态',
+            }),
           })
         })()
         report.timedOut.push(ref.id)
@@ -138,12 +148,21 @@ export async function reconcileRemoteTasks(
         /* 远端已没有这个任务：关单并交人工，不重发（PRD §7.6.3）。 */
         options.db.transaction(() => {
           closeRemoteTask(options.db, { id: ref.id, observedState: 'unknown', now })
-          settleRemoteExecution(options.db, { ref, observed: 'unknown', now })
+          settleRemoteExecution(options.db, {
+            ref,
+            observed: 'unknown',
+            now,
+            failure: { code: 'remote_failed', detail: '远端已没有这个任务（可能被清理或重启）' },
+          })
           enqueueDecisionPoint(options.db, {
             goalId: ref.goalId,
             reason: 'remote_task_lost',
             dedupeKey: `remote:${ref.id}:lost`,
-            payload: refPayload(ref, 'unknown'),
+            payload: refPayload(ref, 'unknown', {
+              code: 'remote_failed',
+              category: 'protocol',
+              detail: '远端已没有这个任务（可能被清理或重启）',
+            }),
           })
         })()
         report.closed.push(ref.id)
@@ -180,6 +199,9 @@ export async function reconcileRemoteTasks(
           })
         }
 
+        /* 失败终态要把远端原文带回来：B 把拒绝/环境失败的原因写在 `status.message` 里。 */
+        const failure = failureOfTerminal(observed, precomputed, messageTextOf(task))
+
         options.db.transaction(() => {
           settleRemoteExecution(options.db, {
             ref,
@@ -187,13 +209,21 @@ export async function reconcileRemoteTasks(
             artifacts,
             now,
             ...(precomputed === undefined ? {} : { verify: () => precomputed }),
+            ...(failure === undefined
+              ? {}
+              : {
+                  failure: {
+                    ...(failure.code === undefined ? {} : { code: failure.code }),
+                    ...(failure.detail === undefined ? {} : { detail: failure.detail }),
+                  },
+                }),
           })
           closeRemoteTask(options.db, { id: ref.id, now })
           enqueueDecisionPoint(options.db, {
             goalId: ref.goalId,
             reason: 'remote_task_terminal',
             dedupeKey: `remote:${ref.id}:terminal`,
-            payload: refPayload(ref, observed),
+            payload: refPayload(ref, observed, failure),
           })
         })()
         report.terminal.push(ref.id)
@@ -358,14 +388,67 @@ function numberField(value: Record<string, unknown>, key: string): number | unde
   return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined
 }
 
-function refPayload(ref: RemoteTaskRef, observedState: string): Record<string, unknown> {
+function refPayload(
+  ref: RemoteTaskRef,
+  observedState: string,
+  failure?: { code?: WorkspaceFailureCode; category?: FailureCategory; detail?: string },
+): Record<string, unknown> {
   return {
     remoteTaskId: ref.remoteTaskId,
     peerId: ref.peerId,
     contextId: ref.contextId,
     observedState,
     ...(ref.localExecutionId === undefined ? {} : { localExecutionId: ref.localExecutionId }),
+    ...(failure?.code === undefined ? {} : { failureCode: failure.code }),
+    ...(failure?.category === undefined ? {} : { failureCategory: failure.category }),
+    ...(failure?.detail === undefined ? {} : { failureDetail: failure.detail }),
   }
+}
+
+/**
+ * 终态失败的原因码：让 Brain/人在决策点上直接看到“为什么”。
+ *
+ * - 远端 `failed` / `rejected` / `unknown` → `remote_failed` + 对应五值粗分类；
+ * - `completed` 但本地验收未通过 → 用验收器给的 `failureCode`（如 `apply_conflict`），
+ *   并归为 `verification`（这是本地判定，不是远端执行失败）。
+ */
+function failureOfTerminal(
+  observed: RemoteObservedState,
+  verify: RemoteVerifyResult | undefined,
+  remoteText: string | undefined,
+): { code?: WorkspaceFailureCode; category?: FailureCategory; detail?: string } | undefined {
+  if (observed === 'completed') {
+    if (verify === undefined || verify.verdict === 'pass') return undefined
+    return {
+      ...(verify.failureCode === undefined ? {} : { code: verify.failureCode }),
+      ...(verify.detail === undefined ? {} : { detail: verify.detail }),
+      category: verify.verdict === 'fail' ? 'verification' : undefined,
+    }
+  }
+  if (observed === 'failed' || observed === 'rejected' || observed === 'unknown') {
+    return {
+      code: 'remote_failed',
+      category: remoteFailureCategory(observed),
+      ...(remoteText === undefined ? {} : { detail: remoteText }),
+    }
+  }
+  return undefined
+}
+
+/** 取远端 `status.message` 的纯文本（B 把失败原因写在这里）；截断防脏。 */
+function messageTextOf(task: { status?: { message?: unknown } }): string | undefined {
+  const message = task.status?.message as { parts?: readonly unknown[] } | undefined
+  const parts = Array.isArray(message?.parts) ? message.parts : []
+  const texts: string[] = []
+  for (const part of parts) {
+    const content = (part as { content?: { $case?: string; value?: unknown } } | null)?.content
+    if (content?.$case === 'text' && typeof content.value === 'string') {
+      const value = content.value.trim()
+      if (value !== '') texts.push(value)
+    }
+  }
+  const text = texts.join('\n')
+  return text === '' ? undefined : text.slice(0, 500)
 }
 
 function messageOf(error: unknown): string {

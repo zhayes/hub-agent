@@ -73,6 +73,8 @@ export interface AddRemoteInput {
   displayName?: string
   address: string
   token: string
+  /** 出站工作区模式（ADR 0040）：新增时就能选，不用先建再改。缺省 `repo`。 */
+  workspaceMode?: 'repo' | 'snapshot'
   /**
    * 用户核对并确认的证书指纹。只在证书不受系统信任时**必须**提供；
    * 服务端会重探一次比对，不一致返回 `A2A_CERT_CHANGED`。
@@ -300,6 +302,7 @@ export async function addRemote(
       : { trustPem: probe.tls.chainPem }),
     certFingerprint: fingerprint,
     source: 'ui',
+    ...(input.workspaceMode === undefined ? {} : { workspaceMode: input.workspaceMode }),
     ...(probe.card === undefined
       ? {}
       : { cardJson: JSON.stringify({ name: probe.card.name, version: probe.card.version }) }),

@@ -68,6 +68,14 @@ const detail = {
       attempt: 1,
       agentId: 'agent1',
       failureCategory: 'verification',
+      /* 跨机尝试：失败原因必须直接显示在详情里，而不是只有一个裸 failed。 */
+      evidence: {
+        workspace: {
+          files: 12,
+          failureCode: 'apply_conflict',
+          failureDetail: 'apply_conflict: base HEAD moved',
+        },
+      },
     },
     {
       id: 'exe2',
@@ -166,6 +174,8 @@ test('task detail keeps the verdict next to its evidence and approves in place',
   await expect(panel.getByText('+2', { exact: true })).toBeVisible()
   await expect(panel.getByText('pnpm test:unit', { exact: true }).first()).toBeVisible()
   await expect(panel.getByText('artifacts/test.log', { exact: true })).toBeVisible()
+  /* 跨机失败的原始原因来自 Runtime 证据，不靠 Agent 自述。 */
+  await expect(panel.getByText('apply_conflict: base HEAD moved', { exact: true })).toBeVisible()
   /* 来源对话是双向可达的那一半（§4.3）。 */
   await expect(panel.getByRole('link', { name: /From conversation/ })).toBeVisible()
 

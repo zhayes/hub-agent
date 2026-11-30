@@ -81,6 +81,9 @@ export function mountA2aRoutes(app: Hono, deps: A2aHttpDeps): void {
           token: typeof body['token'] === 'string' ? body['token'] : '',
           ...(typeof body['displayName'] === 'string' ? { displayName: body['displayName'] } : {}),
           ...(typeof body['fingerprint'] === 'string' ? { fingerprint: body['fingerprint'] } : {}),
+          ...(body['workspaceMode'] === 'repo' || body['workspaceMode'] === 'snapshot'
+            ? { workspaceMode: body['workspaceMode'] }
+            : {}),
         },
         secret(),
       )

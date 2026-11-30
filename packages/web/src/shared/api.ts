@@ -125,6 +125,8 @@ export interface TaskView {
         dropped?: number
         redacted?: number
         destroyed?: boolean
+        /** 失败原因码（跨机工作区粗分类）。 */
+        failureCode?: string
         failureDetail?: string
       }
     }
@@ -685,6 +687,7 @@ export const a2aApi = {
     address: string
     token: string
     fingerprint?: string
+    workspaceMode?: 'repo' | 'snapshot'
   }) =>
     request<{ ok: boolean; remote: A2aRemote }>('/api/v1/a2a/remotes', {
       method: 'POST',

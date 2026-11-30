@@ -2,6 +2,7 @@ import type {
   Approval,
   Execution,
   ExecutionEvidence,
+  FailureCategory,
   Goal,
   Subtask,
   Task,
@@ -31,7 +32,14 @@ export type DomainEvent =
   | { type: 'subtask.assigned'; subtaskId: SubtaskId; agentId: AgentId; at: Timestamp }
   | { type: 'subtask.status'; subtaskId: SubtaskId; to: SubtaskStatus; at: Timestamp }
   | { type: 'execution.created'; execution: Execution }
-  | { type: 'execution.status'; executionId: ExecutionId; to: ExecutionStatus; at: Timestamp }
+  | {
+      type: 'execution.status'
+      executionId: ExecutionId
+      to: ExecutionStatus
+      at: Timestamp
+      /** 失败终态的粗分类（PRD §11.4）；只在终态事件上带，缺省表示不改。 */
+      failureCategory?: FailureCategory
+    }
   | { type: 'execution.evidence'; executionId: ExecutionId; evidence: ExecutionEvidence }
   | { type: 'verification.recorded'; run: VerificationRun }
   | { type: 'approval.requested'; approval: Approval }

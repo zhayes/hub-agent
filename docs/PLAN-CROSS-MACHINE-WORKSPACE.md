@@ -231,12 +231,20 @@ manifest 随容器一起走（不占消息 metadata）：
 
 已落地：
 
-- **出站工作区模式开关**：迁移 029 给 `a2a_remotes` 加 `workspace_mode`（默认 `repo`）；控制台每个对端可编辑（`EditRemoteDialog`）；`PATCH /a2a/remotes/:id` 接受该字段；数据库为准，config 只补库里没有的对端。
+- **出站工作区模式开关**：迁移 029 给 `a2a_remotes` 加 `workspace_mode`（默认 `repo`）；控制台每个对端可编辑（`EditRemoteDialog`），新建时也能直接选（`AddConnectionDialog`，`POST /a2a/remotes` 接受 `workspaceMode`）；数据库为准，config 只补库里没有的对端。
 - **发送前确认（所有远程派发）**：迁移 030 给 `dispatch_queue` 加 `approval_id`；未确认时意图进入 `waiting_approval` 并生成 `remote.send` 审批；调度 tick 先把已决意图放回 `pending`；批准后发送、拒绝则失败。测试/受控环境可用 `approval: 'skip'` 绕过。
 - **任务详情观测**：`ExecutionEvidence.workspace` 落发送/回传/销毁摘要（文件数、体积、平台、`baseSha`、密钥文件列表、丢弃/脱敏计数、是否销毁、失败原因）；任务详情在每次尝试下展示。
-- 测试：`remote-approval`（暂停/批准/拒绝/重放）、workspace 系列、控制台 e2e。
+- **失败原因分类（2026-12-02 补齐）**：三层分工——
+  - `Execution.failureCategory`（五值，PRD §11.4）：远端 `failed → agent`、`rejected/unknown → protocol`、本地验收未过 → `verification`。通过 `execution.status` 事件的可选字段写入，不新增事件类型、不需要迁移。
+  - `Execution.evidence.workspace.failureCode`（跨机工作区细分类）：`apply_conflict` / `timeout` / `remote_failed` 等；失败终态也会写证据，不再是“只有 status 没有原因”。
+  - 决策点 payload 同名字段：`remote_task_terminal` / `remote_timeout` / `remote_task_lost` 都带 `failureCode` + `failureCategory`，并携带远端 `status.message` 原文（截断 500 字）作为 `failureDetail`。
+- 测试：`remote-approval`（暂停/批准/拒绝/重放）、workspace 系列、控制台 e2e；`remote-execution` 新增“证据合并”与“失败归因 + 远端原文回传”两条。
 
-未做：失败原因分类进 `DecisionRecord`（当前只在证据里给 `failureDetail`）；自举日志展示。
+**未做：自举日志展示**。B 侧 agent 自己装依赖/起环境的日志目前不单独回传，只有失败时 `status.message` 里的结论会到 A（即上面那条 `failureDetail`）。要做完整“自举日志”需要另立 artifact 通道并脱敏，成本高于本期收益。
+
+**未做：warm cache**。ACP 侧没有受控 env 透传通道（`npm_config_store_dir` / `CARGO_HOME` / `GRADLE_USER_HOME` 等），按 lockfile 哈希缓存依赖目录需要在 AgentHost/ACP 上开口子，不属于“不动沙箱边界以外”的范围。本期由 agent 自建环境承担。
+
+**未做：读边界收紧**。`denyRead ~` 会误伤 agent 自己的配置目录，需先给 `SandboxSpec` 加 `allowRead` 白名单（与 P3 说明一致）。
 
 ---
 

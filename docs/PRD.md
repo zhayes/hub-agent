@@ -1760,10 +1760,12 @@ A2A 负责双方的任务通信，内部 Task Graph 不要求暴露给远程 Age
 | `INPUT_REQUIRED` | `Execution → waiting_input`，并生成一条可路由到该 Execution 的 `clarification` | 答复必须作为**同一 `taskId`/`contextId` 的后续 Message** 发回，不得新建任务 |
 | `AUTH_REQUIRED` | `Execution → waiting_permission`，并生成 `Approval` | 只展示净化后的授权请求，不转发任何秘密 |
 | `COMPLETED` | **不置成功**：进入本地验收，通过才 `Execution → succeeded` | 远端 completed 只代表“它认为做完了”；验收依据必须是本地证据（ADR 0007） |
-| `FAILED` | `Execution → failed`，`failureCategory = remote_failed` | 按既有升级链决定重试/换 Agent/重规划 |
+| `FAILED` | `Execution → failed`，`failureCategory = agent` | 远端 agent 自己跑失败；若属不可观测/协议原因则为 `protocol`。按既有升级链决定重试/换 Agent/重规划 |
 | `CANCELED` | `Execution → canceled` | 只有远端确认终态才收敛 |
-| `REJECTED` | `Execution → failed`，`failureCategory = remote_rejected` | 远端拒收且未执行，与执行失败分开统计 |
-| `UNSPECIFIED` / 未知 | `Execution → unknown` | ADR 0010：unknown 不自动重试，交人工/策略 |
+| `REJECTED` | `Execution → failed`，`failureCategory = protocol` | 远端拒收且未执行（如未启用该工作区模式），不属于 agent 可靠性失败 |
+| `UNSPECIFIED` / 未知 | `Execution → unknown`，`failureCategory = protocol` | ADR 0010：unknown 不自动重试，交人工/策略 |
+
+> 归因分两层，不混用（§11.4）：`failureCategory` 是固定五值（`protocol` / `agent` / `resource` / `verification` / `budget`），跨机工作区的更细原因码放进 `Execution.evidence.workspace.failureCode`（`workspace_rejected` / `apply_conflict` / `bootstrap_failed` / `size_exceeded` / `timeout` / `remote_failed`）。远端 `status.message` 的原文（B 侧写的失败原因）落在 `evidence.workspace.failureDetail`，会截断后一并进决策点 payload。
 
 **实现口径（2026-11-27）**：`runtime/remote-execution.ts` 已按上表映射；`Execution.agentId` 记为 `remote:<peerId>` 以区分本机进程。`COMPLETED` **不会**直接变 `succeeded`：先写交付物 manifest，再跑本地验收；未提供验收器时判 `manual_required`（`Execution → waiting_input`，子任务与 Task 同步），因此“远端成功”只能由本地证据转成成功。
 

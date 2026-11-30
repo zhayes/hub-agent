@@ -93,14 +93,40 @@ export const verificationCheckSchema = z.discriminatedUnion('kind', [
   }),
 ])
 
+export const workspaceEvidenceSchema = z.object({
+  files: z.number().int().nonnegative().optional(),
+  bytes: z.number().int().nonnegative().optional(),
+  platform: z.string().optional(),
+  baseSha: z.string().optional(),
+  sha256: z.string().optional(),
+  secretFiles: z.array(z.string()).optional(),
+  dropped: z.number().int().nonnegative().optional(),
+  redacted: z.number().int().nonnegative().optional(),
+  destroyed: z.boolean().optional(),
+  failureCode: z
+    .enum([
+      'workspace_rejected',
+      'apply_conflict',
+      'bootstrap_failed',
+      'size_exceeded',
+      'timeout',
+      'remote_failed',
+    ])
+    .optional(),
+  failureDetail: z.string().optional(),
+})
+
 export const executionEvidenceSchema = z.object({
   branch: z.string().optional(),
   commitSha: z.string().optional(),
   diffstat: z.string().optional(),
   changedFiles: z.array(z.string()).optional(),
   transcriptRef: z.string().optional(),
+  /* Agent 本轮的最终回答：只读任务的产物，必须能过 replay，不能被 schema 静默丢弃。 */
+  result: z.string().optional(),
   diff: z.string().optional(),
   diffTruncated: z.boolean().optional(),
+  workspace: workspaceEvidenceSchema.optional(),
 })
 
 export const executionSchema = z.object({
@@ -229,6 +255,7 @@ export const domainEventSchema = z.discriminatedUnion('type', [
     executionId: executionIdSchema,
     to: z.enum(EXECUTION_STATUSES),
     at: timestampSchema,
+    failureCategory: z.enum(['protocol', 'agent', 'resource', 'verification', 'budget']).optional(),
   }),
   z.object({
     type: z.literal('execution.evidence'),

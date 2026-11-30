@@ -1,7 +1,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentHost } from '../agent-host/agent-host'
-import type { VerificationCheck, VerificationCheckResult } from '../domain/entities'
+import type {
+  VerificationCheck,
+  VerificationCheckResult,
+  WorkspaceFailureCode,
+} from '../domain/entities'
 import type { SandboxNetworkMode } from '../sandbox/types'
 import { newId } from '../shared/id'
 import type { Db } from '../storage/db'
@@ -47,6 +51,8 @@ export interface ApplyAndVerifyResult {
   patch: PatchOutcome
   /** 失败/降级的原因，供 DecisionRecord 与人工排查。 */
   detail?: string
+  /** 失败原因码（与 `detail` 同时给出）：`apply_conflict` 等。 */
+  failureCode?: WorkspaceFailureCode
   sandboxDenied?: { source: string; text: string }
 }
 
@@ -72,7 +78,13 @@ export async function applyAndVerify(input: ApplyAndVerifyInput): Promise<ApplyA
       if (input.expectedBaseSha !== undefined) {
         const drift = await detectDrift(host, worktree, input.expectedBaseSha)
         if (drift !== undefined) {
-          return { verdict: 'fail', checks: [], patch: 'rejected', detail: drift }
+          return {
+            verdict: 'fail',
+            checks: [],
+            patch: 'rejected',
+            detail: drift,
+            failureCode: 'apply_conflict',
+          }
         }
       }
       const check = await git(host, worktree, ['apply', '--check', file])
@@ -82,6 +94,7 @@ export async function applyAndVerify(input: ApplyAndVerifyInput): Promise<ApplyA
           verdict: 'fail',
           checks: [],
           patch: 'rejected',
+          failureCode: 'apply_conflict',
           detail: `patch 无法在本地基线干净应用：${(check.stderr || check.stdout).trim().slice(0, 500)}`,
         }
       }
@@ -91,6 +104,7 @@ export async function applyAndVerify(input: ApplyAndVerifyInput): Promise<ApplyA
           verdict: 'fail',
           checks: [],
           patch: 'rejected',
+          failureCode: 'apply_conflict',
           detail: `patch 应用失败：${(applied.stderr || applied.stdout).trim().slice(0, 500)}`,
         }
       }

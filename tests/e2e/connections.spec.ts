@@ -308,3 +308,44 @@ test('接收设置：工作区与准入策略可切换并保存', async ({ page 
       }),
     )
 })
+
+test('添加弹框：可以直接选择出站工作区模式并在创建时提交', async ({ page }) => {
+  const bodies: Array<Record<string, unknown>> = []
+  /* 只拦 POST：GET 列表继续交给 beforeEach 里的总体打桩。 */
+  await page.route(/\/api\/v1\/a2a\/remotes$/, async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    bodies.push(route.request().postDataJSON() as Record<string, unknown>)
+    return route.fulfill({
+      json: {
+        ok: true,
+        remote: {
+          id: 'r3',
+          displayName: 'Studio Mac',
+          url: 'https://192.168.1.20:7789',
+          source: 'ui',
+          enabled: true,
+          workspaceMode: 'snapshot',
+          trustMode: 'pinned',
+          certFingerprint: '9f2c41ad8123',
+          status: 'ok',
+        },
+      },
+    })
+  })
+
+  await page.goto('/settings/connections')
+  await page.getByRole('button', { name: '添加连接' }).first().click()
+
+  const dialog = page.getByRole('dialog', { name: '添加连接' })
+  await dialog.getByLabel('地址').fill('192.168.1.20:7789')
+  await dialog.getByRole('button', { name: '检查对端' }).click()
+  await dialog.getByLabel('访问令牌').fill('token-from-peer')
+  await dialog.getByLabel('我已核对这串指纹').check()
+
+  /* 新建时就能选，不用先建一次再进去改。 */
+  await dialog.getByLabel('工作区', { exact: true }).selectOption('snapshot')
+  await dialog.getByRole('button', { name: '添加', exact: true }).click()
+
+  await expect.poll(() => bodies.length).toBe(1)
+  expect(bodies[0]?.['workspaceMode']).toBe('snapshot')
+})

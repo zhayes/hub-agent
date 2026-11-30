@@ -1,7 +1,9 @@
 import type {
   ExecutionEvidence,
+  FailureCategory,
   VerificationCheckResult,
   WorkspaceEvidence,
+  WorkspaceFailureCode,
 } from '../domain/entities'
 import {
   asAgentId,
@@ -171,12 +173,19 @@ export interface RemoteVerifyResult {
   checks?: readonly VerificationCheckResult[]
   /** 失败/降级的具体原因（例如 `apply_conflict: ...`），写进工作区证据。 */
   detail?: string
+  /** 失败原因码（跨机工作区的粗分类），与 `detail` 一起落进证据。 */
+  failureCode?: WorkspaceFailureCode
 }
 
 export interface SettleRemoteExecutionInput {
   ref: RemoteTaskRef
   observed: RemoteObservedState
   artifacts?: readonly RemoteSettlementArtifact[]
+  /**
+   * 失败终态的原因（来自远端 `status.message` 或本地验收）。
+   * 只写进证据，不改变判定；`manual_required` 不会走到这里。
+   */
+  failure?: { code?: WorkspaceFailureCode; detail?: string }
   /**
    * 本地验收。**不传即视为 `manual_required`**——这是刻意的 fail-closed：
    * 远端 `COMPLETED` 不构成本地成功的依据（PRD §7.7）。
@@ -224,7 +233,26 @@ export function settleRemoteExecution(db: Db, input: SettleRemoteExecutionInput)
   if (isSettled(execution.status)) return
 
   if (observed !== 'completed') {
-    applyStatus(db, execId, ref, mapRemoteStateToExecution(observed), now)
+    /* 失败也要留证据：否则界面上只有一个 failed，没人知道是对端拒收、环境没起来还是超时。 */
+    if (
+      input.failure !== undefined &&
+      (input.failure.code !== undefined || input.failure.detail !== undefined)
+    ) {
+      const state = loadState(db)
+      appendEvent(db, state, {
+        type: 'execution.evidence',
+        executionId: execId,
+        evidence: failureEvidence(ref, input.failure),
+      })
+    }
+    applyStatus(
+      db,
+      execId,
+      ref,
+      mapRemoteStateToExecution(observed),
+      now,
+      remoteFailureCategory(observed),
+    )
     return
   }
 
@@ -275,7 +303,10 @@ export function settleRemoteExecution(db: Db, input: SettleRemoteExecutionInput)
   state = appendEvent(db, state, {
     type: 'execution.evidence',
     executionId: execId,
-    evidence: remoteEvidence(ref, recorded, input.artifacts ?? [], result.detail),
+    evidence: remoteEvidence(ref, recorded, input.artifacts ?? [], {
+      ...(result.detail === undefined ? {} : { detail: result.detail }),
+      ...(result.failureCode === undefined ? {} : { code: result.failureCode }),
+    }),
   }).state
 
   if (verdict === 'pass') {
@@ -298,7 +329,7 @@ export function settleRemoteExecution(db: Db, input: SettleRemoteExecutionInput)
     })
     return
   }
-  appendStatus(db, execId, 'failed', now)
+  appendStatus(db, execId, 'failed', now, 'verification')
   appendSubtaskStatus(db, ref, 'failed', now)
   /* 不直接把 Goal 判失败：留给 Brain 的 reject(replan/retry) 决策。 */
   appendTaskStatus(db, ref, 'failed', now)
@@ -335,11 +366,12 @@ function applyStatus(
   ref: RemoteTaskRef,
   to: ExecutionStatus,
   now: ReturnType<typeof asTimestamp>,
+  failureCategory?: FailureCategory,
 ): void {
   const state = loadState(db)
   const current = state.executions[execId]?.status
   if (current === undefined || current === to) return
-  appendStatus(db, execId, to, now)
+  appendStatus(db, execId, to, now, failureCategory)
 
   if (to === 'waiting_input') appendSubtaskStatus(db, ref, 'waiting_input', now)
   if (to === 'failed' || to === 'canceled') {
@@ -352,11 +384,18 @@ function appendStatus(
   execId: ExecutionId,
   to: ExecutionStatus,
   now: ReturnType<typeof asTimestamp>,
+  failureCategory?: FailureCategory,
 ): void {
   const state = loadState(db)
   const current = state.executions[execId]?.status
   if (current === undefined || current === to) return
-  appendEvent(db, state, { type: 'execution.status', executionId: execId, to, at: now })
+  appendEvent(db, state, {
+    type: 'execution.status',
+    executionId: execId,
+    to,
+    at: now,
+    ...(failureCategory === undefined ? {} : { failureCategory }),
+  })
 }
 
 function appendSubtaskStatus(
@@ -384,12 +423,47 @@ function appendTaskStatus(
   appendEvent(db, state, { type: 'task.status', taskId, to, at: now })
 }
 
+/** 失败终态的最小证据：远端引用 + 原因码 + 远端原文（截断由调用方保证）。 */
+function failureEvidence(
+  ref: RemoteTaskRef,
+  failure: { code?: WorkspaceFailureCode; detail?: string },
+): ExecutionEvidence {
+  return {
+    transcriptRef: `a2a:${ref.peerId}/${ref.remoteTaskId}`,
+    changedFiles: [],
+    workspace: {
+      ...(failure.code === undefined ? {} : { failureCode: failure.code }),
+      ...(failure.detail === undefined ? {} : { failureDetail: failure.detail }),
+    },
+  }
+}
+
+/**
+ * 远端终态 → 五值粗分类（PRD §11.4）。
+ *
+ * 不能把远端自述当成本地判定，但“它为什么停下”可以据此粗分：
+ * - `failed` → `agent`（对端 agent 自己跑失败）
+ * - `rejected` → `protocol`（对端拒收，根本没执行，不算 agent 可靠性）
+ * - `unknown`（超时/失联）→ `protocol`（不可观测，不是执行结论）
+ */
+export function remoteFailureCategory(observed: RemoteObservedState): FailureCategory | undefined {
+  switch (observed) {
+    case 'failed':
+      return 'agent'
+    case 'rejected':
+    case 'unknown':
+      return 'protocol'
+    default:
+      return undefined
+  }
+}
+
 /** 证据：远端任务引用 + 交付物摘要 + 跨机工作区摘要（如果这一轮有）。 */
 function remoteEvidence(
   ref: RemoteTaskRef,
   artifacts: readonly RemoteArtifact[],
   settlement: readonly RemoteSettlementArtifact[],
-  detail: string | undefined,
+  failure: { code?: WorkspaceFailureCode; detail?: string },
 ): ExecutionEvidence {
   const summary =
     artifacts.length === 0
@@ -398,10 +472,15 @@ function remoteEvidence(
           .map((artifact) => `${artifact.form}:${artifact.artifactId}`)
           .join(', ')}`
   const workspace = settlement.find((artifact) => artifact.workspace !== undefined)?.workspace
+  const hasFailure = failure.code !== undefined || failure.detail !== undefined
   const merged =
-    workspace === undefined
+    workspace === undefined && !hasFailure
       ? undefined
-      : { ...workspace, ...(detail === undefined ? {} : { failureDetail: detail }) }
+      : {
+          ...workspace,
+          ...(failure.code === undefined ? {} : { failureCode: failure.code }),
+          ...(failure.detail === undefined ? {} : { failureDetail: failure.detail }),
+        }
   return {
     transcriptRef: `a2a:${ref.peerId}/${ref.remoteTaskId}`,
     diffstat: summary.slice(0, 2000),

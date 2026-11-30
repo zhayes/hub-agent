@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Task } from '@a2a-js/sdk'
 import { TaskState } from '@a2a-js/sdk'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -11,7 +14,9 @@ import type {
 import { addAgent } from '../../src/runtime/agent-registry'
 import { runGoalWithBrain } from '../../src/runtime/brain-run'
 import { listClarifications } from '../../src/runtime/clarify'
+import { listDecisionPoints } from '../../src/runtime/decision-queue'
 import { listRemoteArtifacts } from '../../src/runtime/remote-artifact'
+import { outboxPath } from '../../src/runtime/remote-dispatch'
 import {
   mapRemoteStateToExecution,
   settleRemoteExecution,
@@ -96,11 +101,27 @@ function sendConnect(): () => Promise<RemoteAgentClient> {
   })
 }
 
-function taskWith(state: TaskState, artifacts: readonly unknown[] = []): Task {
+function taskWith(state: TaskState, artifacts: readonly unknown[] = [], text?: string): Task {
   return {
     id: 'rt-1',
     contextId: 'ctx-1',
-    status: { state, message: undefined, timestamp: 'ts-2' },
+    status: {
+      state,
+      message:
+        text === undefined
+          ? undefined
+          : {
+              messageId: 'msg-status',
+              role: 2,
+              parts: [{ content: { $case: 'text', value: text }, mediaType: 'text/plain' }],
+              contextId: 'ctx-1',
+              taskId: 'rt-1',
+              extensions: [],
+              referenceTaskIds: [],
+              metadata: {},
+            },
+      timestamp: 'ts-2',
+    },
     artifacts: [...artifacts],
     history: [],
     metadata: {},
@@ -333,6 +354,151 @@ describe('对账钩子：本地验收结果决定是否成功', () => {
     expect(report.terminal).toEqual([ref.id])
     expect(seen).toEqual(['changes:patch'])
     expect(executionOf(database, ref.localExecutionId)?.status).toBe('succeeded')
+  })
+})
+
+describe('跨机工作区：证据与失败归因', () => {
+  const passingCheck = [
+    {
+      checkId: 'check-1',
+      kind: 'command' as const,
+      passed: true,
+      command: 'true',
+      exitCode: 0,
+      outputRef: '/tmp/check-1.log',
+      durationMs: 1,
+    },
+  ]
+
+  it('发送侧 outbox + 回传侧 metadata 合并进 workspace 证据', async () => {
+    const database = db()
+    const goalId = await submittedGoal(database)
+    const ref = listRemoteTasks(database, goalId)[0]
+    if (ref === undefined) throw new Error('缺少关联')
+
+    /* outbox 是发送侧自己写的元数据：先落盘，再让对账读回来合并。 */
+    const home = mkdtempSync(join(tmpdir(), 'hubagent-outbox-'))
+    const previous = process.env['HUBAGENT_HOME']
+    process.env['HUBAGENT_HOME'] = home
+    try {
+      mkdirSync(join(home, 'outbox'), { recursive: true })
+      writeFileSync(
+        outboxPath(ref.idempotencyKey),
+        JSON.stringify({
+          baseSha: 'base-1',
+          sha256: 'sha-1',
+          bytes: 2048,
+          files: 7,
+          platform: 'darwin-arm64',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          secretFiles: [],
+        }),
+      )
+
+      await reconcileRemoteTasks({
+        db: database,
+        resolvePeer: () => peerEndpoint,
+        connect: async () => ({
+          card: async () => {
+            throw new Error('unused')
+          },
+          send: async () => {
+            throw new Error('对账不得重发')
+          },
+          get: async () =>
+            taskWith(TaskState.TASK_STATE_COMPLETED, [
+              {
+                artifactId: 'changes',
+                parts: [{ content: { $case: 'text', value: 'diff --git a/x b/x' } }],
+                metadata: { form: 'patch', dropped: 2, redacted: 1, workspaceDestroyed: true },
+              },
+            ]),
+          cancel: async () => {
+            throw new Error('unused')
+          },
+        }),
+        staleAfterMs: 0,
+        verify: async () => ({ verdict: 'pass', checks: passingCheck }),
+      })
+    } finally {
+      if (previous === undefined) delete process.env['HUBAGENT_HOME']
+      else process.env['HUBAGENT_HOME'] = previous
+      rmSync(home, { recursive: true, force: true })
+    }
+
+    const execution = executionOf(database, ref.localExecutionId)
+    expect(execution?.status).toBe('succeeded')
+    const evidence = JSON.parse(execution?.evidence ?? '{}') as {
+      workspace?: Record<string, unknown>
+    }
+    expect(evidence.workspace).toMatchObject({
+      files: 7,
+      bytes: 2048,
+      platform: 'darwin-arm64',
+      baseSha: 'base-1',
+      sha256: 'sha-1',
+      dropped: 2,
+      redacted: 1,
+      destroyed: true,
+    })
+  })
+
+  it('远端 failed：Execution 归因 agent，决策点带 failureCode 与远端原文', async () => {
+    const database = db()
+    const goalId = await submittedGoal(database)
+    const ref = listRemoteTasks(database, goalId)[0]
+    if (ref === undefined) throw new Error('缺少关联')
+
+    await reconcileRemoteTasks({
+      db: database,
+      resolvePeer: () => peerEndpoint,
+      connect: async () => ({
+        card: async () => {
+          throw new Error('unused')
+        },
+        send: async () => {
+          throw new Error('对账不得重发')
+        },
+        get: async () =>
+          taskWith(TaskState.TASK_STATE_FAILED, [], 'WORKSPACE_INVALID: 没有携带工作区快照'),
+        cancel: async () => {
+          throw new Error('unused')
+        },
+      }),
+      staleAfterMs: 0,
+    })
+
+    const row = database
+      .prepare(
+        'SELECT status, failure_category AS failureCategory, evidence FROM executions WHERE id = ?',
+      )
+      .get(ref.localExecutionId) as
+      | {
+          status: string
+          failureCategory: string | null
+          evidence: string | null
+        }
+      | undefined
+    expect(row?.status).toBe('failed')
+    expect(row?.failureCategory).toBe('agent')
+
+    /* 远端拒绝/环境失败的原因必须带回来，不能只剩一个裸 failed。 */
+    const evidence = JSON.parse(row?.evidence ?? '{}') as {
+      workspace?: { failureCode?: string; failureDetail?: string }
+    }
+    expect(evidence.workspace?.failureCode).toBe('remote_failed')
+    expect(evidence.workspace?.failureDetail).toContain('WORKSPACE_INVALID')
+
+    const terminal = listDecisionPoints(database, goalId).find(
+      (point) => point.reason === 'remote_task_terminal',
+    )
+    expect(terminal?.payload).toMatchObject({
+      observedState: 'failed',
+      failureCode: 'remote_failed',
+      failureCategory: 'agent',
+    })
+    const payload = (terminal?.payload ?? {}) as { failureDetail?: string }
+    expect(payload.failureDetail).toContain('WORKSPACE_INVALID')
   })
 })
 

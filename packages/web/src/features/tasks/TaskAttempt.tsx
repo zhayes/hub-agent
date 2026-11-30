@@ -75,6 +75,12 @@ export function TaskAttempt(props: TaskAttemptProps) {
     else if (ws.destroyed === false) parts.push(props.t('taskWorkspaceCleanupFailed'))
     return parts.join(' · ')
   }
+  /** 失败原因来自 Runtime（原因码优先，其次具体文本），不让 Agent 自述。 */
+  const workspaceFailure = (): string => {
+    const ws = props.execution.evidence?.workspace
+    if (ws === undefined) return ''
+    return ws.failureDetail ?? ws.failureCode ?? ''
+  }
 
   return (
     <section class={props.first === true ? '' : 'mt-3 border-t border-line pt-3'}>
@@ -102,6 +108,10 @@ export function TaskAttempt(props: TaskAttemptProps) {
 
       <Show when={workspace() !== ''}>
         <p class="mt-1 text-badge text-ink-3">{workspace()}</p>
+      </Show>
+
+      <Show when={workspaceFailure() !== ''}>
+        <p class="mt-1 break-words font-mono text-badge text-danger">{workspaceFailure()}</p>
       </Show>
 
       <Show when={files().length > 0}>

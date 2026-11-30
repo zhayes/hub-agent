@@ -108,6 +108,18 @@ export interface ExecutionEvidence {
   workspace?: WorkspaceEvidence
 }
 
+/**
+ * 跨机工作区失败原因码（稳定、可统计；与自由文本 `failureDetail` 分工）。
+ * 命名空间与 Approval 的 reason 一致，用 snake_case。
+ */
+export type WorkspaceFailureCode =
+  | 'workspace_rejected'
+  | 'apply_conflict'
+  | 'bootstrap_failed'
+  | 'size_exceeded'
+  | 'timeout'
+  | 'remote_failed'
+
 /** 跨机工作区证据：只存元数据与计数，不存文件内容或密钥明文。 */
 export interface WorkspaceEvidence {
   /** 发送侧：快照里的文件数。 */
@@ -126,6 +138,8 @@ export interface WorkspaceEvidence {
   redacted?: number
   /** 快照目录是否已销毁。 */
   destroyed?: boolean
+  /** 失败原因码：跨机工作区的粗分类，供对账与统计使用。 */
+  failureCode?: WorkspaceFailureCode
   /** 本地应用/验收失败的具体原因（例如 apply_conflict）。 */
   failureDetail?: string
 }
