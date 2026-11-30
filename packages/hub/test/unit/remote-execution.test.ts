@@ -120,6 +120,7 @@ async function submittedGoal(database: Db): Promise<string> {
       peers: [{ id: 'peer-b', displayName: 'B' }],
       resolvePeer: () => peerEndpoint,
       connect: sendConnect(),
+      approval: 'skip',
     },
   })
   const rows = database

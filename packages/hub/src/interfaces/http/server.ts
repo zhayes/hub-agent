@@ -381,6 +381,10 @@ function remoteVerifyHook(input: {
         : { patch: { content: patch.content, filename: `${patch.artifactId}.patch` } }),
     })
     if (result === undefined) return undefined
-    return { verdict: result.verdict, checks: result.checks }
+    return {
+      verdict: result.verdict,
+      checks: result.checks,
+      ...(result.detail === undefined ? {} : { detail: result.detail }),
+    }
   }
 }

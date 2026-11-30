@@ -34,11 +34,10 @@ export interface AdmissionRejection {
 /**
  * 三道准入，任何一条不满足都拒绝，**不降级**：
  *   1. 工作区模式必须与接收方设置一致；
- *   2. 接收方不接受敏感文件时，携带敏感文件的请求整条拒绝（不是剔除）；
- *   3. 快照体积不得超过上限。
+ *   2. 快照体积不得超过上限。
  *
- * 平台不在这里拒绝：ADR 0040 §2.4/§4 明确允许跨 OS，跨平台噪声由回传路径白名单挡；
- * 平台只随请求带上用于展示与排障。
+ * 不再做敏感文件准入：连接即信任（ADR 0040 §6）。平台不在这里拒绝：ADR 0040 §2.4/§4
+ * 明确允许跨 OS，跨平台噪声由回传路径白名单挡；平台只随请求带上用于展示与排障。
  */
 export function admitInboundWorkspace(
   policy: InboundPolicy,
@@ -53,12 +52,10 @@ export function admitInboundWorkspace(
           : '接收方只接受工作区快照，不接受仓库模式委托',
     }
   }
-  if (request.secrets === 'included' && policy.secretsMode === 'deny') {
-    return {
-      code: 'SECRETS_REJECTED',
-      message: '接收方不接受携带敏感文件的工作区',
-    }
-  }
+  /*
+   * 不做敏感文件拦截：连接对端 = 信任对端（产品决定，ADR 0040 §6）。
+   * 发送前人工确认统一承担“意识到自己在发什么”的责任，不再按字段类型二次拦截。
+   */
   if (request.bytes !== undefined && request.bytes > policy.maxWorkspaceBytes) {
     return {
       code: 'WORKSPACE_TOO_LARGE',

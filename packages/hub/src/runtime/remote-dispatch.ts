@@ -9,10 +9,15 @@ import {
 import { fromTaskState } from '../adapters/a2a/mapping'
 import type { MutualTlsMaterial } from '../adapters/a2a/mtls'
 import { AgentHost } from '../agent-host/agent-host'
+import type { Approval } from '../domain/entities'
+import { asApprovalId, asTaskId, asTimestamp } from '../domain/ids'
 import type { SandboxProvider } from '../sandbox/types'
 import { HubError } from '../shared/errors'
+import { newId } from '../shared/id'
 import { hubDir } from '../shared/paths'
 import type { Db } from '../storage/db'
+import { loadState } from '../storage/queries/state'
+import { appendEvent } from '../storage/write/events'
 import type { DispatchExecutor, DispatchIntent, DispatchOutcome } from './dispatch/types'
 import { ensureRemoteExecution } from './remote-execution'
 import { findRemoteTaskByIdempotencyKey, rememberRemoteTask } from './remote-task'
@@ -36,8 +41,6 @@ export interface PeerEndpoint {
    * 缺省 `repo`：只发文本，对端用自己仓库（旧行为）。
    */
   workspace?: 'repo' | 'snapshot'
-  /** 是否允许把含密钥文件的工作区发给这个对端；缺省 `deny`。 */
-  secrets?: 'deny' | 'allow'
 }
 
 export type ResolvePeerEndpoint = (peerId: string) => PeerEndpoint | undefined
@@ -56,6 +59,11 @@ export interface RemoteDispatchExecutorOptions {
   provider?: SandboxProvider
   /** 采集时的内容上限；缺省 512 MiB。 */
   maxCollectBytes?: number
+  /**
+   * 发送前是否必须人工确认。`required`：生成审批并暂停；`skip`：直接发送（仅测试/受控）。
+   * 生产路径由 `brain-run` 显式传 `required`。
+   */
+  approval?: 'required' | 'skip'
   now?: Date
 }
 
@@ -104,6 +112,10 @@ export function createRemoteDispatchExecutor(
       return { ok: false, error: `未配置的 peer：${spec.peerId}` }
     }
 
+    /* 发送前人工确认：未确认就暂停，不产生任何远端副作用。 */
+    const gate = remoteSendGate(options.db, intent, spec, options.approval ?? 'skip')
+    if (gate !== undefined) return gate
+
     const messageId = deriveMessageId(intent.idempotencyKey)
     let sent: RemoteSendResult
     try {
@@ -115,7 +127,6 @@ export function createRemoteDispatchExecutor(
               intent,
               messageId,
               provider: options.provider,
-              allowSecrets: endpoint.secrets === 'allow',
               ...(options.maxCollectBytes === undefined
                 ? {}
                 : { maxCollectBytes: options.maxCollectBytes }),
@@ -192,7 +203,6 @@ async function sendWorkspaceSnapshot(input: {
   intent: DispatchIntent
   messageId: string
   provider: SandboxProvider | undefined
-  allowSecrets: boolean
   maxCollectBytes?: number | undefined
 }): Promise<RemoteSendResult> {
   const worktree = worktreeOfPayload(input.intent.payload)
@@ -211,13 +221,6 @@ async function sendWorkspaceSnapshot(input: {
       worktree,
       ...(input.maxCollectBytes === undefined ? {} : { maxBytes: input.maxCollectBytes }),
     })
-    /* 发送前闸门：对端（或本机）未允许时，带密钥的快照不出去。 */
-    if (collected.secrets && !input.allowSecrets) {
-      throw new HubError(
-        'SECRETS_REJECTED',
-        `工作区含密钥文件（${collected.secretFiles.join(', ')}），该对端未允许发送`,
-      )
-    }
     writeOutbox({
       idempotencyKey: input.intent.idempotencyKey,
       baseSha: collected.manifest.baseSha,
@@ -280,4 +283,67 @@ export function parseRemoteSpec(payload: unknown): RemoteDispatchSpec {
     throw new HubError('CONFIG_INVALID', '远程派发意图 payload.peerId 无效')
   }
   return { peerId }
+}
+
+/**
+ * 发送前的人工确认。
+ *
+ * - `skip`：直接放行（仅测试/受控环境）；
+ * - 已有审批：`approved` 放行、`rejected` 失败、`pending` 继续暂停；
+ * - 没有审批：创建一条 `remote.send` 审批并暂停。
+ */
+function remoteSendGate(
+  db: Db,
+  intent: DispatchIntent,
+  spec: RemoteDispatchSpec,
+  mode: 'required' | 'skip',
+): DispatchOutcome | undefined {
+  if (mode === 'skip') return undefined
+  const state = loadState(db)
+  if (intent.approvalId !== undefined) {
+    const approval = state.approvals[asApprovalId(intent.approvalId)]
+    if (approval === undefined) {
+      return { ok: false, error: 'APPROVAL_NOT_FOUND: 远程派发的确认记录不存在，请重新派发' }
+    }
+    if (approval.status === 'approved') return undefined
+    if (approval.status === 'rejected') {
+      return { ok: false, error: 'APPROVAL_REJECTED: 人工拒绝了这次远程发送' }
+    }
+    return { ok: false, paused: true, approvalId: approval.id }
+  }
+  const approval = createRemoteSendApproval(db, state, intent, spec)
+  return { ok: false, paused: true, approvalId: approval.id }
+}
+
+function createRemoteSendApproval(
+  db: Db,
+  state: ReturnType<typeof loadState>,
+  intent: DispatchIntent,
+  spec: RemoteDispatchSpec,
+): Approval {
+  const now = new Date()
+  const approval: Approval = {
+    id: asApprovalId(newId()),
+    taskId: asTaskId(intent.taskId),
+    action: 'remote.send',
+    resource: approvalResource(intent, spec),
+    riskLevel: 'medium',
+    requestedBy: 'runtime',
+    reason: '发送给对端任务前确认',
+    decisionMode: 'once',
+    status: 'pending',
+    createdAt: asTimestamp(now.toISOString()),
+    expiresAt: asTimestamp(new Date(now.getTime() + 60 * 60_000).toISOString()),
+  }
+  appendEvent(db, state, { type: 'approval.requested', approval })
+  return approval
+}
+
+function approvalResource(intent: DispatchIntent, spec: RemoteDispatchSpec): string {
+  const worktree = worktreeOfPayload(intent.payload) ?? '(未声明工作区)'
+  return truncate(`对端 ${spec.peerId}\n工作区 ${worktree}\n任务 ${intent.objective}`, 500)
+}
+
+function truncate(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`
 }

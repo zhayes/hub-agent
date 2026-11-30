@@ -98,6 +98,9 @@ export function mountA2aRoutes(app: Hono, deps: A2aHttpDeps): void {
       const remote = patchRemote(deps.db, context.req.param('id'), {
         ...(typeof body['displayName'] === 'string' ? { displayName: body['displayName'] } : {}),
         ...(typeof body['enabled'] === 'boolean' ? { enabled: body['enabled'] } : {}),
+        ...(body['workspaceMode'] === 'repo' || body['workspaceMode'] === 'snapshot'
+          ? { workspaceMode: body['workspaceMode'] }
+          : {}),
       })
       return context.json({ ok: true, remote })
     } catch (error) {

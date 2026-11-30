@@ -1,4 +1,8 @@
-import type { ExecutionEvidence, VerificationCheckResult } from '../domain/entities'
+import type {
+  ExecutionEvidence,
+  VerificationCheckResult,
+  WorkspaceEvidence,
+} from '../domain/entities'
 import {
   asAgentId,
   asExecutionId,
@@ -157,12 +161,16 @@ export interface RemoteSettlementArtifact {
   lockDigest?: string
   /** 内联文本内容（patch 的 diff 正文）；只在内存里传给验收器，**不入库**。 */
   content?: string
+  /** 跨机工作区摘要（发送/回传/销毁），落进执行证据。 */
+  workspace?: WorkspaceEvidence
 }
 
 export interface RemoteVerifyResult {
   verdict: 'pass' | 'fail' | 'manual_required'
   /** `verdict='pass'` 时必须给出至少一条通过的可执行检查（Domain 会拒绝空 pass）。 */
   checks?: readonly VerificationCheckResult[]
+  /** 失败/降级的具体原因（例如 `apply_conflict: ...`），写进工作区证据。 */
+  detail?: string
 }
 
 export interface SettleRemoteExecutionInput {
@@ -267,7 +275,7 @@ export function settleRemoteExecution(db: Db, input: SettleRemoteExecutionInput)
   state = appendEvent(db, state, {
     type: 'execution.evidence',
     executionId: execId,
-    evidence: remoteEvidence(ref, recorded),
+    evidence: remoteEvidence(ref, recorded, input.artifacts ?? [], result.detail),
   }).state
 
   if (verdict === 'pass') {
@@ -376,10 +384,12 @@ function appendTaskStatus(
   appendEvent(db, state, { type: 'task.status', taskId, to, at: now })
 }
 
-/** 证据：远端任务引用 + 交付物摘要。满足“succeeded 必须有证据”的不变量。 */
+/** 证据：远端任务引用 + 交付物摘要 + 跨机工作区摘要（如果这一轮有）。 */
 function remoteEvidence(
   ref: RemoteTaskRef,
   artifacts: readonly RemoteArtifact[],
+  settlement: readonly RemoteSettlementArtifact[],
+  detail: string | undefined,
 ): ExecutionEvidence {
   const summary =
     artifacts.length === 0
@@ -387,9 +397,15 @@ function remoteEvidence(
       : `remote artifacts: ${artifacts
           .map((artifact) => `${artifact.form}:${artifact.artifactId}`)
           .join(', ')}`
+  const workspace = settlement.find((artifact) => artifact.workspace !== undefined)?.workspace
+  const merged =
+    workspace === undefined
+      ? undefined
+      : { ...workspace, ...(detail === undefined ? {} : { failureDetail: detail }) }
   return {
     transcriptRef: `a2a:${ref.peerId}/${ref.remoteTaskId}`,
     diffstat: summary.slice(0, 2000),
     changedFiles: [],
+    ...(merged === undefined ? {} : { workspace: merged }),
   }
 }

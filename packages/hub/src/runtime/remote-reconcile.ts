@@ -1,13 +1,15 @@
+import { readFileSync } from 'node:fs'
 import type { RemoteAgentClient } from '../adapters/a2a/client'
 import { connectRemoteAgent } from '../adapters/a2a/client'
 import { isTaskNotFound } from '../adapters/a2a/errors'
 import { fromTaskState } from '../adapters/a2a/mapping'
+import type { WorkspaceEvidence } from '../domain/entities'
 import { isTerminalRemoteState, type RemoteObservedState } from '../domain/status'
 import type { Db } from '../storage/db'
 import { enqueueDecisionPoint } from './decision-queue'
 import type { RemoteArtifactForm } from './remote-artifact'
 import type { ConnectRemote, ResolvePeerEndpoint } from './remote-dispatch'
-import { DEFAULT_REMOTE_TASK_TIMEOUT_MS } from './remote-dispatch'
+import { DEFAULT_REMOTE_TASK_TIMEOUT_MS, outboxPath } from './remote-dispatch'
 import {
   ensureRemoteExecution,
   type RemoteSettlementArtifact,
@@ -153,7 +155,7 @@ export async function reconcileRemoteTasks(
 
     const observed = fromTaskState(task.status?.state ?? 0)
     const cursor = task.status?.timestamp
-    const artifacts = settlementArtifactsOf(task)
+    const artifacts = settlementArtifactsOf(task, ref.idempotencyKey)
 
     if (isTerminalRemoteState(observed)) {
       try {
@@ -227,9 +229,10 @@ export async function reconcileRemoteTasks(
  *
  * 只在 metadata 显式声明 `form` 时采信；否则按是否含 diff 推断，**不猜测**签者与 hash。
  */
-function settlementArtifactsOf(task: {
-  artifacts?: readonly unknown[]
-}): RemoteSettlementArtifact[] {
+function settlementArtifactsOf(
+  task: { artifacts?: readonly unknown[] },
+  idempotencyKey: string,
+): RemoteSettlementArtifact[] {
   const artifacts = task.artifacts ?? []
   return artifacts.flatMap((raw) => {
     if (typeof raw !== 'object' || raw === null) return []
@@ -256,12 +259,14 @@ function settlementArtifactsOf(task: {
     const form = declared ?? (looksLikePatch ? 'patch' : 'analysis')
     /* 内容只随返回值在内存里传给验收器（应用 patch 需要正文），不写入 manifest。 */
     const content = texts.join('\n')
+    const workspace = workspaceEvidenceOf(record.metadata, idempotencyKey)
     return [
       {
         artifactId,
         form,
         ...(content === '' ? {} : { content }),
         ...(mediaTypeOf(parts) === undefined ? {} : { mediaType: mediaTypeOf(parts) }),
+        ...(workspace === undefined ? {} : { workspace }),
       },
     ]
   })
@@ -282,6 +287,75 @@ function formOf(metadata: unknown): RemoteArtifactForm | undefined {
   return form === 'patch' || form === 'commit' || form === 'bundle' || form === 'analysis'
     ? form
     : undefined
+}
+
+/**
+ * 工作区证据 = 发送侧 outbox（A 自己写的） + 回传侧 artifact metadata（B 报的）。
+ * 只读 outbox 元数据；读不到就退到只有回传侧信息。
+ */
+function workspaceEvidenceOf(
+  metadata: unknown,
+  idempotencyKey: string,
+): WorkspaceEvidence | undefined {
+  const record =
+    typeof metadata === 'object' && metadata !== null ? (metadata as Record<string, unknown>) : {}
+  const sent = readOutboxRecord(idempotencyKey)
+  const dropped = numberField(record, 'dropped')
+  const redacted = numberField(record, 'redacted')
+  const destroyed =
+    record['workspaceDestroyed'] === true
+      ? true
+      : record['workspaceDestroyed'] === false
+        ? false
+        : undefined
+  if (
+    sent === undefined &&
+    dropped === undefined &&
+    redacted === undefined &&
+    destroyed === undefined
+  ) {
+    return undefined
+  }
+  return {
+    ...(sent ?? {}),
+    ...(dropped === undefined ? {} : { dropped }),
+    ...(redacted === undefined ? {} : { redacted }),
+    ...(destroyed === undefined ? {} : { destroyed }),
+  }
+}
+
+function readOutboxRecord(
+  idempotencyKey: string,
+):
+  | Pick<WorkspaceEvidence, 'files' | 'bytes' | 'platform' | 'baseSha' | 'sha256' | 'secretFiles'>
+  | undefined {
+  try {
+    const raw = JSON.parse(readFileSync(outboxPath(idempotencyKey), 'utf8')) as Record<
+      string,
+      unknown
+    >
+    return {
+      ...(typeof raw['files'] === 'number' ? { files: raw['files'] } : {}),
+      ...(typeof raw['bytes'] === 'number' ? { bytes: raw['bytes'] } : {}),
+      ...(typeof raw['platform'] === 'string' ? { platform: raw['platform'] } : {}),
+      ...(typeof raw['baseSha'] === 'string' ? { baseSha: raw['baseSha'] } : {}),
+      ...(typeof raw['sha256'] === 'string' ? { sha256: raw['sha256'] } : {}),
+      ...(Array.isArray(raw['secretFiles'])
+        ? {
+            secretFiles: raw['secretFiles'].filter(
+              (item): item is string => typeof item === 'string',
+            ),
+          }
+        : {}),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function numberField(value: Record<string, unknown>, key: string): number | undefined {
+  const raw = value[key]
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined
 }
 
 function refPayload(ref: RemoteTaskRef, observedState: string): Record<string, unknown> {

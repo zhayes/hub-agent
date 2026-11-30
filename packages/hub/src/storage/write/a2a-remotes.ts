@@ -21,6 +21,7 @@ export interface InsertRemoteInput {
   trustPem?: string
   certFingerprint: string
   source: 'ui' | 'config'
+  workspaceMode?: 'repo' | 'snapshot'
   cardJson?: string
 }
 
@@ -29,10 +30,10 @@ export function insertRemote(db: Db, input: InsertRemoteInput): void {
   db.prepare(
     `INSERT INTO a2a_remotes (
        id, display_name, url, token_cipher, trust_mode, trust_pem, cert_fingerprint,
-       source, enabled, card_json, created_at, updated_at
+       source, enabled, workspace_mode, card_json, created_at, updated_at
      ) VALUES (
        @id, @displayName, @url, @tokenCipher, @trustMode, @trustPem, @certFingerprint,
-       @source, 1, @cardJson, @now, @now
+       @source, 1, @workspaceMode, @cardJson, @now, @now
      )`,
   ).run({
     id: input.id,
@@ -43,6 +44,7 @@ export function insertRemote(db: Db, input: InsertRemoteInput): void {
     trustPem: input.trustPem ?? null,
     certFingerprint: input.certFingerprint,
     source: input.source,
+    workspaceMode: input.workspaceMode ?? 'repo',
     cardJson: input.cardJson ?? null,
     now,
   })
@@ -51,6 +53,7 @@ export function insertRemote(db: Db, input: InsertRemoteInput): void {
 export interface UpdateRemoteInput {
   displayName?: string
   enabled?: boolean
+  workspaceMode?: 'repo' | 'snapshot'
   /** 重新信任后写入的新指纹/链条/模式。 */
   certFingerprint?: string
   trustMode?: 'system' | 'pinned'
@@ -68,6 +71,7 @@ export function updateRemote(db: Db, id: string, patch: UpdateRemoteInput): bool
   }
   if (patch.displayName !== undefined) put('display_name', 'displayName', patch.displayName)
   if (patch.enabled !== undefined) put('enabled', 'enabled', patch.enabled ? 1 : 0)
+  if (patch.workspaceMode !== undefined) put('workspace_mode', 'workspaceMode', patch.workspaceMode)
   if (patch.certFingerprint !== undefined)
     put('cert_fingerprint', 'certFingerprint', patch.certFingerprint)
   if (patch.trustMode !== undefined) put('trust_mode', 'trustMode', patch.trustMode)

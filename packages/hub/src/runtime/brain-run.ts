@@ -90,6 +90,8 @@ export interface RunGoalWithBrainOptions
     connect?: ConnectRemote
     /** 远端任务截止时间（毫秒）；缺省 2h。 */
     timeoutMs?: number
+    /** 发送前是否必须人工确认；缺省 `required`（测试可传 `skip`）。 */
+    approval?: 'required' | 'skip'
   }
   /**
    * 本会话此前跑过的 task id（最近在前）。传入后 Brain 能看到历史原文目录，
@@ -373,6 +375,7 @@ export async function runGoalWithBrain(
       : createRemoteDispatchExecutor({
           db: options.db,
           provider: options.provider,
+          approval: remote.approval ?? 'required',
           resolvePeer: remote.resolvePeer,
           ...(remote.connect === undefined ? {} : { connect: remote.connect }),
           ...(remote.timeoutMs === undefined ? {} : { remoteTaskTimeoutMs: remote.timeoutMs }),

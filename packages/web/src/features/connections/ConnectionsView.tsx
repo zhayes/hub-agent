@@ -13,6 +13,7 @@ import {
 import { formatDateTime, formatRelativeTime, type MessageKey } from '../../shared/i18n'
 import { AddConnectionDialog } from './AddConnectionDialog'
 import { ConfirmDialog } from './ConfirmDialog'
+import { EditRemoteDialog } from './EditRemoteDialog'
 import { GrantDialog } from './GrantDialog'
 import { ReceiveSettingsDialog } from './ReceiveSettingsDialog'
 
@@ -85,6 +86,7 @@ export function ConnectionsView() {
   const [addOpen, setAddOpen] = createSignal(false)
   const [grantOpen, setGrantOpen] = createSignal(false)
   const [receiveOpen, setReceiveOpen] = createSignal(false)
+  const [editing, setEditing] = createSignal<A2aRemote>()
   const [confirm, setConfirm] = createSignal<
     { kind: 'remote' | 'peer'; id: string; name: string } | undefined
   >()
@@ -209,6 +211,9 @@ export function ConnectionsView() {
                         <Show when={remote.lastOkAt ?? remote.lastCheckedAt}>
                           <span>{` · ${relative(remote.lastOkAt ?? remote.lastCheckedAt)}`}</span>
                         </Show>
+                        <Show when={remote.workspaceMode === 'snapshot'}>
+                          <span>{` · ${app.t('connectionsWorkspaceModeSnapshot')}`}</span>
+                        </Show>
                       </span>
                     </div>
                     <div class={rowActions}>
@@ -226,6 +231,9 @@ export function ConnectionsView() {
                           : app.t('connectionsCheck')}
                       </Button>
                       <Show when={remote.source === 'ui'}>
+                        <Button variant="ghost" size="sm" onClick={() => setEditing(remote)}>
+                          {app.t('connectionsEdit')}
+                        </Button>
                         <Button
                           variant="ghost"
                           size="sm"
@@ -422,6 +430,16 @@ export function ConnectionsView() {
           onClose={() => setGrantOpen(false)}
           onCreated={() => void reload()}
         />
+      </Show>
+
+      <Show when={editing()}>
+        {(remote) => (
+          <EditRemoteDialog
+            remote={remote()}
+            onClose={() => setEditing(undefined)}
+            onSaved={() => void reload()}
+          />
+        )}
       </Show>
 
       <Show when={receiveOpen()}>

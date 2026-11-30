@@ -20,9 +20,9 @@ const MIB = 1024 * 1024
  * 接收设置（PLAN-A2A-CONNECTIONS §3.6 + PLAN-CROSS-MACHINE-WORKSPACE §3.1）。
  *
  * 前四项（Agent / 仓库 / 验收命令）决定“入站能不能跑”；
- * 后面三项是**准入策略**：工作区形态、敏感文件、体积上限。
+ * 这里有两项准入策略：工作区形态与体积上限。
  * 缺哪一项入站任务都会以稳定错误码失败，所以界面直说，不把失败留给对端去猜。
- * 网络不在这里限制：agent 用哪个模型是它自己的配置，HubAgent 不再额外套白名单。
+ * 网络与敏感文件不在这里限制：连接即信任，由发送前的人工确认承担。
  */
 export function ReceiveSettingsDialog(props: ReceiveSettingsDialogProps) {
   const app = useApp()
@@ -30,7 +30,6 @@ export function ReceiveSettingsDialog(props: ReceiveSettingsDialogProps) {
   const [repoRoot, setRepoRoot] = createSignal(props.initial.repoRoot)
   const [commands, setCommands] = createSignal(props.initial.commands.join('\n'))
   const [workspaceMode, setWorkspaceMode] = createSignal(props.initial.workspaceMode)
-  const [secretsMode, setSecretsMode] = createSignal(props.initial.secretsMode)
   const [maxWorkspaceMb, setMaxWorkspaceMb] = createSignal(
     String(Math.max(1, Math.round(props.initial.maxWorkspaceBytes / MIB))),
   )
@@ -70,7 +69,6 @@ export function ReceiveSettingsDialog(props: ReceiveSettingsDialogProps) {
         repoRoot: repoRoot(),
         commands: splitLines(commands()),
         workspaceMode: workspaceMode(),
-        secretsMode: secretsMode(),
         maxWorkspaceBytes: Math.round(sizeMb * MIB),
       })
       props.onSaved()
@@ -155,20 +153,6 @@ export function ReceiveSettingsDialog(props: ReceiveSettingsDialogProps) {
             placeholder={app.t('connectionsCommandsPlaceholder')}
             mono
             aria-describedby={control['aria-describedby']}
-          />
-        )}
-      </Field>
-
-      <Field label={app.t('connectionsSecretsMode')} hint={app.t('connectionsSecretsModeHint')}>
-        {(control) => (
-          <SelectInput
-            id={control.id}
-            value={secretsMode()}
-            onChange={(value) => setSecretsMode(value === 'allow' ? 'allow' : 'deny')}
-            options={options([
-              ['deny', 'connectionsSecretsDeny'],
-              ['allow', 'connectionsSecretsAllow'],
-            ])}
           />
         )}
       </Field>

@@ -63,6 +63,18 @@ export function TaskAttempt(props: TaskAttemptProps) {
   }
   const patch = (): string => props.execution.evidence?.diff ?? ''
   const answer = (): string => (props.execution.evidence?.result ?? '').trim()
+  const workspace = (): string => {
+    const ws = props.execution.evidence?.workspace
+    if (ws === undefined) return ''
+    const parts: string[] = [props.t('taskWorkspace')]
+    if (ws.files !== undefined) parts.push(props.t('taskWorkspaceFiles', { count: ws.files }))
+    if (ws.dropped !== undefined && ws.dropped > 0) {
+      parts.push(props.t('taskWorkspaceDropped', { count: ws.dropped }))
+    }
+    if (ws.destroyed === true) parts.push(props.t('taskWorkspaceCleanup'))
+    else if (ws.destroyed === false) parts.push(props.t('taskWorkspaceCleanupFailed'))
+    return parts.join(' · ')
+  }
 
   return (
     <section class={props.first === true ? '' : 'mt-3 border-t border-line pt-3'}>
@@ -87,6 +99,10 @@ export function TaskAttempt(props: TaskAttemptProps) {
           {(value) => <span class="font-mono text-badge text-ink-3">{value()}</span>}
         </Show>
       </div>
+
+      <Show when={workspace() !== ''}>
+        <p class="mt-1 text-badge text-ink-3">{workspace()}</p>
+      </Show>
 
       <Show when={files().length > 0}>
         <ul class="mt-2 flex list-none flex-col gap-[3px] p-0">

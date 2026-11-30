@@ -80,8 +80,6 @@ export const ConfigSchema = z.object({
             token: z.string().min(1).optional(),
             /** 出站工作区模式：`snapshot` 时把工作区随请求发给对端（ADR 0040）。 */
             workspace: z.enum(['repo', 'snapshot']).default('repo'),
-            /** 是否允许把含密钥文件的工作区发出去；缺省 deny（fail-closed）。 */
-            secrets: z.enum(['deny', 'allow']).default('deny'),
             capabilities: z.unknown().optional(),
             tls: z
               .object({

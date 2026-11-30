@@ -296,7 +296,6 @@ test('接收设置：工作区与准入策略可切换并保存', async ({ page 
   await dialog.getByLabel('工作区', { exact: true }).selectOption('snapshot')
   await expect(dialog.getByLabel('仓库目录')).toHaveCount(0)
 
-  await dialog.getByLabel('密钥文件', { exact: true }).selectOption('allow')
   await dialog.getByLabel('工作区上限（MiB）').fill('128')
   await dialog.getByRole('button', { name: '保存' }).click()
 
@@ -305,7 +304,6 @@ test('接收设置：工作区与准入策略可切换并保存', async ({ page 
     .toEqual(
       expect.objectContaining({
         workspaceMode: 'snapshot',
-        secretsMode: 'allow',
         maxWorkspaceBytes: 134217728,
       }),
     )

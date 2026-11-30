@@ -27,6 +27,8 @@ import { MIGRATION_025_CHAT_THREAD_WORKSPACE } from './migrations/025-chat-threa
 import { MIGRATION_026_CHAT_RUN_SETTINGS } from './migrations/026-chat-run-settings'
 import { MIGRATION_027_A2A_CONNECTIONS } from './migrations/027-a2a-connections'
 import { MIGRATION_028_INBOUND_WORKSPACE } from './migrations/028-inbound-workspace'
+import { MIGRATION_029_REMOTE_WORKSPACE } from './migrations/029-remote-workspace'
+import { MIGRATION_030_DISPATCH_APPROVAL } from './migrations/030-dispatch-approval'
 
 /** 迁移按顺序追加；只增不改。 */
 export const MIGRATIONS: readonly Migration[] = [
@@ -58,6 +60,8 @@ export const MIGRATIONS: readonly Migration[] = [
   MIGRATION_026_CHAT_RUN_SETTINGS,
   MIGRATION_027_A2A_CONNECTIONS,
   MIGRATION_028_INBOUND_WORKSPACE,
+  MIGRATION_029_REMOTE_WORKSPACE,
+  MIGRATION_030_DISPATCH_APPROVAL,
 ]
 
 export interface MigrateResult {

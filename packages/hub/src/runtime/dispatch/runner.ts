@@ -1,6 +1,6 @@
 import type { Db } from '../../storage/db'
 import { enqueueDecisionPoint } from '../decision-queue'
-import { claimDispatch, completeDispatch, releaseDispatch } from './queue'
+import { claimDispatch, completeDispatch, parkDispatch, releaseDispatch } from './queue'
 import type { DispatchExecutor, DispatchIntent, DispatchOutcome } from './types'
 
 export interface DrainDispatchesOptions {
@@ -20,6 +20,8 @@ export interface DrainDispatchesReport {
   failed: string[]
   /** 已被退回 pending、等下一轮对账的意图（发现已有在途执行时）。 */
   requeued: string[]
+  /** 已暂停、等人工确认的远程派发意图。 */
+  paused: string[]
   /** true 表示达到 `max` 提前停止，队列里可能还有可执行意图。 */
   truncated: boolean
 }
@@ -45,6 +47,7 @@ export async function drainDispatches(
   const handled: string[] = []
   const failed: string[] = []
   const requeued: string[] = []
+  const paused: string[] = []
   let processed = 0
 
   while (processed < max) {
@@ -54,7 +57,7 @@ export async function drainDispatches(
       ...(options.intentId === undefined ? {} : { intentId: options.intentId }),
       ...(options.now === undefined ? {} : { now: options.now }),
     })
-    if (intent === undefined) return { handled, failed, requeued, truncated: false }
+    if (intent === undefined) return { handled, failed, requeued, paused, truncated: false }
     processed += 1
 
     const token = intent.claimToken
@@ -64,6 +67,17 @@ export async function drainDispatches(
 
     const outcome = await execute(options.executor, intent)
 
+    if (outcome.paused === true) {
+      /* 远程派发等人工确认：不结束、不失败，也不产生决策点。 */
+      const parked = parkDispatch(db, intent.id, {
+        claimToken: token,
+        ...(outcome.approvalId === undefined ? {} : { approvalId: outcome.approvalId }),
+      })
+      if (parked) paused.push(intent.id)
+      else failed.push(intent.id)
+      continue
+    }
+
     if (outcome.requeue === true) {
       /* 退回后它仍是最老的 pending，继续循环会立刻重领同一条，所以本轮到此为止。 */
       releaseDispatch(db, intent.id, {
@@ -72,7 +86,7 @@ export async function drainDispatches(
         ...(options.now === undefined ? {} : { now: options.now }),
       })
       requeued.push(intent.id)
-      return { handled, failed, requeued, truncated: false }
+      return { handled, failed, requeued, paused, truncated: false }
     }
 
     const applied = db.transaction(() => {
@@ -106,7 +120,7 @@ export async function drainDispatches(
     }
   }
 
-  return { handled, failed, requeued, truncated: true }
+  return { handled, failed, requeued, paused, truncated: true }
 }
 
 async function execute(

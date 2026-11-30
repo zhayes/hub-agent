@@ -1,6 +1,6 @@
 # 跨机工作区（C 方案）实施计划
 
-- 状态：P0 / P1 / P2 核心已落地（2026-12-02）；P3 按产品决定取消网络限制。未做：warm cache、发送前交互式确认
+- 状态：P0–P4 核心已落地（2026-12-02）。未做：warm cache、读边界（`allowRead` 白名单）
 - 日期：2026-12-01
 - 决策：`docs/adr/0040-cross-machine-workspace.md`（工作区随请求走、对端无凭据、以沙箱为隔离、跑完即删）
 - 关联：ADR 0029（Web 是唯一人类入口）、ADR 0035（入站：每任务一个 worktree）、ADR 0038（拆掉验收门禁）
@@ -199,7 +199,9 @@ manifest 随容器一起走（不占消息 metadata）：
 
 **P1 边界**：`secrets_mode` 仍默认 `deny`；快照里含 `.env`/`*.pem`/`id_*` 时会以 `secrets:'included'` 发送，默认被对端拒绝。脱敏与发送前清单属 P2。
 
-### P2 · 敏感文件（核心已完成 2026-12-02；发送前交互式确认未做）
+### P2 · 敏感文件（已被 P4 取代：不再做敏感闸门）
+
+> 产品决定（ADR 0040 §6）：连接即信任，**不再按敏感字段拦截**。`secrets_mode` / `secrets` 从准入、配置与控制台移除；`SECRETS_REJECTED` 不再使用。回传脉敏仅作为被动安全网保留。下列内容为历史记录。
 
 已落地：
 
@@ -225,11 +227,16 @@ manifest 随容器一起走（不占消息 metadata）：
 
 **读边界（未做）**：原计划的 `denyRead` 追加 `~` 同样会误伤 agent 自己的配置目录（dsh 需要读 `~/.dsh` 才能启动），因此不能直接套。真要做需要 `SandboxSpec.allowRead` 白名单，并把 agent 的状态目录显式放行；本轮不做。
 
-### P4 · 观测与审计（1 天）
+### P4 · 观测、控制台开关与发送前确认（已完成 2026-12-02）
 
-- 任务详情显示：发送清单摘要（N 文件 / M 敏感 / 体积）、平台与工具链、`baseSha`、销毁证据、自举日志（脱敏）。
-- 失败原因分类进 `DecisionRecord`：`workspace_rejected` / `apply_conflict` / `bootstrap_failed` / `size_exceeded` / `timeout`。
-- 大盘/日志脱敏复核。
+已落地：
+
+- **出站工作区模式开关**：迁移 029 给 `a2a_remotes` 加 `workspace_mode`（默认 `repo`）；控制台每个对端可编辑（`EditRemoteDialog`）；`PATCH /a2a/remotes/:id` 接受该字段；数据库为准，config 只补库里没有的对端。
+- **发送前确认（所有远程派发）**：迁移 030 给 `dispatch_queue` 加 `approval_id`；未确认时意图进入 `waiting_approval` 并生成 `remote.send` 审批；调度 tick 先把已决意图放回 `pending`；批准后发送、拒绝则失败。测试/受控环境可用 `approval: 'skip'` 绕过。
+- **任务详情观测**：`ExecutionEvidence.workspace` 落发送/回传/销毁摘要（文件数、体积、平台、`baseSha`、密钥文件列表、丢弃/脱敏计数、是否销毁、失败原因）；任务详情在每次尝试下展示。
+- 测试：`remote-approval`（暂停/批准/拒绝/重放）、workspace 系列、控制台 e2e。
+
+未做：失败原因分类进 `DecisionRecord`（当前只在证据里给 `failureDetail`）；自举日志展示。
 
 ---
 

@@ -199,6 +199,7 @@ describe('Brain 选远程目标：runtime 只提交不阻塞', () => {
         peers: [{ id: 'peer-b', displayName: 'B 机器' }],
         resolvePeer: () => ({ url: 'https://b.example', token: 'tok' }),
         connect,
+        approval: 'skip',
       },
     })
 

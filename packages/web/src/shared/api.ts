@@ -116,6 +116,17 @@ export interface TaskView {
       diffTruncated?: boolean
       /** Agent 的最终回答（只读任务的产物就是这段文字；后端按 16k 截断并标记）。 */
       result?: string
+      /** 跨机工作区的发送/回传摘要（ADR 0040）。 */
+      workspace?: {
+        files?: number
+        bytes?: number
+        platform?: string
+        baseSha?: string
+        dropped?: number
+        redacted?: number
+        destroyed?: boolean
+        failureDetail?: string
+      }
     }
   }>
   verifications: Array<{
@@ -558,6 +569,8 @@ export interface A2aRemote {
   url: string
   source: 'ui' | 'config'
   enabled: boolean
+  /** 出站工作区模式：`snapshot` 时把我的工作区随任务发过去（ADR 0040）。 */
+  workspaceMode: 'repo' | 'snapshot'
   trustMode: 'system' | 'pinned'
   certFingerprint: string
   status: A2aRemoteStatus
@@ -641,7 +654,6 @@ export interface A2aInboundSettingsUpdate {
   repoRoot: string
   commands: string[]
   workspaceMode: 'repo' | 'snapshot'
-  secretsMode: 'deny' | 'allow'
   maxWorkspaceBytes: number
 }
 
@@ -678,7 +690,10 @@ export const a2aApi = {
       method: 'POST',
       body: JSON.stringify(input),
     }),
-  patchRemote: (id: string, patch: { displayName?: string; enabled?: boolean }) =>
+  patchRemote: (
+    id: string,
+    patch: { displayName?: string; enabled?: boolean; workspaceMode?: 'repo' | 'snapshot' },
+  ) =>
     request<{ ok: boolean; remote: A2aRemote }>(`/api/v1/a2a/remotes/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),

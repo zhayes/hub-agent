@@ -21,8 +21,6 @@ export interface RemotePeerConfig {
   token?: string
   /** 出站工作区模式；缺省 `repo`（旧行为）。 */
   workspace?: 'repo' | 'snapshot'
-  /** 是否允许发含密钥的工作区；缺省 deny。 */
-  secrets?: 'deny' | 'allow'
   capabilities?: unknown
   tls?: {
     certFile: string
@@ -70,7 +68,6 @@ export function loadRemotePeers(entries: readonly RemotePeerConfig[]): RemotePee
       ...(entry.token === undefined ? {} : { token: entry.token }),
       ...(tls === undefined ? {} : { tls }),
       ...(entry.workspace === undefined ? {} : { workspace: entry.workspace }),
-      ...(entry.secrets === undefined ? {} : { secrets: entry.secrets }),
     })
     peers.push({
       id: entry.id,

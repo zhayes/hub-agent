@@ -56,6 +56,7 @@ export interface A2aRemoteView {
   url: string
   source: 'ui' | 'config'
   enabled: boolean
+  workspaceMode: 'repo' | 'snapshot'
   trustMode: 'system' | 'pinned'
   certFingerprint: string
   status: A2aRemoteStatus
@@ -129,6 +130,7 @@ function toView(row: A2aRemoteRow): A2aRemoteView {
     url: row.url,
     source: row.source,
     enabled: row.enabled,
+    workspaceMode: row.workspaceMode,
     trustMode: row.trustMode,
     certFingerprint: row.certFingerprint,
     status: statusOf(row),
@@ -160,6 +162,7 @@ export function endpointOf(row: A2aRemoteRow, keyPath?: string): PeerEndpoint | 
     url: row.url,
     ...(token === undefined ? {} : { token }),
     ...(pinned === undefined ? {} : { pinned }),
+    ...(row.workspaceMode === 'snapshot' ? { workspace: 'snapshot' as const } : {}),
   }
 }
 
@@ -192,6 +195,7 @@ export function createRemoteRegistry(options: CreateRemoteRegistryOptions): Remo
             url: entry.url,
             source: 'config',
             enabled: true,
+            workspaceMode: entry.workspace ?? 'repo',
             trustMode: entry.tls === undefined ? 'system' : 'pinned',
             certFingerprint: '',
             status: 'unknown',
@@ -217,18 +221,8 @@ export function createRemoteRegistry(options: CreateRemoteRegistryOptions): Remo
     },
     resolvePeer: (id) => {
       const row = getRemote(options.db, id)
-      if (row !== undefined) {
-        const base = endpointOf(row, options.keyPath)
-        if (base === undefined) return undefined
-        /* 工作区模式来自配置（数据库行暂不存它），只覆盖这一个字段。 */
-        const configured = configRegistry?.resolvePeer(id)
-        if (configured === undefined) return base
-        return {
-          ...base,
-          ...(configured.workspace === undefined ? {} : { workspace: configured.workspace }),
-          ...(configured.secrets === undefined ? {} : { secrets: configured.secrets }),
-        }
-      }
+      /* 数据库为准：网页配置的工作区模式就在这里；config 只补库里没有的对端。 */
+      if (row !== undefined) return endpointOf(row, options.keyPath)
       return configRegistry?.resolvePeer(id)
     },
   }
@@ -320,7 +314,7 @@ export async function addRemote(
 export function patchRemote(
   db: Db,
   id: string,
-  patch: { displayName?: string; enabled?: boolean },
+  patch: { displayName?: string; enabled?: boolean; workspaceMode?: 'repo' | 'snapshot' },
 ): A2aRemoteView {
   const existing = getRemote(db, id)
   if (existing === undefined) throw new HubError('NOT_FOUND', '连接不存在', { id })
@@ -334,6 +328,7 @@ export function patchRemote(
     update.displayName = name
   }
   if (patch.enabled !== undefined) update.enabled = patch.enabled
+  if (patch.workspaceMode !== undefined) update.workspaceMode = patch.workspaceMode
   updateRemote(db, id, update)
   const row = getRemote(db, id)
   if (row === undefined) throw new HubError('DB_UNAVAILABLE', '对端更新后读不到')

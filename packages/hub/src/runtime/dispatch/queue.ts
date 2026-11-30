@@ -1,6 +1,8 @@
+import { asApprovalId } from '../../domain/ids'
 import { HubError } from '../../shared/errors'
 import { newId } from '../../shared/id'
 import type { Db } from '../../storage/db'
+import { loadState } from '../../storage/queries/state'
 import type { DispatchIntent, DispatchStatus, DispatchTarget } from './types'
 
 /**
@@ -29,6 +31,7 @@ interface DispatchRow {
   claimed_at: string | null
   claimed_by: string | null
   claim_token: string | null
+  approval_id: string | null
   finished_at: string | null
   error: string | null
 }
@@ -59,6 +62,7 @@ function toIntent(row: DispatchRow): DispatchIntent {
     ...(row.claimed_at === null ? {} : { claimedAt: row.claimed_at }),
     ...(row.claimed_by === null ? {} : { claimedBy: row.claimed_by }),
     ...(row.claim_token === null ? {} : { claimToken: row.claim_token }),
+    ...(row.approval_id === null ? {} : { approvalId: row.approval_id }),
     ...(row.error === null ? {} : { error: row.error }),
   }
 }
@@ -288,4 +292,50 @@ export function findDispatchByIdempotencyKey(
     .prepare('SELECT * FROM dispatch_queue WHERE idempotency_key = ?')
     .get(idempotencyKey) as DispatchRow | undefined
   return row === undefined ? undefined : toIntent(row)
+}
+
+/**
+ * 暂停：远程派发还没得到人工确认。
+ * 清掉 claim，进入 `waiting_approval`；`approval_id` 记下等的是哪一次审批。
+ */
+export function parkDispatch(
+  db: Db,
+  id: string,
+  options: { claimToken: string; approvalId?: string },
+): boolean {
+  const info = db
+    .prepare(
+      `UPDATE dispatch_queue
+       SET status = 'waiting_approval', claimed_at = NULL, claimed_by = NULL,
+           claim_token = NULL, approval_id = COALESCE(?, approval_id)
+       WHERE id = ? AND status = 'claimed' AND claim_token = ?`,
+    )
+    .run(options.approvalId ?? null, id, options.claimToken)
+  return info.changes > 0
+}
+
+/**
+ * 把已经决完的等待意图放回 `pending`，让下一次 `drainDispatches` 真正发送。
+ * 审批仍是 pending 的继续等；审批已通过/已拒绝/记录缺失的都放回去，
+ * 由执行器根据审批状态决定“发”还是“失败”。
+ */
+export function resumeWaitingDispatches(db: Db): string[] {
+  const rows = db
+    .prepare("SELECT id, approval_id FROM dispatch_queue WHERE status = 'waiting_approval'")
+    .all() as Array<{ id: string; approval_id: string | null }>
+  if (rows.length === 0) return []
+
+  const approvals = loadState(db).approvals
+  const resumed: string[] = []
+  for (const row of rows) {
+    const approval = row.approval_id === null ? undefined : approvals[asApprovalId(row.approval_id)]
+    if (approval !== undefined && approval.status === 'pending') continue
+    const info = db
+      .prepare(
+        "UPDATE dispatch_queue SET status = 'pending' WHERE id = ? AND status = 'waiting_approval'",
+      )
+      .run(row.id)
+    if (info.changes > 0) resumed.push(row.id)
+  }
+  return resumed
 }

@@ -1,7 +1,7 @@
 /** 派发目标。远程 A2A 在 C3 骨架里只占位，真正执行留给接远程的那一步。 */
 export type DispatchTarget = 'local-acp' | 'remote-a2a'
 
-export type DispatchStatus = 'pending' | 'claimed' | 'done' | 'failed'
+export type DispatchStatus = 'pending' | 'claimed' | 'waiting_approval' | 'done' | 'failed'
 
 /** 一条「Runtime 该执行什么」的持久化意图。 */
 export interface DispatchIntent {
@@ -31,6 +31,8 @@ export interface DispatchIntent {
   claimedBy?: string
   /** 本次 claim 的持有凭证；收尾必须回传。 */
   claimToken?: string
+  /** 远程派发等待人工确认时关联的审批。 */
+  approvalId?: string
   error?: string
 }
 
@@ -58,6 +60,12 @@ export interface DispatchOutcome {
     dedupeKey: string
     payload?: unknown
   }
+  /**
+   * 暂停：远程派发还没得到人工确认。意图进入 `waiting_approval`，既不收尾也不失败。
+   * `approvalId` 是这次创建的（或已存在的）审批。
+   */
+  paused?: boolean
+  approvalId?: string
 }
 
 export type DispatchExecutor = (intent: DispatchIntent) => Promise<DispatchOutcome>

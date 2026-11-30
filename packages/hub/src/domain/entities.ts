@@ -104,6 +104,30 @@ export interface ExecutionEvidence {
   result?: string
   diff?: string
   diffTruncated?: boolean
+  /** 跨机工作区的发送/回传摘要（ADR 0040）；仅远程任务有。 */
+  workspace?: WorkspaceEvidence
+}
+
+/** 跨机工作区证据：只存元数据与计数，不存文件内容或密钥明文。 */
+export interface WorkspaceEvidence {
+  /** 发送侧：快照里的文件数。 */
+  files?: number
+  bytes?: number
+  platform?: string
+  /** 发送侧 HEAD；用于说明“基线是哪一版”。 */
+  baseSha?: string
+  /** 快照内容的 sha256（压缩后）。 */
+  sha256?: string
+  /** 文件名命中的密钥文件（不含内容）。 */
+  secretFiles?: string[]
+  /** 回传侧：被路径白名单丢掉的文件数。 */
+  dropped?: number
+  /** 回传侧：被脱敏的次数。 */
+  redacted?: number
+  /** 快照目录是否已销毁。 */
+  destroyed?: boolean
+  /** 本地应用/验收失败的具体原因（例如 apply_conflict）。 */
+  failureDetail?: string
 }
 
 export type FailureCategory = 'protocol' | 'agent' | 'resource' | 'verification' | 'budget'

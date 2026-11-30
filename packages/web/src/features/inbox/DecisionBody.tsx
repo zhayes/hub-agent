@@ -30,6 +30,7 @@ const riskKey = (risk: string | undefined): 'riskHigh' | 'riskMedium' | 'riskLow
 /** 领域动作 → 一句“你被要求做什么”（v9 §3.7.3）。 */
 function actionTitle(action: string | undefined, t: Translator): string | undefined {
   if (action === 'sandbox.relax') return t('approvalActionSandbox')
+  if (action === 'remote.send') return t('approvalActionRemoteSend')
   return undefined
 }
 

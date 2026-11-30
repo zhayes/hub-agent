@@ -1,6 +1,6 @@
 import type { Db } from '../../storage/db'
 import { reclaimExpiredDecisionPoints } from '../decision-queue'
-import { reclaimExpiredDispatches } from '../dispatch/queue'
+import { reclaimExpiredDispatches, resumeWaitingDispatches } from '../dispatch/queue'
 import { drainDispatches } from '../dispatch/runner'
 import type { DispatchExecutor, DispatchIntent } from '../dispatch/types'
 import {
@@ -28,6 +28,8 @@ export interface SchedulerDeps {
 export interface SchedulerReport {
   reclaimedDecisionPoints: string[]
   reclaimedDispatches: string[]
+  /** 审批已决、被放回 pending 的远程派发意图。 */
+  resumedDispatches: string[]
   handled: string[]
   failed: string[]
   requeued: string[]
@@ -52,6 +54,8 @@ export async function runSchedulerTick(db: Db, deps: SchedulerDeps): Promise<Sch
 
   const reclaimedDecisionPoints = reclaimExpiredDecisionPoints(db, { now })
   const reclaimedDispatches = reclaimExpiredDispatches(db, { now })
+  /* 先把已决的等待意图放回 pending，本轮就能发出去。 */
+  const resumedDispatches = resumeWaitingDispatches(db)
 
   const executor: DispatchExecutor = (intent) => deps.createExecutor(intent)(intent)
   const drained = await drainDispatches(db, {
@@ -76,6 +80,7 @@ export async function runSchedulerTick(db: Db, deps: SchedulerDeps): Promise<Sch
   return {
     reclaimedDecisionPoints,
     reclaimedDispatches,
+    resumedDispatches,
     handled: drained.handled,
     failed: drained.failed,
     requeued: drained.requeued,

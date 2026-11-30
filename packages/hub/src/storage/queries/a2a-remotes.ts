@@ -16,6 +16,8 @@ export interface A2aRemoteRow {
   certFingerprint: string
   source: 'ui' | 'config'
   enabled: boolean
+  /** 发起方对该对端使用的工作区模式（ADR 0040）。 */
+  workspaceMode: 'repo' | 'snapshot'
   cardJson?: string
   createdAt: string
   updatedAt: string
@@ -34,6 +36,7 @@ interface RemoteRow {
   cert_fingerprint: string
   source: string
   enabled: number
+  workspace_mode: string
   card_json: string | null
   created_at: string
   updated_at: string
@@ -53,6 +56,7 @@ function toRemote(row: RemoteRow): A2aRemoteRow {
     certFingerprint: row.cert_fingerprint,
     source: row.source === 'config' ? 'config' : 'ui',
     enabled: row.enabled === 1,
+    workspaceMode: row.workspace_mode === 'snapshot' ? 'snapshot' : 'repo',
     ...(row.card_json === null ? {} : { cardJson: row.card_json }),
     createdAt: row.created_at,
     updatedAt: row.updated_at,

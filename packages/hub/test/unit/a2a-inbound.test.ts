@@ -91,11 +91,9 @@ describe('入站工作区准入闸门', () => {
     expect(outcome.state === 'failed' ? outcome.error : '').toContain('WORKSPACE_MODE_REJECTED')
   })
 
-  it('不接受敏感文件时，携带敏感文件的请求被拒绝', async () => {
-    const database = db()
-    saveInboundSettings(database, { commands: [], secretsMode: 'deny' })
-    const outcome = await run(database, undefined, { mode: 'repo', secrets: 'included' })
-    expect(outcome.state === 'failed' ? outcome.error : '').toContain('SECRETS_REJECTED')
+  it('不因敏感文件拒绝：直接走到选 Agent', async () => {
+    const outcome = await run(db(), undefined, { mode: 'repo', secrets: 'included' })
+    expect(outcome.state === 'failed' ? outcome.error : '').toContain('NO_AGENT_AVAILABLE')
   })
 
   it('快照超过体积上限即拒绝', async () => {

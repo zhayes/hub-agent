@@ -29,16 +29,10 @@ describe('入站工作区准入', () => {
     expect(admitInboundWorkspace(policy({ workspaceMode: 'snapshot' }), snapshot())).toBeUndefined()
   })
 
-  it('不接受敏感文件时整条拒绝，而不是剔除', () => {
-    const reject = admitInboundWorkspace(
-      policy({ workspaceMode: 'snapshot', secretsMode: 'deny' }),
-      snapshot({ secrets: 'included' }),
-    )
-    expect(reject?.code).toBe('SECRETS_REJECTED')
-
+  it('不再按敏感文件拦截：连接即信任（ADR 0040 §6）', () => {
     expect(
       admitInboundWorkspace(
-        policy({ workspaceMode: 'snapshot', secretsMode: 'allow' }),
+        policy({ workspaceMode: 'snapshot' }),
         snapshot({ secrets: 'included' }),
       ),
     ).toBeUndefined()
