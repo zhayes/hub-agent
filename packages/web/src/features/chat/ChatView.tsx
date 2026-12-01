@@ -402,11 +402,6 @@ export function ChatView(props: ChatViewProps) {
     })
   })
 
-  const scopeLabel = (): string =>
-    selectedAgentScope().length === 0
-      ? props.t('agentScopeAllowAll')
-      : selectedAgentScope().join(' / ')
-
   const permissionText = (): string => {
     const mode = thread()?.permissionMode ?? permissionMode()
     if (mode === 'read-only') return props.t('permissionReadOnly')
@@ -592,19 +587,36 @@ export function ChatView(props: ChatViewProps) {
                   <option value="full">{props.t('permissionFull')}</option>
                 </select>
               </label>
-              {/* 本次会话能派给谁：菜单必须贴着按钮（absolute 以最近的 relative 祖先定位）。 */}
+              {/* 本次会话能派给谁：菜单必须贴着按钮（absolute 以最近的 relative 祖先定位）。
+                  已选时不写名字，直接把选中的 Agent 徽标叠起来回显；空了就是漏斗。 */}
               <div class="relative">
                 <button
                   type="button"
-                  class="inline-flex h-[22px] items-center gap-1 rounded-control px-1 text-badge font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                  class={`relative inline-flex h-[22px] items-center gap-1 rounded-control px-1 transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring ${
+                    selectedAgentScope().length > 0 ? 'text-ink-2' : 'text-ink-3 hover:text-ink'
+                  }`}
                   title={props.t('agentScope')}
+                  aria-label={props.t('agentScope')}
                   aria-haspopup="dialog"
                   aria-expanded={agentPicker() ? 'true' : 'false'}
                   onClick={() => setAgentPicker((open) => !open)}
                 >
-                  <Icon name="funnel" size={11} class="shrink-0" />
-                  <span class="whitespace-nowrap">{scopeLabel()}</span>
-                  <Icon name="chevronDown" size={10} class="shrink-0" />
+                  <Show
+                    when={selectedAgentScope().length > 0}
+                    fallback={<Icon name="funnel" size={12} />}
+                  >
+                    {/* 最多叠 3 个，再多的给一个 +N。叠得不能太狠：每个字母都要看得清。 */}
+                    <span class="flex -space-x-1">
+                      <For each={selectedAgentScope().slice(0, 3)}>
+                        {(name) => <AgentAvatar name={name} size={18} stacked />}
+                      </For>
+                    </span>
+                    <Show when={selectedAgentScope().length > 3}>
+                      <span class="pr-0.5 text-badge tabular-nums text-ink-3">
+                        +{selectedAgentScope().length - 3}
+                      </span>
+                    </Show>
+                  </Show>
                 </button>
                 <Show when={agentPicker()}>
                   <AgentPicker
