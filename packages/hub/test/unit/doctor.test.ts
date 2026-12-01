@@ -58,7 +58,7 @@ describe('doctor: 数据库自检', () => {
     const probe = probeDatabase(path)
     expect(probe.ok).toBe(true)
     expect(probe.detail).toContain('待应用迁移')
-    expect(probe.detail).toContain('001-init')
+    expect(probe.detail).toContain('002-jobs')
   })
 
   it('路径是目录时失败（之前被漏掉的场景）', () => {

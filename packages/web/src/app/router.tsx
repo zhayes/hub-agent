@@ -1,14 +1,18 @@
 import { createRouter, type RouteDefinition } from '@solidjs/router'
 import { DevUiView } from '../dev/DevUiView'
 import { AgentsRoute } from '../routes/AgentsRoute'
-import { ApprovalsRoute } from '../routes/ApprovalsRoute'
 import { ChatRoute } from '../routes/ChatRoute'
 import { NotFoundRoute } from '../routes/NotFoundRoute'
 import { RegistryRoute } from '../routes/RegistryRoute'
 import { SettingsRoute } from '../routes/SettingsRoute'
-import { TasksRoute } from '../routes/TasksRoute'
 import { AppLayout } from './AppLayout'
 
+/**
+ * 路由拓扑（runs-first）。
+ *
+ * tasks / approvals 是任务状态机的产物，已随 Step 1 删除；运行详情由会话里的
+ * 工具卡与 `/api/v1/runs/:id` 承载，不再有独立任务页。
+ */
 const routes: RouteDefinition[] = [
   {
     path: '/',
@@ -17,11 +21,8 @@ const routes: RouteDefinition[] = [
       { path: '/', component: ChatRoute },
       { path: '/chat', component: ChatRoute },
       { path: '/chat/:id', component: ChatRoute },
-      { path: '/tasks', component: TasksRoute },
-      { path: '/tasks/:id', component: TasksRoute },
       { path: '/agents', component: AgentsRoute },
       { path: '/registry', component: RegistryRoute },
-      { path: '/approvals', component: ApprovalsRoute },
       { path: '/settings', component: SettingsRoute },
       { path: '/settings/:section', component: SettingsRoute },
       { path: '*404', component: NotFoundRoute },

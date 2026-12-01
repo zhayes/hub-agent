@@ -10,7 +10,7 @@
  * 本地开发阶段不迁移历史数据：建库即建全表（`CREATE TABLE IF NOT EXISTS`）。
  */
 
-export const SCHEMA_VERSION = '001-runs-first'
+export const SCHEMA_VERSION = '002-jobs'
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS agents (
@@ -109,6 +109,10 @@ CREATE TABLE IF NOT EXISTS runs (
   error_retryable   INTEGER,
   result_text       TEXT,
   transcript_ref    TEXT,
+  -- 批处理闸门用：本次 run 改动的文件（JSON 数组）与验收结论。
+  changed_files     TEXT,
+  verify_verdict    TEXT,
+  verify_json       TEXT,
   started_at        TEXT NOT NULL,
   ended_at          TEXT
 );

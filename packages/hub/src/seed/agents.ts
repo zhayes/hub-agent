@@ -40,7 +40,12 @@ export const SEED_AGENTS: readonly SeedAgent[] = [
       `"${DSH_APP}" "${DSH_BIN}" --profile acp`,
     allowedWrite: ['/Users/chad/.dsh'],
   },
-  { name: 'hermes', catalogId: 'hermes', command: 'hermes-acp', allowedWrite: ['/Users/chad/.hermes'] },
+  {
+    name: 'hermes',
+    catalogId: 'hermes',
+    command: 'hermes-acp',
+    allowedWrite: ['/Users/chad/.hermes'],
+  },
 ]
 
 /**

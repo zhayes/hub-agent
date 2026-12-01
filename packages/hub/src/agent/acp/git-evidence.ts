@@ -1,6 +1,6 @@
-import type { AgentHost } from '../host/agent-host'
 import type { SandboxNetworkMode } from '../../sandbox/types'
 import { newId } from '../../shared/id'
+import type { AgentHost } from '../host/agent-host'
 
 /**
  * 执行结束后的 git 证据。

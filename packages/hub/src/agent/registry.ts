@@ -1,9 +1,9 @@
 import { isAbsolute } from 'node:path'
-import { type AgentId, asAgentId } from './ids'
 import type { SandboxNetworkMode } from '../sandbox/types'
 import { HubError } from '../shared/errors'
 import { newId } from '../shared/id'
 import type { Db } from '../storage/db'
+import { type AgentId, asAgentId } from './ids'
 
 export interface AgentRecord {
   id: AgentId
@@ -255,12 +255,18 @@ export function recordAgentProbe(
     status: result.status,
     at: result.at,
     error: result.error ?? null,
+    modelOptions: null,
     capabilities: result.capabilities === undefined ? null : JSON.stringify(result.capabilities),
   })
 }
 
 export function findAgentByName(db: Db, name: string): AgentRecord | undefined {
   const row = db.prepare('SELECT * FROM agents WHERE name = ?').get(name) as AgentRow | undefined
+  return row === undefined ? undefined : toRecord(row)
+}
+
+export function findAgentById(db: Db, id: AgentId): AgentRecord | undefined {
+  const row = db.prepare('SELECT * FROM agents WHERE id = ?').get(id) as AgentRow | undefined
   return row === undefined ? undefined : toRecord(row)
 }
 
@@ -282,4 +288,17 @@ export function setAgentModelOptions(db: Db, id: AgentId, options: unknown): voi
     id,
     options: JSON.stringify(options),
   })
+}
+
+/** 读回 probe 落库的模型选项（未 probe 过时为 undefined）。 */
+export function getAgentModelOptions(db: Db, id: AgentId): unknown {
+  const row = db.prepare('SELECT model_options FROM agents WHERE id = ?').get(id) as
+    | { model_options: string | null }
+    | undefined
+  if (row === undefined || row.model_options === null) return undefined
+  try {
+    return JSON.parse(row.model_options)
+  } catch {
+    return undefined
+  }
 }

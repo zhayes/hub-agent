@@ -11,8 +11,8 @@ import {
   type SendRequestOptions,
   type SessionConfigOption,
 } from '@agentclientprotocol/sdk'
-import type { AgentExit, AgentProcess } from '../host/types'
 import { HubError } from '../../shared/errors'
+import type { AgentExit, AgentProcess } from '../host/types'
 import { type AcpExecutionEvent, mapSessionUpdate, permissionEvent } from './event'
 import { type AcpTransport, createAcpTransport } from './transport'
 

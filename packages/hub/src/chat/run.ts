@@ -1,0 +1,292 @@
+/**
+ * 会话服务（交互模式）：会话本体 CRUD + 一次对话回合。
+ *
+ * 一轮对话的具体执行在 `chat/turn.ts`（与批处理共用）；这里只负责
+ * 「谁在跑、能否再发、怎么取消、提问怎么等回答」。
+ */
+import { RunExecutor } from '../agent/executor'
+import { createBrainFromEnv } from '../brain/create-brain'
+import type { OrchestratorBrain } from '../brain/types'
+import type { PermissionMode } from '../policy/permission-mode'
+import type { SandboxProvider } from '../sandbox/types'
+import { HubError } from '../shared/errors'
+import { hubDir } from '../shared/paths'
+import type { Db } from '../storage/db'
+import {
+  appendChatMessage,
+  listChatMessages,
+  nextTurnSeq,
+  updateChatMessage,
+  updateChatThread,
+} from '../storage/queries/chat'
+import {
+  archiveThread,
+  type CreateThreadInput,
+  createThread,
+  getThread,
+  listThreads,
+  removeThread,
+  renameThread,
+  requireThread,
+  setPermissionMode,
+  setRunSettings,
+  setWorkspace,
+  type ThreadPage,
+} from './threads'
+import { runTurn, type TurnDeps } from './turn'
+import type { ChatMessage, ChatRunSettings, ChatThread, ChatThreadId } from './types'
+
+const HISTORY_MESSAGES = 40
+const HISTORY_TURNS = 24
+const HISTORY_CHARS = 6_000
+
+export interface ChatServiceOptions {
+  db: Db
+  provider: SandboxProvider
+  clientVersion: string
+  worktree?: string
+  home?: string
+  brain?: OrchestratorBrain
+  /** 与 jobs 共享同一个执行器时传入；缺省自建。 */
+  executor?: RunExecutor
+}
+
+interface PendingQuestion {
+  threadId: ChatThreadId
+  resolve: (answer: string) => void
+}
+
+export class ChatService {
+  private readonly db: Db
+  private readonly home: string
+  private readonly deps: TurnDeps
+  private readonly active = new Set<string>()
+  private readonly cancels = new Map<string, AbortController>()
+  private readonly pending = new Map<string, PendingQuestion>()
+
+  constructor(options: ChatServiceOptions) {
+    this.db = options.db
+    this.home = options.home ?? hubDir()
+    const executor =
+      options.executor ??
+      new RunExecutor({
+        db: this.db,
+        provider: options.provider,
+        clientVersion: options.clientVersion,
+      })
+    this.deps = {
+      db: this.db,
+      provider: options.provider,
+      executor,
+      brain: options.brain ?? createBrainFromEnv(),
+      clientVersion: options.clientVersion,
+      home: this.home,
+    }
+  }
+
+  /** 供 jobs 复用同一个执行器（避免同 thread 两个执行器视图）。 */
+  get runExecutor(): RunExecutor {
+    return this.deps.executor
+  }
+
+  createThread(input: CreateThreadInput = {}): ChatThread {
+    return createThread(this.db, input)
+  }
+
+  listThreads(limit = 50) {
+    return listThreads(this.db, limit)
+  }
+
+  getThread(id: string, page: ThreadPage = {}) {
+    return getThread(this.db, id, page)
+  }
+
+  renameThread(id: string, title: string): ChatThread {
+    return renameThread(this.db, id, title)
+  }
+
+  archiveThread(id: string): ChatThread {
+    this.assertIdle(id)
+    return archiveThread(this.db, id)
+  }
+
+  setPermissionMode(id: string, mode: PermissionMode): ChatThread {
+    return setPermissionMode(this.db, id, mode)
+  }
+
+  setWorkspace(id: string, worktree: string): ChatThread {
+    this.assertIdle(id)
+    return setWorkspace(this.db, id, worktree)
+  }
+
+  setRunSettings(id: string, settings: ChatRunSettings): ChatThread {
+    return setRunSettings(this.db, id, settings)
+  }
+
+  deleteThread(id: string): void {
+    this.assertIdle(id)
+    removeThread(this.db, id)
+  }
+
+  private assertIdle(id: string): void {
+    if (this.active.has(id)) {
+      throw new HubError('ACTION_REJECTED', 'thread already has an active run', { threadId: id })
+    }
+  }
+
+  async postMessage(id: string, input: { text: string }): Promise<ChatThread> {
+    const thread = requireThread(this.db, id)
+    const text = input.text.trim()
+    if (text.length === 0) {
+      throw new HubError('ACTION_REJECTED', 'message text is empty', { threadId: id })
+    }
+    if (this.active.has(thread.id)) {
+      throw new HubError('ACTION_REJECTED', 'thread already has an active run', { threadId: id })
+    }
+    if (thread.worktree === undefined || thread.worktree === '') {
+      throw new HubError('CONFIG_INVALID', '该会话还没有工作区，请先选择文件夹再发送', {})
+    }
+
+    const conversation = this.conversationOf(thread.id)
+    const turnSeq = nextTurnSeq(this.db, thread.id)
+    appendChatMessage(this.db, {
+      threadId: thread.id,
+      role: 'user',
+      kind: 'text',
+      content: text,
+      turnSeq,
+      finalize: true,
+    })
+    if (thread.title === 'New thread') {
+      updateChatThread(this.db, thread.id, { title: text.slice(0, 72) })
+    }
+    this.startTurn(thread, text, conversation, turnSeq)
+    return requireThread(this.db, thread.id)
+  }
+
+  async resume(id: string): Promise<ChatThread> {
+    const thread = requireThread(this.db, id)
+    if (this.active.has(thread.id)) {
+      throw new HubError('ACTION_REJECTED', 'thread already has an active run', { threadId: id })
+    }
+    if (thread.worktree === undefined || thread.worktree === '') {
+      throw new HubError('CONFIG_INVALID', '该会话还没有工作区，请先选择文件夹再发送', {})
+    }
+    const messages = listChatMessages(this.db, thread.id, { limit: HISTORY_MESSAGES })
+    const index = messages.findLastIndex((message) => message.role === 'user')
+    const lastUser = index === -1 ? undefined : messages[index]
+    if (lastUser === undefined) {
+      throw new HubError('ACTION_REJECTED', 'thread has no user message', { threadId: id })
+    }
+    const conversation = this.conversationOfMessages(messages.slice(0, index))
+    const turnSeq = nextTurnSeq(this.db, thread.id)
+    this.startTurn(thread, lastUser.content, conversation, turnSeq)
+    return requireThread(this.db, thread.id)
+  }
+
+  answer(id: string, messageId: string, answer: string): ChatThread {
+    const thread = requireThread(this.db, id)
+    const pending = this.pending.get(messageId)
+    if (pending === undefined || pending.threadId !== thread.id) {
+      throw new HubError('NOT_FOUND', `没有等待回答的问题：${messageId}`, { messageId })
+    }
+    this.pending.delete(messageId)
+    const turnSeq = nextTurnSeq(this.db, thread.id)
+    appendChatMessage(this.db, {
+      threadId: thread.id,
+      role: 'user',
+      kind: 'text',
+      content: answer,
+      turnSeq,
+      finalize: true,
+    })
+    try {
+      updateChatMessage(this.db, messageId, { status: 'ok', detail: JSON.stringify({ answer }) })
+    } catch {
+      // 问题行更新失败不影响回答
+    }
+    pending.resolve(answer)
+    return requireThread(this.db, thread.id)
+  }
+
+  cancel(id: string): boolean {
+    const controller = this.cancels.get(id)
+    if (controller !== undefined) controller.abort()
+    void this.deps.executor.cancelThread(id)
+    this.releasePending(id, '')
+    return controller !== undefined
+  }
+
+  private releasePending(threadId: string, answer: string): void {
+    for (const [messageId, pending] of this.pending) {
+      if (pending.threadId !== threadId) continue
+      this.pending.delete(messageId)
+      pending.resolve(answer)
+    }
+  }
+
+  private startTurn(
+    thread: ChatThread,
+    message: string,
+    conversation: Array<{ role: 'user' | 'assistant'; content: string }>,
+    turnSeq: number,
+  ): void {
+    const threadId = thread.id
+    this.active.add(threadId)
+    const controller = new AbortController()
+    this.cancels.set(threadId, controller)
+    updateChatThread(this.db, threadId, { status: 'active' })
+    void runTurn(this.deps, {
+      thread,
+      message,
+      conversation,
+      turnSeq,
+      signal: controller.signal,
+      onQuestion: (messageId) =>
+        new Promise<string>((resolve) => {
+          this.pending.set(messageId, { threadId, resolve })
+        }),
+    }).finally(() => {
+      this.active.delete(threadId)
+      this.cancels.delete(threadId)
+      this.releasePending(threadId, '')
+    })
+  }
+
+  private conversationOf(
+    threadId: ChatThreadId,
+  ): Array<{ role: 'user' | 'assistant'; content: string }> {
+    return this.conversationOfMessages(
+      listChatMessages(this.db, threadId, { limit: HISTORY_MESSAGES }),
+    )
+  }
+
+  private conversationOfMessages(
+    messages: readonly ChatMessage[],
+  ): Array<{ role: 'user' | 'assistant'; content: string }> {
+    const turns: Array<{ role: 'user' | 'assistant'; content: string }> = []
+    for (const message of messages) {
+      if (message.role === 'system') continue
+      if (message.kind !== 'text') continue
+      const content = message.content.trim()
+      if (content === '') continue
+      turns.push({ role: message.role, content: content.slice(0, 4_000) })
+    }
+    const windowed = turns.slice(-HISTORY_TURNS)
+    while (
+      windowed.length > 0 &&
+      windowed.reduce((total, turn) => total + turn.content.length, 0) > HISTORY_CHARS
+    ) {
+      windowed.shift()
+    }
+    return windowed
+  }
+
+  async dispose(): Promise<void> {
+    await this.deps.executor.dispose()
+  }
+}
+
+export function createChatService(options: ChatServiceOptions): ChatService {
+  return new ChatService(options)
+}

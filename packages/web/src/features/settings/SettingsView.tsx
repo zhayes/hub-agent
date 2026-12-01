@@ -13,7 +13,6 @@ import { toast } from '../../components/ui/Toaster'
 import { type ModelConfigView, type ProviderSummary, settingsApi } from '../../shared/api'
 import type { Locale, MessageKey, Translator } from '../../shared/i18n'
 import type { ThemeController, ThemePreference } from '../../shared/theme'
-import { ConnectionsView } from '../connections/ConnectionsView'
 import { RegistryView } from '../registry/RegistryView'
 import {
   isCustomProvider,
@@ -130,7 +129,9 @@ export function SettingsView(props: { section: SettingsSection }) {
               <RegistryView />
             </Show>
             <Show when={props.section === 'connections'}>
-              <ConnectionsView />
+              <p class="text-meta text-ink-3">
+                跨机连接（A2A）将在 Step 6 按 runs-first 重写；当前仅保留本地编排。
+              </p>
             </Show>
           </div>
         </div>

@@ -496,6 +496,25 @@ runtime/verify/runner.ts → verify/runner.ts
 
 **不碰**：jobs / tick / A2A。
 
+#### Step 3 进展（已落地）
+
+- **tools/**：12 个工具 + `registry.ts`（装配，非 barrel）：`agent-start/status/wait/send/cancel/set-model/models/list/transcript`、`git-diff`、`verify-run`、`ask-user`；另有 `fold.ts`（ACP 事件 → 工具卡/思考/输出）、`model-options.ts`（解析 `model_options` 的不透明 `value`）。
+- **执行器**：新增 `agent/executor.ts`（`RunExecutor`）。`start()` 立即返回 runId，prompt 后台跑；终态写 `runs` + transcript；`wait/cancel/cancelThread/setModel`。所有失败经 `agent/errors.ts` 归一为结构化 `RunError`。
+- **brain**：`brain/types.ts` 改为 `run(input, sink)`；`pi/pi-brain.ts` 直接带工具跑一轮；`pi/prompt.ts` 写「工具清单 + 失败应对（换模型/换 agent/问人）+ 不自证完成」；删除 `meta-tools.ts`、`result-text.ts`、`create-brain` 里的 scripted 分支。
+- **chat**：`chat-service.ts` 拆为 `threads.ts`（会话本体）/ `run.ts`（`ChatService`：一轮对话）/ `stream.ts`（SSE）；消息按方案 B（`seq` 单写者分配、`finalized_at`、`status`）。`storage/queries/chat.ts` 按新 schema 重写，并加 `sweepUnfinalizedMessages` 启动收敛。删除 `event-sink.ts` / `agent-outputs.ts` / `history-results.ts`。
+- **HTTP**：新增 `GET /api/v1/runs/:id`、`GET /api/v1/runs/:id/transcript`、`GET /api/v1/agents/:name/models`、`POST /api/v1/chat/threads/:id/answers`（回答 `ask_user`）；删除 tasks/approvals/clarifications/executions/events/a2a 路由。旧控制台仍拉 `/tasks`、`/approvals`，先返回空集合过渡（Step 5 删除）。
+- **server/CLI**：`server.ts` 去掉 a2a / 调度器 / 恢复扫描，启动只做「残留 run → interrupted」「未定稿消息收敛」；`cli.ts` 收敛为 `web/init/doctor/config/logs/maintenance/clean/agent *`。
+- **架构守护**：`.dependency-cruiser.cjs` 按新分层重写（R2/R5/R6/R8/R9 + runs/storage/tools/chat 反向依赖）。
+
+**与计划的偏差**：
+1. `storage/queries/chat.ts` 的 `listChatMessages` 额外接受 `before`（时间戳）游标，兼容旧前端的「加载更早」；新代码用 `beforeSeq`。
+2. 旧控制台里 tasks/approvals/connections/任务详情暂时置空或占位（Step 5 重做 run 视图），以保持 `pnpm typecheck` 绿；聊天主路径（发消息 / SSE / 工具卡 / ask_user）已接新模型。
+3. `registry.recordAgentProbe` 修复了一个既有 bug：SQL 引用 `@modelOptions` 但未绑定。
+
+**验收（自动化）**：`pnpm typecheck` / `pnpm lint`（0 error）/ `pnpm arch` / `pnpm test:unit`（386 passed）全绿；新增/重写 `chat`、`pi-brain`、`model-options`、`http`、`maintenance`、`agent-presence*` 单测。
+
+**待手工 e2e**（DoD §Step 3）：派活 → 额度不足 → 换模型续跑 → 成功；取消；resume。需要真实 dsh 与耗尽额度的 provider，留待联调。
+
 ---
 
 ### Step 4：批处理 → 无人值守可用
@@ -536,6 +555,32 @@ runtime/verify/runner.ts → verify/runner.ts
 5. `maxParallel=5` 生效：6 个 job 同时提交，只并发 5
 
 **不碰**：A2A。
+
+#### Step 4 进展（已落地）
+
+- **`jobs/`**：
+  - `store.ts`：`createJob/getJob/listJobs/activeJobs/countRunningJobs` + `claimJob/releaseJob`（双层防重入；DB `tick_owner` + 过期窗口）+ `updateJob/addJobBudget`。
+  - `policy.ts`：`evaluateBudget`（maxRuns / maxWallClock）、`detectNoProgress`（最近 3 个 run 无改动且同错误）、`completionGate`（最近 run 必须 succeeded；`require_verify=1` 时 verify=fail 拦下）、`listJobRunSummaries/renderRunSummary`（给无状态 Pi 的“上一轮进展”）。
+  - `tick.ts`：`JobsRunner`。每 5s 领一批 job，**每 job 每 tick 只跑一轮**；进程内 `inFlight` + DB claim 双层并发保护；`maxParallel` 默认 5。
+  - `reaper.ts`：启动调用 `markInterrupted` + `sweepUnfinalizedMessages` + 清 job 占位。
+  - `notify.ts`：进程内 job 通知总线（`/api/v1/jobs/stream` 订阅；UI 徽标/通知留 Step 5）。
+- **回合复用**：抽出 `chat/turn.ts`（`runTurn`），交互 `chat/run.ts` 与 `jobs/tick.ts` 共用同一套工具/消息写入；批处理模式 `ask_user` 不阻塞，直接置 `needsHuman → blocked`。
+- **预算闸门在工具层**：`agent_start` 检查 `ToolContext.budget`（`maxRuns` / 墙钟），超额返回 `budget_exhausted`，不把预算写进提示词。
+- **完成判定**：一轮结束若「没有新派活 + 没有在跑 run」→ 过闸门（`completionGate`）后 `done`；`0 run` 且 Pi 直接给出结论也视为完成。否则留待下一 tick（Pi 靠 `runs` 摘要重建上下文）。
+- **HTTP**：`POST/GET /api/v1/jobs`、`GET /api/v1/jobs/:id`、`GET /api/v1/jobs/stream`（SSE）、`POST /api/v1/jobs/:id/{pause,resume,cancel,budget}`、`POST /api/v1/chat/threads/:id/handoff`。
+- **CLI**：`ha job new/list/show/pause/resume/cancel/budget`。
+- **schema**：`SCHEMA_VERSION=002-jobs`；`runs` 增加 `changed_files` / `verify_verdict` / `verify_json`（仍为 7 张表）。`migrate` 增加幂等补列，旧 dev 库不会被 `IF NOT EXISTS` 卡住。
+- **启动**：`startHub` 先 `recoverJobs`，再装配共享 `RunExecutor` + `brain` + `ChatService` + `JobsRunner`（`jobsIntervalMs=0` 可关）。
+
+**与计划的偏差**：
+1. 计划写“每 tick 一轮；Pi 说还要继续就留到下一 tick”，但未定义「完成」信号。实现采用「本轮未派活且无在跑 run → 过闸 done」的约定（无需新增 `job_done` 工具）。
+2. `require_verify=1` 采用「最近 run 必须 succeeded；若跑过 `verify_run` 且结论为 fail 则拦下」的宽松口径（避免默认 job 因没跑验收而被永久 blocked）。
+3. 验收结论落在 `runs.verify_verdict`（`verify_run` 工具写），而不是新增表——保持 7 表不变量。
+4. `changed_files` 由执行器在 run 结束时写入，供空转闸统计。
+
+**验收（自动化）**：`jobs.test.ts` 13 个用例（store / policy / tick / reaper），覆盖 `maxRuns`、墙钟、空转闸、`completionGate`、`maxParallel=5`（6 job 只起 5）、reaper 收敛。`pnpm typecheck / lint / arch / test:unit`（399 passed）全绿。
+
+**待手工联调**（DoD §Step 4）：kill -9 后续跑、真实 provider 的自动拆解、通知授权（Web Notification）。需要真实 dsh。
 
 ---
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { seedAgents } from '../seed/agents'
 /**
  * 独立的建库入口（Step 1 验收用）。
  *
@@ -8,7 +9,6 @@
  *   pnpm tsx packages/hub/src/bin/init-db.ts
  */
 import { dbPath, hubDir } from '../shared/paths'
-import { seedAgents } from '../seed/agents'
 import { openDatabase } from '../storage/db'
 import { migrate } from '../storage/migrate'
 import { TABLES } from '../storage/schema'

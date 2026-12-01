@@ -37,7 +37,6 @@ import {
 } from '@ui-sdk/solid/toast'
 import { createSignal, For, onCleanup, Show } from 'solid-js'
 import { AgentAvatar } from '../components/ui/AgentAvatar'
-import { ApprovalCard, type ApprovalState } from '../components/ui/ApprovalCard'
 import { Button, buttonClass } from '../components/ui/Button'
 import { DiffPatch } from '../components/ui/DiffPatch'
 import { DiffView } from '../components/ui/DiffView'
@@ -112,7 +111,6 @@ export function DevUiView() {
     'The session cookie is written after requireSession() redirects,',
   )
   const [streaming, setStreaming] = createSignal(true)
-  const [approval, setApproval] = createSignal<ApprovalState>('pending')
   const [action, setAction] = createSignal<string>()
   const [rows, setRows] = createSignal(0)
   const [renderMs, setRenderMs] = createSignal<number>()
@@ -512,19 +510,9 @@ export function DevUiView() {
 
             <div class="lg:col-span-2">
               <p class={label}>Approval</p>
-              <div class="mt-2">
-                <ApprovalCard
-                  title="Push the fix to origin"
-                  resource="git push origin fix/auth-redirect-loop"
-                  risk="high"
-                  state={approval()}
-                  onApprove={() => setApproval('approved')}
-                  onReject={() => setApproval('rejected')}
-                />
-              </div>
-              <Button variant="ghost" class="mt-3" onClick={() => setApproval('pending')}>
-                Reset decision
-              </Button>
+              <p class="mt-2 text-meta text-ink-3">
+                runs-first：审批实体已移除，需要人拍板时由 agent 用 ask_user 提问。
+              </p>
             </div>
           </div>
         </Section>

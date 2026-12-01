@@ -1,12 +1,14 @@
 /**
- * 会话与消息的领域类型。
+ * 会话与消息的领域类型（runs-first）。
  *
- * 从 `domain/chat.ts` 迁出：任务域（goal/task）字段已删除，改为
- * 「会话可挂一个 job」+「消息可挂一次 run」。
+ * 与旧的「任务状态机」版本相比：
+ *   - 不再有 goal/task/approval/clarification 外键；
+ *   - 消息可以挂一次 `run`（`runId`），工具行用 `status` 表达 running/ok/error；
+ *   - 流式中 `finalizedAt` 为 null，落定后写时间戳。
  */
 import type { PermissionMode } from '../policy/permission-mode'
 
-/** 品牌类型统一退化为 string：任务域的 id 体系已随状态机删除。 */
+/** 品牌类型统一退化为 string：id 体系随任务域删除。 */
 export type ChatThreadId = string
 export type ChatMessageId = string
 export type Timestamp = string
@@ -16,21 +18,20 @@ export type ChatThreadStatus = 'idle' | 'active' | 'waiting' | 'completed' | 'fa
 
 export type ChatRole = 'user' | 'assistant' | 'system'
 
-/** 一行可渲染内容。`text`/`thought`/`tool`/`ask_user`/`notice` 是新模型的种类。 */
-export type ChatMessageKind =
-  | 'text'
-  | 'thought'
-  | 'tool'
-  | 'ask_user'
-  | 'notice'
-  | 'error'
+/**
+ * 一行可渲染内容。
+ *
+ * - `text`：正文（用户/助手）；
+ * - `thought`：模型思考（可折叠）；
+ * - `tool`：工具卡，`status` 为 pending / running / ok / error；
+ * - `ask_user`：需要用户回答的问题（`detail` 里带 options）；
+ * - `notice`：系统提示（模型切换、上下文重置等）；
+ * - `error`：失败信息。
+ */
+export type ChatMessageKind = 'text' | 'thought' | 'tool' | 'ask_user' | 'notice' | 'error'
 
-/** 交付方式（只保留用户能真正拿走的两种）。 */
-export type DeliveryMode = 'branch-only' | 'patch-export'
-
-export function isDeliveryMode(value: unknown): value is DeliveryMode {
-  return value === 'branch-only' || value === 'patch-export'
-}
+/** 工具卡状态。 */
+export type ChatToolStatus = 'pending' | 'running' | 'ok' | 'error'
 
 /** 会话级运行设置：只保留「允许参与本次运行的 Agent」。 */
 export interface ChatRunSettings {
@@ -74,7 +75,7 @@ export function serializeRunSettings(settings: ChatRunSettings): string {
 export interface ChatThread {
   id: ChatThreadId
   title: string
-  /** 「转后台」后指向对应 job；null/undefined = 纯交互会话。 */
+  /** 「转后台」后指向对应 job；undefined = 纯交互会话。 */
   jobId?: string
   status: ChatThreadStatus
   /** 本会话的工作区（绝对路径）。缺省表示不可执行，不回落进程 cwd。 */
@@ -91,31 +92,20 @@ export interface ChatMessage {
   threadId: ChatThreadId
   /** 工具卡/文本所属的那次派活。 */
   runId?: string
+  /** 每 thread 单调递增（单写者分配，唯一索引兜底）。 */
   seq: number
+  /** 一个用户回合内的序号，同回合的消息共享。 */
   turnSeq: number
   role: ChatRole
   kind: ChatMessageKind
   content: string
-  /** 结构化明细（工具入参/结果 JSON）。 */
+  /** 结构化明细（工具入参/结果、ask_user options）。 */
   detail?: string
   agentName?: string
   /** tool 行：pending | running | ok | error。 */
-  status?: string
+  status?: ChatToolStatus
   /** null = 还在流；非 null = 已定稿。 */
   finalizedAt?: Timestamp
   createdAt: Timestamp
   updatedAt: Timestamp
 }
-
-/** 进度阶段（旧 UI 用；Step 3 收敛为 tool/thought/text）。 */
-export type ChatProgressStage =
-  | 'thinking'
-  | 'planned'
-  | 'dispatching'
-  | 'retrying'
-  | 'waiting'
-  | 'completed'
-  | 'failed'
-  | 'tool'
-  | 'thought'
-  | 'output'

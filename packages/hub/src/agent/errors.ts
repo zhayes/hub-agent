@@ -46,7 +46,8 @@ const RULES: readonly Rule[] = [
     code: 'provider_auth',
     retryable: false,
     hint: '凭据无效或过期，需要重新登录 / 配置 API key',
-    pattern: /\b401\b|\b403\b|unauthor|forbidden|sign\s*in\s*required|authentication\s*required|not\s*authenticated|login\s*required|需要登录/i,
+    pattern:
+      /\b401\b|\b403\b|unauthor|forbidden|sign\s*in\s*required|authentication\s*required|not\s*authenticated|login\s*required|需要登录/i,
   },
   {
     code: 'model_not_found',

@@ -3,18 +3,8 @@ import type { SandboxProvider } from '../sandbox/types'
 import { HubError } from '../shared/errors'
 import type { Db } from '../storage/db'
 import { type Catalog, loadBuiltinCatalog } from './discovery/catalog'
-import {
-  type DetectContext,
-  evaluateDetect,
-  expandHome,
-  renderCommand,
-} from './discovery/detect'
-import {
-  type AuthenticateResult,
-  authenticateAgent,
-  type ProbeResult,
-  probeAgent,
-} from './probe'
+import { type DetectContext, evaluateDetect, expandHome, renderCommand } from './discovery/detect'
+import { type AuthenticateResult, authenticateAgent, type ProbeResult, probeAgent } from './probe'
 import {
   type AgentRecord,
   addAgent,

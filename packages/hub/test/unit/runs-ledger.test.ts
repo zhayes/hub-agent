@@ -14,9 +14,9 @@ function open(): Db {
   db.prepare(
     'INSERT INTO agents (id, name, command, status, network_mode, created_at) VALUES (?,?,?,?,?,?)',
   ).run('ag1', 'dsh', 'cmd', 'online', 'agent-managed', t)
-  db.prepare('INSERT INTO projects (id, name, root_path, vcs, allowed_paths, isolation, created_at) VALUES (?,?,?,?,?,?,?)').run(
-    'p1', 'proj', '/tmp/p1', 'git', '["/tmp/p1"]', 'worktree', t,
-  )
+  db.prepare(
+    'INSERT INTO projects (id, name, root_path, vcs, allowed_paths, isolation, created_at) VALUES (?,?,?,?,?,?,?)',
+  ).run('p1', 'proj', '/tmp/p1', 'git', '["/tmp/p1"]', 'worktree', t)
   db.prepare(
     'INSERT INTO chat_threads (id, title, status, created_at, updated_at) VALUES (?,?,?,?,?)',
   ).run('th1', 'thread', 'active', t, t)
@@ -95,7 +95,9 @@ describe('runs ledger', () => {
     expect(ids).toEqual([run.id])
     expect(getRun(db, run.id)?.status).toBe('interrupted')
 
-    const lease = db.prepare('SELECT status, released_at FROM workspace_leases WHERE id = ?').get('l1') as {
+    const lease = db
+      .prepare('SELECT status, released_at FROM workspace_leases WHERE id = ?')
+      .get('l1') as {
       status: string
       released_at: string | null
     }

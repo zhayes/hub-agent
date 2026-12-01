@@ -4,7 +4,8 @@ import { classifyAgentError } from '../../src/agent/errors'
 describe('agent error 分类', () => {
   it('额度不足（dsh 的真实返回）', () => {
     const e = classifyAgentError({
-      message: 'turn failed: Insufficient Balance (request_id: 1532b6be-2c6a-41d4-8211-95ad5be237b5)',
+      message:
+        'turn failed: Insufficient Balance (request_id: 1532b6be-2c6a-41d4-8211-95ad5be237b5)',
       provider: 'deepseek-official',
       model: 'deepseek-v4-flash',
     })
@@ -15,7 +16,9 @@ describe('agent error 分类', () => {
   })
 
   it('限流可重试', () => {
-    expect(classifyAgentError({ message: 'HTTP 429 Too Many Requests' }).code).toBe('provider_rate_limit')
+    expect(classifyAgentError({ message: 'HTTP 429 Too Many Requests' }).code).toBe(
+      'provider_rate_limit',
+    )
   })
 
   it('认证不可重试', () => {

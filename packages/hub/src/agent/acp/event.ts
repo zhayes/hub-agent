@@ -3,8 +3,8 @@ import type {
   Implementation,
   PermissionOption,
   PlanEntry,
-  SessionConfigOption,
   RequestPermissionRequest,
+  SessionConfigOption,
   SessionUpdate,
   ToolCallUpdate,
 } from '@agentclientprotocol/sdk'

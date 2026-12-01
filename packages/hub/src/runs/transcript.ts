@@ -30,11 +30,7 @@ export interface TranscriptPage {
 }
 
 /** 按行分页读取（offset/limit 以「行」为单位）。 */
-export function readTranscriptPage(
-  ref: string,
-  offset = 0,
-  limit = 50,
-): TranscriptPage {
+export function readTranscriptPage(ref: string, offset = 0, limit = 50): TranscriptPage {
   let text: string
   try {
     text = readFileSync(ref, 'utf8')

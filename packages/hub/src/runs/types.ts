@@ -1,12 +1,6 @@
 /** 一次派活的不可改写事实。终态不回退；重试 = 新 run。 */
 
-export type RunStatus =
-  | 'starting'
-  | 'running'
-  | 'succeeded'
-  | 'failed'
-  | 'canceled'
-  | 'interrupted'
+export type RunStatus = 'starting' | 'running' | 'succeeded' | 'failed' | 'canceled' | 'interrupted'
 
 export const TERMINAL_RUN_STATUSES = [
   'succeeded',

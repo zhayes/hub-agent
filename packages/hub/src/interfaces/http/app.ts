@@ -2,21 +2,19 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, normalize, resolve } from 'node:path'
 import type { Context } from 'hono'
 import { Hono } from 'hono'
+import { adoptAgent, loginAgent, verifyAgent } from '../../agent/adopt'
+import { scanAgents } from '../../agent/discovery/scan'
 import {
   pickDirectory as nativePickDirectory,
   type PickDirectoryOutcome,
 } from '../../agent/host/native-picker'
-import { isDeliveryMode, normalizeRunSettings } from '../../chat/types'
-import type { ChatThreadId } from '../../chat/types'
-import { isPermissionMode } from '../../domain/status'
-import { acceptExecution, rejectExecution } from '../../runtime/acceptance'
-import { adoptAgent, loginAgent, verifyAgent } from '../../agent/adopt'
-import { scanAgents } from '../../agent/discovery/scan'
-import { listAgents, removeAgent, setAgentStatus } from '../../agent/registry'
-import { decideApproval, listApprovals } from '../../runtime/approval'
-import type { ChatService } from '../../chat/chat-service'
-import { getClarification } from '../../runtime/clarify'
-import { listDecisions } from '../../runtime/decision-record'
+import {
+  findAgentByName,
+  getAgentModelOptions,
+  listAgents,
+  removeAgent,
+  setAgentStatus,
+} from '../../agent/registry'
 import {
   deleteProvider,
   listProviders,
@@ -24,23 +22,23 @@ import {
   readModelConfig,
   writeModelConfig,
 } from '../../brain/model-config/model-config'
-import { readTaskFile } from '../../runtime/task-files'
-import { deliverTask } from '../../runtime/workspace/deliver'
+import type { ChatService } from '../../chat/run'
+import { createThreadStream } from '../../chat/stream'
+import { normalizeRunSettings } from '../../chat/types'
+import type { JobNotifier } from '../../jobs/notify'
+import { addJobBudget, createJob, getJob, listJobs, updateJob } from '../../jobs/store'
+import type { JobsRunner } from '../../jobs/tick'
+import type { JobBudget, JobStatus } from '../../jobs/types'
+import { isPermissionMode } from '../../policy/permission-mode'
+import { getRun } from '../../runs/store'
+import { readTranscriptPage } from '../../runs/transcript'
 import type { SandboxProvider } from '../../sandbox/types'
-import { type ErrorCode, HubError } from '../../shared/errors'
+import { HubError } from '../../shared/errors'
 import { hubDir, resolvePiAgentDir } from '../../shared/paths'
 import type { Db } from '../../storage/db'
 import { listAgentPresence } from '../../storage/queries/agent-presence'
-import {
-  getChatThread,
-  listChatMessagesAfter,
-  listChatMessagesUpdatedAfter,
-  maxChatUpdatedAt,
-} from '../../storage/queries/chat'
-import { listEventsSince } from '../../storage/queries/events'
-import { getTaskEvidence } from '../../storage/queries/evidence'
-import { listTasks } from '../../storage/queries/tasks'
-import { type A2aHttpDeps, mountA2aRoutes } from './a2a'
+import { parseModelOptions } from '../../tools/model-options'
+import { ensureProject } from '../../workspace/project'
 
 export interface HttpAppOptions {
   db: Db
@@ -50,6 +48,10 @@ export interface HttpAppOptions {
   webDist?: string
   /** Chat 需要 provider；测试可注入 fake，未注入时端点 501 */
   chat?: ChatService
+  /** 批处理 runner；缺省时 job 端点仍可建/改库，但不会自动 tick。 */
+  jobs?: JobsRunner
+  /** job 状态通知总线（SSE）。 */
+  jobNotifier?: JobNotifier
   /** Pi profile 目录（models.json / settings.json）；缺省见 resolvePiAgentDir */
   modelDir?: string
   /** 接入/验证需要起进程；缺省时相关端点返回 501 */
@@ -61,8 +63,6 @@ export interface HttpAppOptions {
    * 注意：它**不接受路径参数**，只能返回用户在系统框里选的目录。
    */
   pickDirectory?: (options?: { prompt?: string }) => Promise<PickDirectoryOutcome>
-  /** 跨机连接端点；不传时相关路由不存在（测试与嵌入场景）。 */
-  a2a?: A2aHttpDeps
 }
 
 export function createHttpApp(options: HttpAppOptions): Hono {
@@ -115,88 +115,7 @@ export function createHttpApp(options: HttpAppOptions): Hono {
     }
   })
 
-  app.get('/api/v1/tasks', (context) => {
-    const limit = Number.parseInt(context.req.query('limit') ?? '50', 10)
-    return context.json({ ok: true, tasks: listTasks(db, Number.isFinite(limit) ? limit : 50) })
-  })
-
-  app.get('/api/v1/tasks/:id/file', (context) => {
-    const path = context.req.query('path')
-    if (path === undefined || path === '') {
-      return context.json({ code: 'ACTION_REJECTED', message: '缺少 path' }, 400)
-    }
-    try {
-      return context.json({ ok: true, file: readTaskFile(db, context.req.param('id'), path) })
-    } catch (error) {
-      return errorResponse(context, error)
-    }
-  })
-
-  app.get('/api/v1/tasks/:id', (context) => {
-    const view = getTaskEvidence(db, context.req.param('id'))
-    return view === undefined
-      ? context.json({ code: 'NOT_FOUND', message: 'task not found' }, 404)
-      : context.json({ ok: true, ...view })
-  })
-
-  app.get('/api/v1/tasks/:id/evidence', (context) => {
-    const view = getTaskEvidence(db, context.req.param('id'))
-    return view === undefined
-      ? context.json({ code: 'NOT_FOUND', message: 'task not found' }, 404)
-      : context.json({
-          ok: true,
-          task: view.task,
-          executions: view.executions,
-          verifications: view.verifications,
-        })
-  })
-
-  app.get('/api/v1/tasks/:id/plan', (context) => {
-    const view = getTaskEvidence(db, context.req.param('id'))
-    return view === undefined
-      ? context.json({ code: 'NOT_FOUND', message: 'task not found' }, 404)
-      : context.json({ ok: true, task: view.task, subtasks: view.subtasks })
-  })
-
-  app.get('/api/v1/tasks/:id/decisions', (context) => {
-    const view = getTaskEvidence(db, context.req.param('id'))
-    return view === undefined
-      ? context.json({ code: 'NOT_FOUND', message: 'task not found' }, 404)
-      : context.json({ ok: true, decisions: listDecisions(db, view.task.goalId) })
-  })
-
-  /**
-   * 交付（PRD §6.12.4）：用户显式选一次交付方式。
-   *
-   * 只有两种：branch-only 保留分支、patch-export 导出补丁。
-   * 合并进主干是人的动作，不提供 auto-merge（ADR 0031）。
-   */
-  app.post('/api/v1/tasks/:id/deliver', async (context) => {
-    const body = await context.req.json<{ mode?: unknown }>().catch((): { mode?: unknown } => ({}))
-    const mode = body.mode ?? 'branch-only'
-    if (!isDeliveryMode(mode)) {
-      return context.json(
-        {
-          code: 'INVALID_INPUT',
-          message: '交付方式只能是 branch-only / patch-export',
-        },
-        400,
-      )
-    }
-    try {
-      return context.json({ ok: true, delivery: deliverTask(db, context.req.param('id'), mode) })
-    } catch (error) {
-      return errorResponse(context, error)
-    }
-  })
-
-  /* 澄清卡片要 options 才能渲染成按钮：答案必须精确命中选项，手打文本会被拒。 */
-  app.get('/api/v1/clarifications/:id', (context) => {
-    const clarification = getClarification(db, context.req.param('id'))
-    return clarification === undefined
-      ? context.json({ code: 'NOT_FOUND', message: 'clarification not found' }, 404)
-      : context.json({ ok: true, clarification })
-  })
+  /* ---------- 会话 ---------- */
 
   app.post('/api/v1/chat/threads', async (context) => {
     if (options.chat === undefined) return context.json({ code: 'NOT_IMPLEMENTED' }, 501)
@@ -243,12 +162,6 @@ export function createHttpApp(options: HttpAppOptions): Hono {
     }
   })
 
-  /**
-   * 弹系统目录选择框（新增会话选工作区）。
-   *
-   * 刻意**不收任何路径参数**：它只能返回用户在系统框里亲手选的目录，
-   * 因此不可能被用来探测服务器上的任意目录。
-   */
   app.post('/api/v1/fs/pick-directory', async (context) => {
     const picker =
       options.pickDirectory ??
@@ -263,10 +176,7 @@ export function createHttpApp(options: HttpAppOptions): Hono {
         return context.json({ code: 'PICKER_BUSY', message: '已有一个选择框在等待用户操作' }, 409)
       case 'unsupported':
         return context.json(
-          {
-            code: 'UNSUPPORTED_PLATFORM',
-            message: '当前平台没有系统目录选择框，请手动填写路径',
-          },
+          { code: 'UNSUPPORTED_PLATFORM', message: '当前平台没有系统目录选择框，请手动填写路径' },
           501,
         )
     }
@@ -324,14 +234,12 @@ export function createHttpApp(options: HttpAppOptions): Hono {
       if (body.archived === true) {
         thread = options.chat.archiveThread(context.req.param('id'))
       }
-      /* 切换权限档 / 补齐工作区（旧会话）。都只影响后续回合。 */
       if (isPermissionMode(body.permissionMode)) {
         thread = options.chat.setPermissionMode(context.req.param('id'), body.permissionMode)
       }
       if (typeof body.worktree === 'string' && body.worktree.trim() !== '') {
         thread = options.chat.setWorkspace(context.req.param('id'), body.worktree)
       }
-      /* 运行设置（验收命令 / 可用 Agent / 预算）只影响后续回合。 */
       if (body.runSettings !== undefined) {
         thread = options.chat.setRunSettings(
           context.req.param('id'),
@@ -341,10 +249,7 @@ export function createHttpApp(options: HttpAppOptions): Hono {
       return context.json({ ok: true, thread })
     } catch (error) {
       return context.json(
-        {
-          code: 'CHAT_REJECTED',
-          message: error instanceof Error ? error.message : String(error),
-        },
+        { code: 'CHAT_REJECTED', message: error instanceof Error ? error.message : String(error) },
         409,
       )
     }
@@ -357,16 +262,12 @@ export function createHttpApp(options: HttpAppOptions): Hono {
       return context.json({ ok: true })
     } catch (error) {
       return context.json(
-        {
-          code: 'CHAT_REJECTED',
-          message: error instanceof Error ? error.message : String(error),
-        },
+        { code: 'CHAT_REJECTED', message: error instanceof Error ? error.message : String(error) },
         409,
       )
     }
   })
 
-  /* 中断当前运行：只请求取消，Runtime 负责取消 ACP 会话并收敛状态。 */
   app.post('/api/v1/chat/threads/:id/cancel', (context) => {
     if (options.chat === undefined) return context.json({ code: 'NOT_IMPLEMENTED' }, 501)
     try {
@@ -374,84 +275,22 @@ export function createHttpApp(options: HttpAppOptions): Hono {
       return context.json({ ok: true, cancelled })
     } catch (error) {
       return context.json(
-        {
-          code: 'CHAT_REJECTED',
-          message: error instanceof Error ? error.message : String(error),
-        },
+        { code: 'CHAT_REJECTED', message: error instanceof Error ? error.message : String(error) },
         409,
       )
     }
   })
 
-  /* 消息增量推送：客户端不再轮询整页。游标形如 `<createdAt>~<messageId>`。 */
+  /* 消息增量推送：客户端带 seq 游标重连即可续传。 */
   app.get('/api/v1/chat/threads/:id/stream', (context) => {
-    const threadId = asChatThreadId(context.req.param('id'))
-    if (getChatThread(db, threadId) === undefined) {
+    const threadId = context.req.param('id')
+    if (options.chat?.getThread(threadId) === undefined) {
       return context.json({ code: 'NOT_FOUND', message: 'thread not found' }, 404)
     }
     const raw = context.req.header('last-event-id') ?? context.req.query('after') ?? ''
     const parsed = Number.parseInt(raw, 10)
-    let cursor = Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined
-
-    const encoder = new TextEncoder()
-    const stream = new ReadableStream({
-      start(controller) {
-        let closed = false
-        let lastStatus = ''
-        let updateCursor = ''
-        const send = (event: string, data: unknown, id?: number) => {
-          const frame = `${id === undefined ? '' : `id: ${id}\n`}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
-          controller.enqueue(encoder.encode(frame))
-        }
-        /* Drain the backlog before reporting the thread status, so a finished
-           thread still delivers its final messages before the stream closes. */
-        const flush = (): void => {
-          for (;;) {
-            const batch = listChatMessagesAfter(db, threadId, cursor, 100)
-            for (const entry of batch) {
-              send('message', entry.message, entry.seq)
-              cursor = entry.seq
-              const stamp = entry.message.updatedAt
-              if (stamp !== undefined && stamp > updateCursor) updateCursor = stamp
-            }
-            if (batch.length < 100) return
-          }
-        }
-        const close = () => {
-          if (closed) return
-          closed = true
-          clearInterval(timer)
-          try {
-            controller.close()
-          } catch {
-            // already closed
-          }
-        }
-        const tick = () => {
-          if (closed) return
-          /* 首帧前把所有已存在的消息当成“已读”，只推之后的原地更新。 */
-          if (updateCursor === '') updateCursor = maxChatUpdatedAt(db, threadId) ?? ''
-          flush()
-          if (updateCursor !== '') {
-            for (const message of listChatMessagesUpdatedAfter(db, threadId, updateCursor, 100)) {
-              const stamp = message.updatedAt
-              if (stamp !== undefined) updateCursor = stamp > updateCursor ? stamp : updateCursor
-              send('message.update', message)
-            }
-          }
-          const thread = getChatThread(db, threadId)
-          if (thread === undefined) return close()
-          if (thread.status !== lastStatus) {
-            lastStatus = thread.status
-            send('status', { status: thread.status })
-          }
-          if (thread.status !== 'active') close()
-        }
-        const timer = setInterval(tick, 400)
-        tick()
-        context.req.raw.signal.addEventListener('abort', close, { once: true })
-      },
-    })
+    const cursor = Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined
+    const stream = createThreadStream(db, threadId, cursor)
     return new Response(stream, {
       headers: {
         'content-type': 'text/event-stream; charset=utf-8',
@@ -463,27 +302,19 @@ export function createHttpApp(options: HttpAppOptions): Hono {
 
   app.post('/api/v1/chat/threads/:id/messages', async (context) => {
     if (options.chat === undefined) return context.json({ code: 'NOT_IMPLEMENTED' }, 501)
-    const body = await context.req
-      .json<{ text?: string; agentName?: string }>()
-      .catch((): { text?: string; agentName?: string } => ({}))
+    const body = await context.req.json<{ text?: string }>().catch((): { text?: string } => ({}))
     if (typeof body.text !== 'string' || body.text.trim().length === 0) {
       return context.json({ code: 'INVALID_INPUT', message: 'text is required' }, 400)
     }
     try {
-      const thread = await options.chat.postMessage(context.req.param('id'), {
-        text: body.text,
-        ...(body.agentName === undefined ? {} : { agentName: body.agentName }),
-      })
+      const thread = await options.chat.postMessage(context.req.param('id'), { text: body.text })
       return context.json(
         { ok: true, thread, messages: options.chat.getThread(thread.id)?.messages ?? [] },
         202,
       )
     } catch (error) {
       return context.json(
-        {
-          code: 'CHAT_REJECTED',
-          message: error instanceof Error ? error.message : String(error),
-        },
+        { code: 'CHAT_REJECTED', message: error instanceof Error ? error.message : String(error) },
         409,
       )
     }
@@ -491,56 +322,83 @@ export function createHttpApp(options: HttpAppOptions): Hono {
 
   app.post('/api/v1/chat/threads/:id/resume', async (context) => {
     if (options.chat === undefined) return context.json({ code: 'NOT_IMPLEMENTED' }, 501)
-    const body = await context.req
-      .json<{ agentName?: unknown }>()
-      .catch((): { agentName?: unknown } => ({}))
     try {
-      const thread = await options.chat.resume(
-        context.req.param('id'),
-        typeof body.agentName === 'string' && body.agentName !== '' ? body.agentName : undefined,
-      )
+      const thread = await options.chat.resume(context.req.param('id'))
       return context.json(
         { ok: true, thread, messages: options.chat.getThread(thread.id)?.messages ?? [] },
         202,
       )
     } catch (error) {
       return context.json(
-        {
-          code: 'CHAT_REJECTED',
-          message: error instanceof Error ? error.message : String(error),
-        },
+        { code: 'CHAT_REJECTED', message: error instanceof Error ? error.message : String(error) },
         409,
       )
     }
   })
 
-  app.post('/api/v1/chat/threads/:id/clarifications/:clarificationId/answer', async (context) => {
+  /* 回答 ask_user 提出的问题（问题以消息 id 标识）。 */
+  app.post('/api/v1/chat/threads/:id/answers', async (context) => {
     if (options.chat === undefined) return context.json({ code: 'NOT_IMPLEMENTED' }, 501)
     const body = await context.req
-      .json<{ answer?: string }>()
-      .catch((): { answer?: string } => ({}))
-    if (typeof body.answer !== 'string' || body.answer.trim().length === 0) {
-      return context.json({ code: 'INVALID_INPUT', message: 'answer is required' }, 400)
+      .json<{ messageId?: string; answer?: string }>()
+      .catch((): { messageId?: string; answer?: string } => ({}))
+    if (
+      typeof body.messageId !== 'string' ||
+      typeof body.answer !== 'string' ||
+      body.answer.trim() === ''
+    ) {
+      return context.json({ code: 'INVALID_INPUT', message: 'messageId 与 answer 必填' }, 400)
     }
     try {
-      const thread = await options.chat.answer(
-        context.req.param('id'),
-        context.req.param('clarificationId'),
-        body.answer,
-      )
+      const thread = options.chat.answer(context.req.param('id'), body.messageId, body.answer)
       return context.json(
         { ok: true, thread, messages: options.chat.getThread(thread.id)?.messages ?? [] },
         202,
       )
     } catch (error) {
       return context.json(
-        {
-          code: 'CHAT_REJECTED',
-          message: error instanceof Error ? error.message : String(error),
-        },
+        { code: 'CHAT_REJECTED', message: error instanceof Error ? error.message : String(error) },
         409,
       )
     }
+  })
+
+  /* ---------- runs（执行事实） ---------- */
+
+  app.get('/api/v1/runs/:id', (context) => {
+    const run = getRun(db, context.req.param('id'))
+    return run === undefined
+      ? context.json({ code: 'NOT_FOUND', message: 'run not found' }, 404)
+      : context.json({ ok: true, run })
+  })
+
+  app.get('/api/v1/runs/:id/transcript', (context) => {
+    const run = getRun(db, context.req.param('id'))
+    if (run === undefined) {
+      return context.json({ code: 'NOT_FOUND', message: 'run not found' }, 404)
+    }
+    const offset = Number.parseInt(context.req.query('offset') ?? '0', 10)
+    const limit = Number.parseInt(context.req.query('limit') ?? '50', 10)
+    const page =
+      run.transcriptRef === undefined
+        ? { entries: [], total: 0, nextOffset: null }
+        : readTranscriptPage(
+            run.transcriptRef,
+            Number.isFinite(offset) && offset >= 0 ? offset : 0,
+            Number.isFinite(limit) && limit > 0 ? limit : 50,
+          )
+    return context.json({ ok: true, ...page })
+  })
+
+  /* ---------- agents ---------- */
+
+  app.get('/api/v1/agents/:name/models', (context) => {
+    const agent = findAgentByName(db, context.req.param('name'))
+    if (agent === undefined) {
+      return context.json({ code: 'NOT_FOUND', message: 'agent not found' }, 404)
+    }
+    const catalog = parseModelOptions(getAgentModelOptions(db, agent.id) ?? [])
+    return context.json({ ok: true, ...catalog })
   })
 
   app.post('/api/v1/agents/adopt', async (context) => {
@@ -616,7 +474,6 @@ export function createHttpApp(options: HttpAppOptions): Hono {
 
   app.get('/api/v1/agents', (context) => context.json({ ok: true, agents: listAgents(db) }))
 
-  /* 扫描本机可接入的 Agent（只读文件系统，不启动进程）。 */
   app.post('/api/v1/agents/scan', (context) => {
     try {
       return context.json({ ok: true, ...scanAgents(db) })
@@ -625,7 +482,6 @@ export function createHttpApp(options: HttpAppOptions): Hono {
     }
   })
 
-  /* Agent Office 舞台的只读 presence（PLAN-AGENT-OFFICE §3.1）；不写库。 */
   app.get('/api/v1/agents/presence', (context) =>
     context.json({ ok: true, ...listAgentPresence(db) }),
   )
@@ -660,101 +516,121 @@ export function createHttpApp(options: HttpAppOptions): Hono {
     return context.json({ ok: true, agent })
   })
 
-  app.get('/api/v1/approvals', (context) =>
-    context.json({ ok: true, approvals: listApprovals(db) }),
+  /*
+   * 过渡兼容（Step 5 移除）：旧控制台仍会拉这两个列表渲染侧栏 badge。
+   * runs-first 下没有任务/审批实体，这里返回空集合，避免旧页面报错。
+   */
+  app.get('/api/v1/tasks', (context) => context.json({ ok: true, tasks: [] }))
+  app.get('/api/v1/approvals', (context) => context.json({ ok: true, approvals: [] }))
+  app.get('/api/v1/tasks/:id', (context) =>
+    context.json({ code: 'NOT_FOUND', message: 'task not found' }, 404),
+  )
+  app.get('/api/v1/clarifications/:id', (context) =>
+    context.json({ code: 'NOT_FOUND', message: 'clarification not found' }, 404),
   )
 
-  for (const [action, status] of [
-    ['approve', 'approved'],
-    ['reject', 'rejected'],
-  ] as const) {
-    app.post(`/api/v1/approvals/:id/${action}`, (context) => {
-      try {
-        const state = decideApproval(db, context.req.param('id'), status)
-        return context.json({ ok: true, approval: state.approvals[context.req.param('id')] })
-      } catch (error) {
-        return context.json(
-          {
-            code: 'APPROVAL_REJECTED',
-            message: error instanceof Error ? error.message : String(error),
-          },
-          409,
-        )
+  /* 交付方式仍按旧契约暴露给设置页（未接线时仅做校验）。 */
+  app.post('/api/v1/tasks/:id/deliver', (context) =>
+    context.json({ code: 'NOT_FOUND', message: 'task not found' }, 404),
+  )
+
+  /* ---------- jobs（批处理） ---------- */
+
+  app.post('/api/v1/jobs', async (context) => {
+    if (options.chat === undefined) return context.json({ code: 'NOT_IMPLEMENTED' }, 501)
+    const body = await context.req
+      .json<{
+        prompt?: string
+        worktree?: string
+        threadId?: string
+        budget?: unknown
+        requireVerify?: boolean
+      }>()
+      .catch(
+        (): {
+          prompt?: string
+          worktree?: string
+          threadId?: string
+          budget?: unknown
+          requireVerify?: boolean
+        } => ({}),
+      )
+    if (typeof body.prompt !== 'string' || body.prompt.trim() === '') {
+      return context.json({ code: 'INVALID_INPUT', message: 'prompt 必填' }, 400)
+    }
+    try {
+      let thread =
+        body.threadId === undefined ? undefined : options.chat.getThread(body.threadId)?.thread
+      if (body.threadId !== undefined && thread === undefined) {
+        return context.json({ code: 'NOT_FOUND', message: 'thread not found' }, 404)
       }
+      if (thread === undefined) {
+        if (typeof body.worktree !== 'string' || body.worktree.trim() === '') {
+          return context.json(
+            { code: 'INVALID_INPUT', message: '建 job 需要 worktree 或 threadId' },
+            400,
+          )
+        }
+        thread = options.chat.createThread({
+          worktree: body.worktree,
+          title: body.prompt.slice(0, 72),
+        })
+      }
+      if (thread.worktree === undefined) {
+        return context.json({ code: 'INVALID_INPUT', message: 'thread 没有工作区' }, 400)
+      }
+      const project = ensureProject(db, thread.worktree)
+      const job = createJob(db, {
+        prompt: body.prompt.trim(),
+        projectId: project.id,
+        threadId: thread.id,
+        ...(body.budget === undefined ? {} : { budget: normalizeBudgetInput(body.budget) }),
+        ...(body.requireVerify === undefined ? {} : { requireVerify: body.requireVerify }),
+      })
+      return context.json({ ok: true, job, thread }, 201)
+    } catch (error) {
+      return errorResponse(context, error)
+    }
+  })
+
+  app.get('/api/v1/jobs', (context) => {
+    const limit = Number.parseInt(context.req.query('limit') ?? '100', 10)
+    const statusParam = context.req.query('status')
+    return context.json({
+      ok: true,
+      jobs: listJobs(db, {
+        limit: Number.isFinite(limit) ? limit : 100,
+        ...(statusParam === undefined
+          ? {}
+          : { status: statusParam.split(',').filter((item) => item !== '') as JobStatus[] }),
+      }),
     })
-  }
-
-  /* 人工验收：把停在 waiting_input 的执行接受或拒绝（PRD §7.7）。 */
-  app.post('/api/v1/executions/:id/accept', async (context) => {
-    const note = await optionalText(
-      context.req.json<unknown>().catch(() => undefined),
-      ['note', 'reason'],
-    )
-    try {
-      const result = acceptExecution(db, {
-        executionId: context.req.param('id'),
-        ...(note === undefined ? {} : { note }),
-      })
-      return context.json({ ok: true, ...result })
-    } catch (error) {
-      return context.json(
-        {
-          code: 'ACCEPTANCE_REJECTED',
-          message: error instanceof Error ? error.message : String(error),
-        },
-        409,
-      )
-    }
   })
 
-  app.post('/api/v1/executions/:id/reject', async (context) => {
-    const reason =
-      (await optionalText(
-        context.req.json<unknown>().catch(() => undefined),
-        ['reason', 'note'],
-      )) ?? 'rejected by human'
-    try {
-      const result = rejectExecution(db, {
-        executionId: context.req.param('id'),
-        reason,
-      })
-      return context.json({ ok: true, ...result })
-    } catch (error) {
-      return context.json(
-        {
-          code: 'ACCEPTANCE_REJECTED',
-          message: error instanceof Error ? error.message : String(error),
-        },
-        409,
-      )
-    }
-  })
-
-  app.get('/api/v1/events/stream', (context) => {
-    const since = Number.parseInt(context.req.query('sinceSeq') ?? '0', 10)
-    let seq = Number.isFinite(since) ? since : 0
+  /* SSE 必须在 `/:id` 之前注册，否则会被当成一个 id。 */
+  app.get('/api/v1/jobs/stream', (context) => {
+    const notifier = options.jobNotifier
+    if (notifier === undefined) return context.json({ code: 'NOT_IMPLEMENTED' }, 501)
     const encoder = new TextEncoder()
     const stream = new ReadableStream({
       start(controller) {
         let closed = false
-        const send = (event: ReturnType<typeof listEventsSince>[number]) => {
-          controller.enqueue(
-            encoder.encode(`id: ${event.seq}\nevent: hubagent\ndata: ${JSON.stringify(event)}\n\n`),
-          )
+        const send = (event: string, data: unknown): void => {
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
         }
-        const tick = () => {
-          if (closed) return
-          for (const event of listEventsSince(db, seq, 100)) {
-            seq = event.seq
-            send(event)
-          }
-        }
-        const timer = setInterval(tick, 1000)
-        tick()
-        const close = () => {
+        send('snapshot', { jobs: listJobs(db, { limit: 100 }) })
+        const unsubscribe = notifier.subscribe((event) => {
+          if (!closed) send('job', event.job)
+        })
+        const heartbeat = setInterval(() => {
+          if (!closed) controller.enqueue(encoder.encode(': ping\n\n'))
+        }, 15_000)
+        heartbeat.unref?.()
+        const close = (): void => {
           if (closed) return
           closed = true
-          clearInterval(timer)
+          clearInterval(heartbeat)
+          unsubscribe()
           try {
             controller.close()
           } catch {
@@ -773,7 +649,82 @@ export function createHttpApp(options: HttpAppOptions): Hono {
     })
   })
 
-  if (options.a2a !== undefined) mountA2aRoutes(app, options.a2a)
+  app.get('/api/v1/jobs/:id', (context) => {
+    const job = getJob(db, context.req.param('id'))
+    return job === undefined
+      ? context.json({ code: 'NOT_FOUND', message: 'job not found' }, 404)
+      : context.json({ ok: true, job })
+  })
+
+  for (const [action, status] of [
+    ['pause', 'paused'],
+    ['resume', 'queued'],
+    ['cancel', 'canceled'],
+  ] as const) {
+    app.post(`/api/v1/jobs/:id/${action}`, (context) => {
+      const job = getJob(db, context.req.param('id'))
+      if (job === undefined) {
+        return context.json({ code: 'NOT_FOUND', message: 'job not found' }, 404)
+      }
+      if (status === 'canceled') void options.chat?.cancel(job.threadId)
+      const updated = updateJob(db, job.id, {
+        status: status as JobStatus,
+        ...(status === 'queued' ? { blockedReason: null } : {}),
+      })
+      if (updated !== undefined) options.jobNotifier?.emit(updated)
+      return context.json({ ok: true, job: updated })
+    })
+  }
+
+  app.post('/api/v1/jobs/:id/budget', async (context) => {
+    const body = await context.req
+      .json<{ maxRuns?: number; maxWallClockSec?: number; maxParallel?: number }>()
+      .catch((): { maxRuns?: number; maxWallClockSec?: number; maxParallel?: number } => ({}))
+    const job = getJob(db, context.req.param('id'))
+    if (job === undefined) {
+      return context.json({ code: 'NOT_FOUND', message: 'job not found' }, 404)
+    }
+    const updated = addJobBudget(db, job.id, normalizeBudgetInput(body))
+    /* 阻塞态下一加预算就恢复排队。 */
+    const resumed =
+      updated !== undefined && updated.status === 'blocked'
+        ? updateJob(db, job.id, { status: 'queued', blockedReason: null })
+        : updated
+    if (resumed !== undefined) options.jobNotifier?.emit(resumed)
+    return context.json({ ok: true, job: resumed })
+  })
+
+  app.post('/api/v1/chat/threads/:id/handoff', async (context) => {
+    if (options.chat === undefined) return context.json({ code: 'NOT_IMPLEMENTED' }, 501)
+    const body = await context.req
+      .json<{ prompt?: string; budget?: unknown; requireVerify?: boolean }>()
+      .catch((): { prompt?: string; budget?: unknown; requireVerify?: boolean } => ({}))
+    const thread = options.chat.getThread(context.req.param('id'))?.thread
+    if (thread === undefined) {
+      return context.json({ code: 'NOT_FOUND', message: 'thread not found' }, 404)
+    }
+    if (thread.worktree === undefined) {
+      return context.json({ code: 'INVALID_INPUT', message: 'thread 没有工作区' }, 400)
+    }
+    const messages = options.chat.getThread(thread.id)?.messages ?? []
+    const lastUser = [...messages].reverse().find((message) => message.role === 'user')
+    const prompt =
+      typeof body.prompt === 'string' && body.prompt.trim() !== ''
+        ? body.prompt.trim()
+        : lastUser?.content
+    if (prompt === undefined || prompt === '') {
+      return context.json({ code: 'INVALID_INPUT', message: '没有可用的 prompt' }, 400)
+    }
+    const project = ensureProject(db, thread.worktree)
+    const job = createJob(db, {
+      prompt,
+      projectId: project.id,
+      threadId: thread.id,
+      ...(body.budget === undefined ? {} : { budget: normalizeBudgetInput(body.budget) }),
+      ...(body.requireVerify === undefined ? {} : { requireVerify: body.requireVerify }),
+    })
+    return context.json({ ok: true, job }, 201)
+  })
 
   if (options.webDist !== undefined) {
     const root = resolve(options.webDist)
@@ -795,8 +746,6 @@ export function createHttpApp(options: HttpAppOptions): Hono {
             '</head>',
             `<script>window.__HUBAGENT_TOKEN__ = ${JSON.stringify(token)}</script></head>`,
           )
-        /* 入口 HTML 绝不能被缓存：重新构建后文件名变了，旧 HTML 会去拉已经不存在的
-           asset，页面就停在旧版本或直接白屏。 */
         return context.body(html, 200, {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store',
@@ -812,18 +761,16 @@ export function createHttpApp(options: HttpAppOptions): Hono {
   return app
 }
 
-/** 错误码 → HTTP 状态。没有登记的按 500 处理。 */
-const ERROR_STATUS: Partial<Record<ErrorCode, 400 | 404 | 500>> = {
+const ERROR_STATUS: Record<string, number> = {
   CONFIG_INVALID: 400,
   NOT_FOUND: 404,
 }
 
-/** 只向客户端暴露稳定错误码，不泄漏底层异常。 */
 function errorResponse(context: Context, error: unknown): Response {
   if (error instanceof HubError) {
     return context.json(
       { code: error.code, message: error.message },
-      ERROR_STATUS[error.code] ?? 500,
+      (ERROR_STATUS[error.code] ?? 500) as 400,
     )
   }
   return context.json(
@@ -832,35 +779,42 @@ function errorResponse(context: Context, error: unknown): Response {
   )
 }
 
-function contentType(file: string): string {
-  switch (extname(file)) {
-    case '.html':
-      return 'text/html; charset=utf-8'
+function contentType(path: string): string {
+  switch (extname(path).toLowerCase()) {
     case '.js':
       return 'text/javascript; charset=utf-8'
     case '.css':
       return 'text/css; charset=utf-8'
     case '.json':
-      return 'application/json'
+      return 'application/json; charset=utf-8'
     case '.svg':
       return 'image/svg+xml'
-    case '.webp':
-      return 'image/webp'
     case '.png':
       return 'image/png'
+    case '.woff2':
+      return 'font/woff2'
+    case '.woff':
+      return 'font/woff'
+    case '.html':
+      return 'text/html; charset=utf-8'
     default:
       return 'application/octet-stream'
   }
 }
 
-/** 从请求体里取第一个非空字符串字段（人工接受/拒绝的说明是可选的）。 */
-async function optionalText(body: unknown, keys: readonly string[]): Promise<string | undefined> {
-  const resolved = await body
-  if (typeof resolved !== 'object' || resolved === null) return undefined
-  const record = resolved as Record<string, unknown>
-  for (const key of keys) {
-    const value = record[key]
-    if (typeof value === 'string' && value.trim() !== '') return value.trim()
+function normalizeBudgetInput(value: unknown): Partial<JobBudget> {
+  if (value === null || typeof value !== 'object') return {}
+  const record = value as Record<string, unknown>
+  const num = (key: string): number | undefined => {
+    const raw = record[key]
+    return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : undefined
   }
-  return undefined
+  const maxRuns = num('maxRuns')
+  const maxWallClockSec = num('maxWallClockSec')
+  const maxParallel = num('maxParallel')
+  return {
+    ...(maxRuns === undefined ? {} : { maxRuns }),
+    ...(maxWallClockSec === undefined ? {} : { maxWallClockSec }),
+    ...(maxParallel === undefined ? {} : { maxParallel }),
+  }
 }

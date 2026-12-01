@@ -23,6 +23,7 @@ export function migrate(db: Db): MigrateResult {
     | undefined
 
   if (row?.value === SCHEMA_VERSION) {
+    ensureColumns(db)
     return { applied: [], skipped: [SCHEMA_VERSION] }
   }
 
@@ -34,7 +35,34 @@ export function migrate(db: Db): MigrateResult {
     ).run(SCHEMA_VERSION)
   })()
 
+  ensureColumns(db)
+
   return { applied: [SCHEMA_VERSION], skipped: [] }
+}
+
+/**
+ * 开发期防御：`CREATE TABLE IF NOT EXISTS` 不会给已有表补列。
+ * 新版本加的列在这里幂等补齐，避免旧 dev 库在查询时报 "no such column"。
+ */
+function ensureColumns(db: Db): void {
+  const hasRuns = db
+    .prepare("SELECT 1 AS hit FROM sqlite_master WHERE type = 'table' AND name = 'runs'")
+    .get() as { hit: number } | undefined
+  if (hasRuns === undefined) return
+
+  const columns = new Set(
+    (db.prepare('PRAGMA table_info(runs)').all() as Array<{ name: string }>).map(
+      (column) => column.name,
+    ),
+  )
+  const additions: ReadonlyArray<readonly [string, string]> = [
+    ['changed_files', 'TEXT'],
+    ['verify_verdict', 'TEXT'],
+    ['verify_json', 'TEXT'],
+  ]
+  for (const [name, ddl] of additions) {
+    if (!columns.has(name)) db.exec(`ALTER TABLE runs ADD COLUMN ${name} ${ddl}`)
+  }
 }
 
 /** 尚未建库（或版本不符）时返回待建版本号，供 doctor / init 自检使用。 */

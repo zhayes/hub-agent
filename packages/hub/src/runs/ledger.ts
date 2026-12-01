@@ -10,8 +10,8 @@ import { HubError } from '../shared/errors'
 import { newId } from '../shared/id'
 import type { Db } from '../storage/db'
 import {
-  isTerminalRunStatus,
   type ExecutorKind,
+  isTerminalRunStatus,
   type RunError,
   type RunModelSelection,
   type RunRecord,
@@ -252,6 +252,34 @@ export function markInterrupted(db: Db, now: string = new Date().toISOString()):
   })()
 
   return ids
+}
+
+/** 记录一次 run 的改动文件（空数组也写，表示“确实没改”）。 */
+export function recordRunEvidence(
+  db: Db,
+  runId: string,
+  evidence: { changedFiles?: readonly string[] },
+): void {
+  db.prepare('UPDATE runs SET changed_files = ? WHERE id = ?').run(
+    JSON.stringify(evidence.changedFiles ?? []),
+    runId,
+  )
+}
+
+/** 记录 Runtime 的验收结论（verify_run 工具写入，job_done 闸门读取）。 */
+export function recordRunVerification(
+  db: Db,
+  runId: string,
+  verification: { verdict: string; checks?: unknown; at?: string },
+): void {
+  db.prepare('UPDATE runs SET verify_verdict = ?, verify_json = ? WHERE id = ?').run(
+    verification.verdict,
+    JSON.stringify({
+      checks: verification.checks ?? [],
+      at: verification.at ?? new Date().toISOString(),
+    }),
+    runId,
+  )
 }
 
 function requireRun(db: Db, runId: string): RunRecord {

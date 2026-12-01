@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { type Db, openDatabase } from '../../src/storage/db'
+import { migrate } from '../../src/storage/migrate'
 import {
   acquireLease,
   activeLeases,
@@ -6,8 +8,6 @@ import {
   releaseLease,
   sweepExpiredLeases,
 } from '../../src/workspace/lease'
-import { type Db, openDatabase } from '../../src/storage/db'
-import { migrate } from '../../src/storage/migrate'
 
 const dbs: Db[] = []
 

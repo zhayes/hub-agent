@@ -33,7 +33,12 @@ try {
   }
 
   const provider = createSrtProvider()
-  const probe = await probeAgent({ provider, agent, home: dir, ...(switchTo === undefined ? {} : { switchTo }) })
+  const probe = await probeAgent({
+    provider,
+    agent,
+    home: dir,
+    ...(switchTo === undefined ? {} : { switchTo }),
+  })
 
   if (probe.modelOptions !== undefined) {
     setAgentModelOptions(db, agent.id, probe.modelOptions)
@@ -55,7 +60,10 @@ try {
         ...(probe.error === undefined ? {} : { error: probe.error }),
         model: models === undefined ? null : models,
         reasoningEffort: effort === undefined ? null : effort,
-        switched: probe.switchedOptions === undefined ? null : probe.switchedOptions.find((o) => o.id === 'model')?.currentValue ?? null,
+        switched:
+          probe.switchedOptions === undefined
+            ? null
+            : (probe.switchedOptions.find((o) => o.id === 'model')?.currentValue ?? null),
       },
       null,
       2,
