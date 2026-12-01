@@ -35,6 +35,7 @@ import { AgentPicker } from './AgentPicker'
 import { draft } from './draft'
 import { RunDock } from './RunDock'
 import {
+  answerIsLong,
   buildRunView,
   LANE_STALL_MS,
   type LaneArtifact,
@@ -349,17 +350,20 @@ export function ChatView(props: ChatViewProps) {
           ? mergeMessages(previous, detail.messages)
           : detail.messages,
       )
-      setHasMore(detail.messages.length === 100)
+      setHasMore(detail.hasMore === true)
       if (shouldStick) queueMicrotask(scrollToBottom)
       if (detail.thread.status === 'active') watch(id)
       else stopWatching()
+      /* 首屏不能把一轮对话从中间切开：一直往前补，直到窗口顶端是用户消息（或到头）。
+         必须离开当前批处理再读信号，否则读到的还是写入前的旧值。 */
+      queueMicrotask(() => void fillToTurnStart())
     } catch (cause) {
       if (seq !== threadRequestSeq) return
       setError(cause instanceof Error ? cause.message : String(cause))
     }
   }
 
-  const loadOlder = async (): Promise<void> => {
+  const loadOlderPage = async (): Promise<void> => {
     const current = thread()
     const first = messages()[0]
     if (current === undefined || first === undefined || !hasMore() || loadingOlder) return
@@ -378,12 +382,36 @@ export function ChatView(props: ChatViewProps) {
          */
         mergeMessages(existing, older.messages),
       )
-      setHasMore(older.messages.length === 100)
+      setHasMore(older.hasMore === true)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       loadingOlder = false
     }
+  }
+
+  /**
+   * 往前补页。至少补一页；随后如果窗口顶端仍在一轮中间（不是用户消息），
+   * 就继续补到上一个回合边界——界面是按回合读的，不能把一轮从中间切开。
+   * 有界（最多 5 页），历史很长时不至于一次拉上千条。
+   */
+  const loadOlder = async (): Promise<void> => {
+    for (let page = 0; page < 5; page += 1) {
+      if (!hasMore()) return
+      const before = messages().length
+      await loadOlderPage()
+      const first = messages()[0]
+      /* 一页没变化（返回空）：别原地打转。 */
+      if (messages().length === before) return
+      if (first === undefined || first.role === 'user') return
+    }
+  }
+
+  /* 首屏之后：窗口如果停在半轮上，自动补到这一轮的开头。 */
+  const fillToTurnStart = async (): Promise<void> => {
+    const first = messages()[0]
+    if (!hasMore() || first === undefined || first.role === 'user') return
+    await loadOlder()
   }
 
   const startPolling = (id: string): void => {
@@ -1031,6 +1059,13 @@ export function ChatView(props: ChatViewProps) {
     setProcessOpen((previous) => ({ ...previous, [turn.key]: next }))
   }
 
+  /* 长回答的折叠：与过程区同理，状态存在回合块外面（回合块可能被重建）。 */
+  const [answerOpen, setAnswerOpen] = createSignal<Record<string, boolean>>({})
+  const answerIsOpen = (messageId: string): boolean => answerOpen()[messageId] === true
+  const toggleAnswer = (messageId: string): void => {
+    setAnswerOpen((previous) => ({ ...previous, [messageId]: previous[messageId] !== true }))
+  }
+
   /* 单条 lane 的展开状态：与过程区同理，必须存在回合块外面（回合块会被重建）。 */
   const [laneOpen, setLaneOpen] = createSignal<Record<string, boolean>>({})
   const laneIsOpen = (turnKey: string, laneKey: string): boolean =>
@@ -1274,6 +1309,8 @@ export function ChatView(props: ChatViewProps) {
                                   streaming={active() && lastTurnKey() === turn().key}
                                   showMeta
                                   threadId={thread()?.id}
+                                  answerOpen={answerIsOpen(final().id)}
+                                  onToggleAnswer={() => toggleAnswer(final().id)}
                                   onOpenTask={openTask}
                                   onApprove={(id) => void decideApproval(id, 'approve')}
                                   onReject={(id) => void decideApproval(id, 'reject')}
@@ -1305,6 +1342,15 @@ export function ChatView(props: ChatViewProps) {
                             streaming={active() && lastTurnKey() === turn().key}
                             processOpen={processIsOpen(turn())}
                             onToggleProcess={() => toggleProcess(turn())}
+                            answerOpen={
+                              turn().final === undefined
+                                ? false
+                                : answerIsOpen(turn().final?.id ?? '')
+                            }
+                            onToggleAnswer={() => {
+                              const id = turn().final?.id
+                              if (id !== undefined) toggleAnswer(id)
+                            }}
                             laneOpen={(laneKey) => laneIsOpen(turn().key, laneKey)}
                             onToggleLane={(laneKey) => toggleLane(turn().key, laneKey)}
                             threadId={thread()?.id}
@@ -1597,6 +1643,9 @@ function TurnBlock(props: {
   /** 过程区展开状态由调用方保存（回合块会被重建，不能放在组件内）。 */
   processOpen: boolean
   onToggleProcess: () => void
+  /** 长回答是否展开；同样由调用方保存。 */
+  answerOpen: boolean
+  onToggleAnswer: () => void
   /** 单条 lane 的展开状态，同样存在调用方。 */
   laneOpen: (laneKey: string) => boolean
   onToggleLane: (laneKey: string) => void
@@ -1799,6 +1848,7 @@ function TurnBlock(props: {
                   locale={props.locale}
                   threadId={props.threadId}
                   live={props.streaming && index() === shared().length - 1}
+                  running={props.phase === 'running'}
                   onOpenTask={props.onOpenTask}
                   onApprove={props.onApprove}
                   onReject={props.onReject}
@@ -1922,6 +1972,7 @@ function TurnBlock(props: {
                                     live={
                                       props.streaming && index() === detailSteps(lane()).length - 1
                                     }
+                                    running={lane().state === 'running'}
                                     onOpenTask={props.onOpenTask}
                                     onApprove={props.onApprove}
                                     onReject={props.onReject}
@@ -1993,14 +2044,15 @@ function TurnBlock(props: {
 
       <Show when={props.turn.final}>
         {(final) => (
-          <div class="mt-2">
-            <RichText
-              text={final().content}
-              copyLabel={props.t('copy')}
-              streaming={props.streaming}
-              quiet={final().kind === 'result'}
-            />
-          </div>
+          <TurnAnswer
+            class="mt-2"
+            content={final().content}
+            kind={final().kind}
+            streaming={props.streaming}
+            open={props.answerOpen}
+            onToggle={props.onToggleAnswer}
+            t={props.t}
+          />
         )}
       </Show>
 
@@ -2044,6 +2096,58 @@ function TurnBlock(props: {
   )
 }
 
+function TurnAnswer(props: {
+  content: string
+  kind: string
+  streaming: boolean
+  open: boolean
+  onToggle: () => void
+  t: Translator
+  class?: string
+}) {
+  /* 长回答默认折成预览：图标按钮切换，不写「展开 / 收起」文字。 */
+  const long = (): boolean => answerIsLong(props.content)
+  /* 流式追加时不要折：那会把刚到的内容藏起来。 */
+  const collapsed = (): boolean => long() && !props.open && !props.streaming
+
+  return (
+    <div class={props.class ?? ''}>
+      <div class="relative">
+        <div class={collapsed() ? 'max-h-[min(70vh,560px)] overflow-hidden' : ''}>
+          <RichText
+            text={props.content}
+            copyLabel={props.t('copy')}
+            streaming={props.streaming}
+            quiet={props.kind === 'result'}
+          />
+        </div>
+        <Show when={collapsed()}>
+          {/* 用与正文同色的渐变收尾，提示“下面还有”，不另加一条横线。 */}
+          <div
+            class="pointer-events-none absolute inset-x-0 bottom-0 h-16"
+            style={{ background: 'linear-gradient(to top, var(--color-surface), transparent)' }}
+          />
+        </Show>
+      </div>
+      <Show when={long() && !props.streaming}>
+        <button
+          type="button"
+          class="mx-auto mt-1 grid size-[36px] place-items-center rounded-full text-ink-2 ring-1 ring-line transition-colors hover:bg-hover hover:text-ink hover:ring-line-strong focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          aria-expanded={props.open ? 'true' : 'false'}
+          aria-label={props.t(props.open ? 'collapseAnswer' : 'expandAnswer')}
+          onClick={() => props.onToggle()}
+        >
+          <Icon
+            name="chevronsDown"
+            size={20}
+            class={`transition-transform duration-150 ${props.open ? 'rotate-180' : ''}`}
+          />
+        </button>
+      </Show>
+    </div>
+  )
+}
+
 function TurnStep(props: {
   step: ChatMessage
   t: Translator
@@ -2051,6 +2155,13 @@ function TurnStep(props: {
   threadId?: string
   /** 正在流式追加的最后一行：折叠态要跟到最新一句。 */
   live?: boolean
+  /**
+   * 所属 lane / 回合是否还在跑。
+   *
+   * 历史数据里可能残留 `in_progress` 的工具行（当时没有后续 update），
+   * 回合早就结束了却一直转圈。只有还在跑时才显示转圈。
+   */
+  running?: boolean
   onOpenTask: (taskId: string) => void
   onApprove: (id: string) => void
   onReject: (id: string) => void
@@ -2107,7 +2218,7 @@ function TurnStep(props: {
           {...(row.target === undefined ? {} : { label: row.title })}
           summary={row.target ?? row.title}
           mono
-          busy={row.busy}
+          busy={row.busy && props.running === true}
           live={props.live}
           children={card()}
         />
@@ -2235,6 +2346,9 @@ function MessageRow(props: {
   /** 同一角色连续发言时只显示一次名字/时间。 */
   showMeta: boolean
   threadId?: string
+  /** 长回答折叠（只对助手正文生效）：状态由调用方保存。 */
+  answerOpen?: boolean
+  onToggleAnswer?: () => void
   onOpenTask: (id: string) => void
   onApprove: (id: string) => void
   onReject: (id: string) => void
@@ -2406,12 +2520,26 @@ function MessageRow(props: {
               !plan()
             }
           >
-            <RichText
-              text={props.message.content}
-              copyLabel={props.t('copy')}
-              streaming={props.streaming}
-              quiet={props.message.kind === 'result'}
-            />
+            <Show
+              when={props.message.role === 'assistant'}
+              fallback={
+                <RichText
+                  text={props.message.content}
+                  copyLabel={props.t('copy')}
+                  streaming={props.streaming}
+                  quiet={props.message.kind === 'result'}
+                />
+              }
+            >
+              <TurnAnswer
+                content={props.message.content}
+                kind={props.message.kind}
+                streaming={props.streaming}
+                open={props.answerOpen === true}
+                onToggle={() => props.onToggleAnswer?.()}
+                t={props.t}
+              />
+            </Show>
           </Show>
         </Show>
       </div>

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  agentStatusKey,
   detectLocale,
   formatDateTime,
   formatRelativeTime,
@@ -53,6 +54,14 @@ describe('i18n', () => {
     expect(statusKey('pending')).toBe('statusPending')
     expect(statusKey('pass')).toBe('statusPass')
     expect(statusKey('not-a-status')).toBe('unknown')
+  })
+
+  it('Agent 状态用自己的一套映射，不落到「未知」', () => {
+    expect(agentStatusKey('online')).toBe('statusOnline')
+    expect(agentStatusKey('needs_auth')).toBe('statusNeedsAuth')
+    expect(agentStatusKey('error')).toBe('statusAgentError')
+    expect(agentStatusKey('disabled')).toBe('statusDisabled')
+    expect(agentStatusKey('discovered')).toBe('statusDiscovered')
   })
 
   it('formats dates and relative time with Intl', () => {

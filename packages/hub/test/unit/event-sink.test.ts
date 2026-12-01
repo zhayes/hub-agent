@@ -113,6 +113,46 @@ describe('createChatEventSink：过程行顺序', () => {
     expect(messages[0]?.content).toBe('正在分析仓库')
   })
 
+  it('同一个 toolCallId 重复 tool_call 只保留一行，并带上后到的命令', () => {
+    const { db, threadId } = setup()
+    const sink = createChatEventSink({ db, threadId, agentName: 'dsh' })
+
+    /* 真实顺序：先一条裸工具名（in_progress），再一条带命令的（pending）。 */
+    sink.onEvent({ kind: 'tool.call', toolCallId: 't1', title: 'Bash', status: 'in_progress', raw })
+    sink.onEvent({
+      kind: 'tool.call',
+      toolCallId: 't1',
+      title: 'Bash `wc -l x`',
+      status: 'pending',
+      raw: { rawInput: { command: 'wc -l x' } } as unknown as SessionUpdate,
+    })
+
+    const messages = listChatMessages(db, threadId)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.content).toBe('Bash `wc -l x`')
+    const detail = JSON.parse(messages[0]?.detail ?? '{}') as { command?: string; status?: string }
+    expect(detail.command).toBe('wc -l x')
+    expect(detail.status).toBe('pending')
+  })
+
+  it('后到的裸工具名不会把带命令的标题盖掉', () => {
+    const { db, threadId } = setup()
+    const sink = createChatEventSink({ db, threadId, agentName: 'dsh' })
+
+    sink.onEvent({
+      kind: 'tool.call',
+      toolCallId: 't1',
+      title: 'Read /a/b.py',
+      status: 'in_progress',
+      raw: { rawInput: { path: '/a/b.py' } } as unknown as SessionUpdate,
+    })
+    sink.onEvent({ kind: 'tool.call', toolCallId: 't1', title: 'Read', status: 'completed', raw })
+
+    const messages = listChatMessages(db, threadId)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.content).toBe('Read /a/b.py')
+  })
+
   it('finalizeOutput 只指最后一段非空输出，不重复前面所有段', () => {
     const { db, threadId } = setup()
     const sink = createChatEventSink({ db, threadId, agentName: 'dsh' })

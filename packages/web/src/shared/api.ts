@@ -425,6 +425,8 @@ export interface ChatMessageDetail {
 export interface ChatThreadDetail {
   thread: ChatThread
   messages: ChatMessage[]
+  /** 服务端多取一条判定：是否还有更早的消息。老 daemon 没有这个字段，当 false。 */
+  hasMore?: boolean
 }
 
 export interface ClarificationView {

@@ -79,8 +79,9 @@ const TONES = {
 export function ProcessRow(props: ProcessRowProps) {
   const expandable = (): boolean => props.children !== undefined
   const tone = (): string => TONES[props.tone ?? 'default']
-  const headline = (): string =>
+  const first = (): string =>
     props.live === true ? lastLine(props.summary) : firstLine(props.summary)
+  const last = (): string => lastLine(props.summary)
 
   /* 图标槽里的内容：在跑时是转圈。 */
   const main = (): JSX.Element =>
@@ -116,7 +117,13 @@ export function ProcessRow(props: ProcessRowProps) {
     <span class="min-w-0 flex-1 truncate" title={props.summary}>
       <Show when={props.label}>{(label) => <span class="text-ink-3">{label()} · </span>}</Show>
       <span class={props.mono === true ? 'font-mono text-badge text-ink' : 'text-ink'}>
-        {headline()}
+        {/*
+         * 折叠态显示第一行（保留主语）；**展开后改显示最后一行**：
+         * 正文已经把全文铺开，行首再看一遍开头只是重复，读者真正关心的是
+         * “这段落到底了没有”。纯 CSS 切换，不给每行加状态。
+         */}
+        <span class="group-open/row:hidden">{first()}</span>
+        <span class="hidden group-open/row:inline">{last()}</span>
       </span>
     </span>
   )

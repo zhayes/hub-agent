@@ -2,7 +2,7 @@ import { For, Show } from 'solid-js'
 import { AgentAvatar } from '../../components/ui/AgentAvatar'
 import { Icon } from '../../components/ui/Icon'
 import type { AgentRow } from '../../shared/api'
-import { statusKey, type Translator } from '../../shared/i18n'
+import { agentStatusKey, type Translator } from '../../shared/i18n'
 
 /**
  * 「本次会话能派给谁」——输入框底部那个漏斗换成的东西（ADR 0038）。
@@ -63,7 +63,7 @@ export function AgentPicker(props: AgentPickerProps) {
                         {agent.name}
                       </span>
                       <span class="block truncate text-badge text-ink-3">
-                        {props.t(statusKey(agent.status))}
+                        {props.t(agentStatusKey(agent.status))}
                       </span>
                     </span>
                     <Show when={picked()}>

@@ -109,38 +109,60 @@ export function createChatEventSink(input: {
     outputText = ''
   }
 
+  /**
+   * 写一条工具行：**按 toolCallId 去重**。
+   *
+   * 实测（真实 transcript）：有的 Agent 会先把同一个 toolCallId 以
+   * `title: 'Bash'`（in_progress）发一次，再发一次带 `Bash `wc -l …`` 的（pending）。
+   * 旧实现每次都 append，于是同一个操作在界面上成了两行：一行没有命令的孤儿 + 一行有命令的。
+   * 现在首次新建，后面一律就地更新。
+   */
+  const writeTool = (toolCallId: string, title: string, detail: string | undefined): void => {
+    const entry = tools.get(toolCallId)
+    if (entry === undefined) {
+      const id = append('tool', title, detail)
+      tools.set(toolCallId, {
+        messageId: id,
+        title,
+        ...(detail === undefined ? {} : { detail }),
+      })
+      return
+    }
+    /* 裸工具名后到时会盖掉带命令的标题，所以取更长的那个。 */
+    const merged = entry.title.length > title.length ? entry.title : title
+    tools.set(toolCallId, {
+      messageId: entry.messageId,
+      title: merged,
+      ...(detail === undefined ? {} : { detail }),
+    })
+    updateChatMessage(db, asChatMessageId(entry.messageId), {
+      content: merged,
+      ...(detail === undefined ? {} : { detail }),
+    })
+  }
+
   const handle = (event: AcpExecutionEvent): void => {
     switch (event.kind) {
       case 'tool.call': {
         sealSegment()
-        const title = event.title ?? toolLabel(event.raw)
-        const detail = withStatus(toolDetail(event.raw), event.status)
-        /* 折叠行只要工具名：状态在 UI 里用转圈/无标记表达，不写成「· completed」。 */
-        const id = append('tool', title, detail)
-        tools.set(event.toolCallId, {
-          messageId: id,
+        const entry = tools.get(event.toolCallId)
+        const title = event.title ?? entry?.title ?? toolLabel(event.raw)
+        writeTool(
+          event.toolCallId,
           title,
-          ...(detail === undefined ? {} : { detail }),
-        })
+          withStatus(mergeToolDetail(entry?.detail, toolDetail(event.raw)), event.status),
+        )
         break
       }
       case 'tool.call.update': {
         const entry = tools.get(event.toolCallId)
         if (entry === undefined) break
         const title = event.title ?? entry.title
-        const detail = withStatus(
-          mergeToolDetail(entry.detail, toolDetail(event.raw)),
-          event.status,
-        )
-        tools.set(event.toolCallId, {
-          messageId: entry.messageId,
+        writeTool(
+          event.toolCallId,
           title,
-          ...(detail === undefined ? {} : { detail }),
-        })
-        updateChatMessage(db, asChatMessageId(entry.messageId), {
-          content: title,
-          ...(detail === undefined ? {} : { detail }),
-        })
+          withStatus(mergeToolDetail(entry.detail, toolDetail(event.raw)), event.status),
+        )
         break
       }
       case 'message.delta': {

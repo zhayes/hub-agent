@@ -1,3 +1,0 @@
-extendedKeyUsage=clientAuth
-basicConstraints=CA:FALSE
-keyUsage=digitalSignature,keyEncipherment

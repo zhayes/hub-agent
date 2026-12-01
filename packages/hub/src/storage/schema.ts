@@ -1,0 +1,172 @@
+/**
+ * HubAgent 全量 schema（单版本，一次建全）。
+ *
+ * 设计取向（见 docs/REFACTOR-RUNS.md §4）：
+ *   - 没有任务树：goal/task/subtask/execution/verification/approval 一律不存在；
+ *   - `runs` 是「一次尝试」的不可改写事实，终态不回退，重试 = 新 run；
+ *   - `jobs` 是批处理外壳，`plan_json` 归模型私有，runtime 不解析；
+ *   - 任何「状态」都是线性的，没有图、没有投影、没有事件重放。
+ *
+ * 本地开发阶段不迁移历史数据：建库即建全表（`CREATE TABLE IF NOT EXISTS`）。
+ */
+
+export const SCHEMA_VERSION = '001-runs-first'
+
+export const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS agents (
+  id                TEXT PRIMARY KEY,
+  name              TEXT NOT NULL UNIQUE,
+  command           TEXT NOT NULL,
+  status            TEXT NOT NULL DEFAULT 'discovered',
+  capabilities      TEXT,
+  model_options     TEXT,
+  model_provider    TEXT,
+  model_id          TEXT,
+  reasoning_effort  TEXT,
+  network_mode      TEXT NOT NULL DEFAULT 'agent-managed',
+  allowed_domains   TEXT,
+  allowed_write     TEXT,
+  catalog_id        TEXT,
+  catalog_version   INTEGER,
+  variant_id        TEXT,
+  last_probe_at     TEXT,
+  last_probe_error  TEXT,
+  last_seen_at      TEXT,
+  created_at        TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS projects (
+  id             TEXT PRIMARY KEY,
+  name           TEXT NOT NULL,
+  root_path      TEXT NOT NULL UNIQUE,
+  vcs            TEXT NOT NULL,
+  allowed_paths  TEXT NOT NULL,
+  isolation      TEXT NOT NULL,
+  created_at     TEXT NOT NULL
+);
+
+-- 会话：交互会话 job_id 为 NULL；「转后台」= 挂上一个 job。
+CREATE TABLE IF NOT EXISTS chat_threads (
+  id               TEXT PRIMARY KEY,
+  title            TEXT NOT NULL,
+  job_id           TEXT REFERENCES jobs(id),
+  status           TEXT NOT NULL,
+  worktree         TEXT,
+  permission_mode  TEXT NOT NULL DEFAULT 'workspace-write',
+  run_settings     TEXT,
+  archived_at      TEXT,
+  created_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL
+);
+
+-- 批处理外壳：一段自然语言 + 预算。plan_json 是模型的私有 todo，runtime 不解析。
+CREATE TABLE IF NOT EXISTS jobs (
+  id              TEXT PRIMARY KEY,
+  prompt          TEXT NOT NULL,
+  project_id      TEXT NOT NULL REFERENCES projects(id),
+  thread_id       TEXT NOT NULL REFERENCES chat_threads(id),
+  plan_json       TEXT,
+  status          TEXT NOT NULL,
+  blocked_reason  TEXT,
+  budget_json     TEXT NOT NULL,
+  require_verify  INTEGER NOT NULL DEFAULT 1,
+  deadline_at     TEXT,
+  notify_json     TEXT,
+  created_at      TEXT NOT NULL,
+  started_at      TEXT,
+  ended_at        TEXT,
+  last_tick_at    TEXT,
+  tick_owner      TEXT
+);
+
+-- 执行事实：一次派活 = 一行，终态不可回退。重试产生新 run。
+-- executor_kind / peer_id / remote_* / event_cursor 为 A2A 预留，当前恒为 local / NULL。
+CREATE TABLE IF NOT EXISTS runs (
+  id                TEXT PRIMARY KEY,
+  job_id            TEXT REFERENCES jobs(id),
+  thread_id         TEXT NOT NULL REFERENCES chat_threads(id),
+  step_seq          INTEGER NOT NULL,
+  agent_id          TEXT NOT NULL REFERENCES agents(id),
+  executor_kind     TEXT NOT NULL DEFAULT 'local',
+  peer_id           TEXT,
+  remote_task_id    TEXT,
+  remote_context_id TEXT,
+  remote_state      TEXT,
+  event_cursor      TEXT,
+  idempotency_key   TEXT NOT NULL UNIQUE,
+  cwd               TEXT NOT NULL,
+  branch            TEXT,
+  base_ref          TEXT,
+  session_id        TEXT,
+  model_provider    TEXT,
+  model_id          TEXT,
+  reasoning_effort  TEXT,
+  permission_mode   TEXT NOT NULL,
+  status            TEXT NOT NULL,
+  stop_reason       TEXT,
+  error_code        TEXT,
+  error_message     TEXT,
+  error_retryable   INTEGER,
+  result_text       TEXT,
+  transcript_ref    TEXT,
+  started_at        TEXT NOT NULL,
+  ended_at          TEXT
+);
+
+-- 会话消息：一行一段可渲染内容，边流边更新，finalized_at 为 NULL 表示还在流。
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id            TEXT PRIMARY KEY,
+  thread_id     TEXT NOT NULL REFERENCES chat_threads(id),
+  run_id        TEXT REFERENCES runs(id),
+  seq           INTEGER NOT NULL,
+  turn_seq      INTEGER NOT NULL,
+  role          TEXT NOT NULL,
+  kind          TEXT NOT NULL,
+  content       TEXT NOT NULL,
+  detail        TEXT,
+  agent_name    TEXT,
+  status        TEXT,
+  finalized_at  TEXT,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workspace_leases (
+  id               TEXT PRIMARY KEY,
+  project_id       TEXT NOT NULL REFERENCES projects(id),
+  run_id           TEXT NOT NULL REFERENCES runs(id),
+  mode             TEXT NOT NULL,
+  path             TEXT NOT NULL,
+  branch           TEXT,
+  base_ref         TEXT,
+  holder_agent_id  TEXT NOT NULL,
+  status           TEXT NOT NULL,
+  acquired_at      TEXT NOT NULL,
+  released_at      TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_agents_status            ON agents(status);
+CREATE INDEX IF NOT EXISTS idx_jobs_status_created      ON jobs(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_threads_updated          ON chat_threads(updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_thread_seq      ON chat_messages(thread_id, seq);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_messages_thread_seq ON chat_messages(thread_id, seq);
+CREATE INDEX IF NOT EXISTS idx_runs_job_step            ON runs(job_id, step_seq);
+CREATE INDEX IF NOT EXISTS idx_runs_status_started      ON runs(status, started_at);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_runs_thread_step    ON runs(thread_id, step_seq);
+CREATE INDEX IF NOT EXISTS idx_leases_status            ON workspace_leases(status, acquired_at);
+
+-- 同一 worktree 同时只允许 1 个写租约（承重墙：防两个 agent 共写一个目录）。
+CREATE UNIQUE INDEX IF NOT EXISTS uq_leases_active_write
+  ON workspace_leases(path) WHERE released_at IS NULL AND mode = 'write';
+`
+
+/** 表名清单，供 init / 自检使用（顺序即创建顺序）。 */
+export const TABLES = [
+  'agents',
+  'projects',
+  'chat_threads',
+  'jobs',
+  'runs',
+  'chat_messages',
+  'workspace_leases',
+] as const

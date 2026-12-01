@@ -1,3 +1,5 @@
+> 已被 [0041](0041-runs-first-architecture.md) 取代（任务域状态机已删除）。
+
 # ADR 0007：验收由 Runtime 执行，自述不参与状态迁移
 
 - **状态：** 已接受（Accepted）

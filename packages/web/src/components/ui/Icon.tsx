@@ -8,6 +8,7 @@ import Check from '@lucide/solid/icons/check'
 import ChevronDown from '@lucide/solid/icons/chevron-down'
 import ChevronLeft from '@lucide/solid/icons/chevron-left'
 import ChevronRight from '@lucide/solid/icons/chevron-right'
+import ChevronsDown from '@lucide/solid/icons/chevrons-down'
 import ChevronsLeft from '@lucide/solid/icons/chevrons-left'
 import ClipboardCheck from '@lucide/solid/icons/clipboard-check'
 import Clock from '@lucide/solid/icons/clock'
@@ -67,6 +68,7 @@ export type IconName =
   | 'chevronDown'
   | 'chevronLeft'
   | 'chevronRight'
+  | 'chevronsDown'
   | 'chevronsLeft'
   | 'clock'
   | 'copy'
@@ -114,6 +116,7 @@ const icons: Record<IconName, LucideIcon> = {
   chevronDown: ChevronDown,
   chevronLeft: ChevronLeft,
   chevronRight: ChevronRight,
+  chevronsDown: ChevronsDown,
   chevronsLeft: ChevronsLeft,
   clock: Clock,
   copy: Copy,

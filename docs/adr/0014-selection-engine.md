@@ -1,3 +1,5 @@
+> 已被 [0041](0041-runs-first-architecture.md) 取代（任务域状态机已删除）。
+
 # ADR 0014：Selection Engine 用确定性打分，不硬编码 Agent
 
 - **状态：** 已接受（Accepted）

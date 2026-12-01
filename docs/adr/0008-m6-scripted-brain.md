@@ -1,3 +1,5 @@
+> 已被 [0041](0041-runs-first-architecture.md) 取代（任务域状态机已删除）。
+
 # ADR 0008：M6 用 ScriptedBrain 验证接口，Pi/LLM 适配器后接
 
 - **状态：** 部分被 ADR 0012 取代（ScriptedBrain 不再是默认；仅测试/离线）

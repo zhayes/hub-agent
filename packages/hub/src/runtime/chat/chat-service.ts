@@ -165,16 +165,18 @@ export class ChatService {
   getThread(
     id: string,
     page: { limit?: number; before?: string } = {},
-  ): { thread: ChatThread; messages: ChatMessage[] } | undefined {
+  ): { thread: ChatThread; messages: ChatMessage[]; hasMore: boolean } | undefined {
     const thread = getChatThread(this.options.db, asChatThreadId(id))
     if (thread === undefined) return undefined
-    return {
-      thread,
-      messages: listChatMessages(this.options.db, thread.id, {
-        limit: page.limit ?? 100,
-        ...(page.before === undefined ? {} : { before: page.before }),
-      }),
-    }
+    const limit = page.limit ?? 100
+    /* 多取一条判断是否还有更早的：不要把「刚好一整页」当成「还有」，
+       那是猜测（thread 正好 100 条时会永远显示「加载更早」）。 */
+    const rows = listChatMessages(this.options.db, thread.id, {
+      limit: limit + 1,
+      ...(page.before === undefined ? {} : { before: page.before }),
+    })
+    const hasMore = rows.length > limit
+    return { thread, messages: hasMore ? rows.slice(1) : rows, hasMore }
   }
 
   renameThread(id: string, title: string): ChatThread {

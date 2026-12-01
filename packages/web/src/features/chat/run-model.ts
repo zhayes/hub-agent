@@ -134,6 +134,22 @@ export function stripToolWrapper(output: string): string {
   return output.slice(match[0].length).replace(/\n<\/content>\s*$/, '')
 }
 
+/** 回答超过这个规模就先折起来；短回答不折，免得每句都多一个按钮。 */
+export const ANSWER_COLLAPSE_CHARS = 1_000
+export const ANSWER_COLLAPSE_LINES = 18
+
+/**
+ * 回合的最终回答是否长到需要默认折叠。
+ *
+ * 按「字符数」或「行数」任一超限判定：一份结构化报告（表格 / 多段清单）
+ * 往往不算字符很多，但行数很多，两者都要能触发。
+ */
+export function answerIsLong(content: string): boolean {
+  return (
+    content.length >= ANSWER_COLLAPSE_CHARS || content.split('\n').length > ANSWER_COLLAPSE_LINES
+  )
+}
+
 /**
  * 按消息对象缓存解析结果。
  *

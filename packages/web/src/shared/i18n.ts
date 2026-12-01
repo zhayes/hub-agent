@@ -143,10 +143,11 @@ const en = {
   searchThreads: 'Search conversations…',
   noThreads: 'No conversations yet.',
   noWorkspaceLabel: 'No workspace',
-  newWorkspace: 'New workspace',
+  newWorkspace: 'Create workspace',
   workspaces: 'Workspaces',
   agentStage: 'Agent activity',
   searchWorkspaces: 'Search workspaces…',
+  clearSearch: 'Clear search',
   toggleSidebar: 'Sidebar',
   starterRunning: 'What is running right now?',
   starterChanged: 'What changed in the repo recently?',
@@ -187,6 +188,8 @@ const en = {
   laneStalled: '{minutes}m no output',
   laneEvidence: 'Run details',
   chatTurnElapsed: '{duration}',
+  expandAnswer: 'Expand answer',
+  collapseAnswer: 'Collapse answer',
   chatAuthTitle: 'Agent needs authorization',
   chatAuthHint: 'This agent must be authorized before it can run tasks.',
   chatAuthHintAgent: 'Authorize {agent} to continue. The thread and its messages are kept.',
@@ -628,10 +631,11 @@ const zh: Record<MessageKey, string> = {
   searchThreads: '搜索会话…',
   noThreads: '暂无会话。',
   noWorkspaceLabel: '未指定工作区',
-  newWorkspace: '创建新工作区',
+  newWorkspace: '创建工作区',
   workspaces: '工作区',
   agentStage: 'Agent 活动大屏幕',
   searchWorkspaces: '搜索工作区…',
+  clearSearch: '清空搜索',
   toggleSidebar: '侧栏',
   starterRunning: '现在有哪些任务在跑？',
   starterChanged: '仓库最近改了什么？',
@@ -672,6 +676,8 @@ const zh: Record<MessageKey, string> = {
   laneStalled: '{minutes} 分钟无输出',
   laneEvidence: '运行详情',
   chatTurnElapsed: '用时 {duration}',
+  expandAnswer: '展开回答',
+  collapseAnswer: '收起回答',
   chatAuthTitle: 'Agent 需要授权',
   chatAuthHint: '这个 Agent 需要先授权才能执行任务。',
   chatAuthHintAgent: '授权 {agent} 后继续；对话和消息不会丢。',
@@ -1028,6 +1034,22 @@ export function statusKey(status: string): MessageKey {
     default:
       return 'unknown'
   }
+}
+
+/**
+ * Agent 注册表的状态（`online` / `needs_auth` / `error` / `missing` / `disabled` / 其它）。
+ *
+ * 它与任务状态**不是一套值域**：例如 `error` 在任务里是「失败」，在 Agent 里是「连不上」。
+ * 所以不能拿 `statusKey` 兵分二路，而是在这里收口，注册页与会话里的「可派给」共用。
+ */
+export function agentStatusKey(status: string): MessageKey {
+  if (status === 'online') return 'statusOnline'
+  if (status === 'needs_auth') return 'statusNeedsAuth'
+  if (status === 'error') return 'statusAgentError'
+  if (status === 'missing') return 'statusMissing'
+  if (status === 'disabled') return 'statusDisabled'
+  /* 没验证过（discovered 等）就是「未验证」，不要显示成「未知」。 */
+  return 'statusDiscovered'
 }
 
 export function formatDateTime(locale: Locale, iso: string): string {

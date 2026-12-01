@@ -363,13 +363,13 @@ export function Sidebar(props: SidebarProps) {
 
       <button
         type="button"
-        class={`flex h-[32px] flex-none items-center rounded-control bg-raised text-meta font-medium text-ink shadow-card transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60 ${itemWidth()} ${
-          props.collapsed ? 'justify-center px-0' : 'gap-2 px-2.5'
+        class={`flex h-[32px] flex-none items-center justify-center rounded-control bg-raised text-meta font-medium text-ink shadow-card transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60 ${itemWidth()} ${
+          props.collapsed ? 'px-0' : 'gap-2 px-2.5'
         }`}
         disabled={picking()}
         onClick={() => void newWorkspace()}
       >
-        <Icon name="plus" size={15} class="shrink-0 text-ink-3" />
+        <Icon name="folderOpen" size={15} class="shrink-0 text-ink-3" />
         <Show when={!props.collapsed}>
           <span class="truncate">{props.t('newWorkspace')}</span>
         </Show>
@@ -395,43 +395,65 @@ export function Sidebar(props: SidebarProps) {
 
       <Show when={!props.collapsed}>
         <div class="mt-3 flex h-[26px] flex-none items-center gap-1.5 px-2">
-          <Show when={!searchOpen()}>
-            <span class="min-w-0 flex-1 truncate text-badge font-semibold text-ink-3">
-              {props.t('workspaces')}
-            </span>
-          </Show>
-          <input
-            ref={(element) => {
-              searchEl = element
-            }}
-            class={`h-[24px] min-w-0 flex-1 rounded-control bg-field px-2 text-[12px] font-normal text-ink ring-1 ring-field-ring placeholder:text-ink-3 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring ${
-              searchOpen() ? '' : 'hidden'
-            }`}
-            type="search"
-            aria-label={props.t('searchWorkspaces')}
-            placeholder={props.t('searchWorkspaces')}
-            value={query()}
-            onInput={(event) => setQuery(event.currentTarget.value)}
-            onBlur={() => {
-              if (query().trim() === '') setSearchOpen(false)
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault()
-                closeSearch()
-              }
-            }}
-          />
-          <button
-            type="button"
-            class="grid size-[24px] shrink-0 place-items-center rounded-control text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            aria-label={props.t('searchWorkspaces')}
-            aria-expanded={searchOpen() ? 'true' : 'false'}
-            title={props.t('searchWorkspaces')}
-            onClick={() => (searchOpen() ? closeSearch() : openSearch())}
+          <Show
+            when={searchOpen()}
+            fallback={
+              <>
+                <span class="min-w-0 flex-1 truncate text-badge font-semibold text-ink-3">
+                  {props.t('workspaces')}
+                </span>
+                <button
+                  type="button"
+                  class="grid size-[24px] shrink-0 place-items-center rounded-control text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  aria-label={props.t('searchWorkspaces')}
+                  title={props.t('searchWorkspaces')}
+                  onClick={() => openSearch()}
+                >
+                  <Icon name="search" size={13} />
+                </button>
+              </>
+            }
           >
-            <Icon name="search" size={13} />
-          </button>
+            {/* 搜索态就是一行输入框：放大镜在框内左、清除在框内右，不再另挂按钮。 */}
+            <div class="relative flex min-w-0 flex-1 items-center">
+              <Icon
+                name="search"
+                size={12}
+                class="pointer-events-none absolute left-2 text-ink-3"
+              />
+              <input
+                ref={(element) => {
+                  searchEl = element
+                }}
+                class="h-[24px] w-full rounded-control bg-field pr-7 pl-6 text-[12px] font-normal text-ink ring-1 ring-field-ring placeholder:text-ink-3 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
+                type="text"
+                aria-label={props.t('searchWorkspaces')}
+                placeholder={props.t('searchWorkspaces')}
+                value={query()}
+                onInput={(event) => setQuery(event.currentTarget.value)}
+                onBlur={() => {
+                  if (query().trim() === '') setSearchOpen(false)
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault()
+                    closeSearch()
+                  }
+                }}
+              />
+              <Show when={query() !== ''}>
+                <button
+                  type="button"
+                  class="absolute right-1 grid size-5 place-items-center rounded-control text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
+                  aria-label={props.t('clearSearch')}
+                  title={props.t('clearSearch')}
+                  onClick={() => setQuery('')}
+                >
+                  <Icon name="x" size={12} />
+                </button>
+              </Show>
+            </div>
+          </Show>
         </div>
 
         <div
@@ -549,9 +571,9 @@ export function Sidebar(props: SidebarProps) {
                             </button>
                           }
                         >
-                          <div class="px-2 py-1.5">
+                          <div class="flex items-center gap-1 px-2 py-1.5">
                             <input
-                              class="h-7 w-full rounded-control bg-field px-2 text-meta text-ink ring-1 ring-field-ring focus-visible:outline-2 focus-visible:outline-ring"
+                              class="h-7 min-w-0 flex-1 rounded-control bg-field px-2 text-meta text-ink ring-1 ring-field-ring focus-visible:outline-2 focus-visible:outline-ring"
                               value={renameDraft()}
                               aria-label={props.t('rename')}
                               ref={(element) =>
@@ -561,7 +583,6 @@ export function Sidebar(props: SidebarProps) {
                                 })
                               }
                               onInput={(event) => setRenameDraft(event.currentTarget.value)}
-                              onBlur={() => void commitRename(item.id)}
                               onKeyDown={(event) => {
                                 if (event.key === 'Enter') {
                                   event.preventDefault()
@@ -572,6 +593,27 @@ export function Sidebar(props: SidebarProps) {
                                 }
                               }}
                             />
+                            {/* 确认 / 取消用图标，且**失焦不保存**：只有 确认 / Enter 才提交。 */}
+                            <button
+                              type="button"
+                              class="grid size-6 shrink-0 place-items-center rounded-control text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
+                              aria-label={props.t('save')}
+                              title={props.t('save')}
+                              onMouseDown={(event) => event.preventDefault()}
+                              onClick={() => void commitRename(item.id)}
+                            >
+                              <Icon name="check" size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              class="grid size-6 shrink-0 place-items-center rounded-control text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
+                              aria-label={props.t('cancel')}
+                              title={props.t('cancel')}
+                              onMouseDown={(event) => event.preventDefault()}
+                              onClick={() => setRenamingId(undefined)}
+                            >
+                              <Icon name="x" size={13} />
+                            </button>
                           </div>
                         </Show>
 

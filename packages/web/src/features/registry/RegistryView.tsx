@@ -11,7 +11,7 @@ import {
   type ScannedAgent,
   type ScanVariant,
 } from '../../shared/api'
-import { formatRelativeTime, type MessageKey } from '../../shared/i18n'
+import { agentStatusKey, formatRelativeTime } from '../../shared/i18n'
 
 /**
  * 接入分段（`/registry`）：扫描本机、按目录接入、验证连接。
@@ -56,15 +56,6 @@ function statusOf(entry: ScannedAgent, agents: AgentRow[]): string {
   if (!entry.registered) return 'discovered'
   const agent = agents.find((item) => item.name === entry.name)
   return agent?.status ?? entry.agentStatus ?? 'discovered'
-}
-
-function statusLabel(key: string): MessageKey {
-  if (key === 'online') return 'statusOnline'
-  if (key === 'needs_auth') return 'statusNeedsAuth'
-  if (key === 'error') return 'statusAgentError'
-  if (key === 'missing') return 'statusMissing'
-  if (key === 'disabled') return 'statusDisabled'
-  return 'statusDiscovered'
 }
 
 export function RegistryView() {
@@ -266,7 +257,7 @@ export function RegistryView() {
                             class={`size-[7px] shrink-0 rounded-full ${statusDot(status())}`}
                             aria-hidden="true"
                           />
-                          {app.t(statusLabel(status()))}
+                          {app.t(agentStatusKey(status()))}
                         </span>
                         <Show when={!variant()?.adoptable}>
                           <span class="text-badge text-ink-3">
@@ -359,7 +350,7 @@ export function RegistryView() {
                         class={`size-[7px] shrink-0 rounded-full ${statusDot(statusOf(entry(), app.agents()))}`}
                         aria-hidden="true"
                       />
-                      {app.t(statusLabel(statusOf(entry(), app.agents())))}
+                      {app.t(agentStatusKey(statusOf(entry(), app.agents())))}
                     </span>
                   </div>
                   <Show when={entry().notes}>

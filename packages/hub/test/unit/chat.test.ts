@@ -372,6 +372,45 @@ describe('chat storage', () => {
     ])
     expect(db.prepare('SELECT COUNT(*) AS count FROM tasks').get()).toEqual({ count: 0 })
   })
+
+  it('getThread 的 hasMore 是权威值：正好一页不算「还有」', () => {
+    const db = database()
+    const chat = new ChatService({ db, provider, clientVersion: 'test' })
+    const thread = chat.createThread({ worktree: ws() })
+    /* `appendChatMessage` 一律用 `now()`，紧循环会落进同一毫秒；
+       这里显式铺开时间，否则 `<=` 边界会把整页再取一遍（那是重叠设计，不是 bug）。 */
+    for (let index = 0; index < 5; index += 1) {
+      appendChatMessage(db, {
+        threadId: thread.id,
+        role: 'user',
+        kind: 'text',
+        content: `m${index}`,
+      })
+      db.prepare('UPDATE chat_messages SET created_at = ? WHERE thread_id = ? AND content = ?').run(
+        `2026-01-01T00:00:0${index}.000Z`,
+        thread.id,
+        `m${index}`,
+      )
+    }
+
+    /* 刚好等于 limit：旧实现按 `length === limit` 猜，会永远显示「加载更早」。 */
+    const exact = chat.getThread(thread.id, { limit: 5 })
+    expect(exact?.messages).toHaveLength(5)
+    expect(exact?.hasMore).toBe(false)
+
+    /* 比 limit 多一条：返回最新 limit 条，并标 hasMore。 */
+    const paged = chat.getThread(thread.id, { limit: 4 })
+    expect(paged?.messages.map((message) => message.content)).toEqual(['m1', 'm2', 'm3', 'm4'])
+    expect(paged?.hasMore).toBe(true)
+
+    /* 取更早一页：到顶之后 hasMore 回落成 false。 */
+    const older = chat.getThread(thread.id, {
+      limit: 4,
+      before: paged?.messages[0]?.createdAt,
+    })
+    expect(older?.hasMore).toBe(false)
+    expect(older?.messages.some((message) => message.content === 'm0')).toBe(true)
+  })
 })
 
 describe('chat streaming', () => {

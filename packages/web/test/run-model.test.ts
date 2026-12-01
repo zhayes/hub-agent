@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ANSWER_COLLAPSE_CHARS,
+  ANSWER_COLLAPSE_LINES,
+  answerIsLong,
   buildRunView,
   LANE_STALL_MS,
   laneArtifacts,
@@ -515,6 +518,24 @@ describe('stripToolWrapper：展开预览剥壳', () => {
   it('只是碰巧以 <path> 开头、没有 <content> 时不剥', () => {
     const text = '<path>weird</path>\nnot a tool wrapper'
     expect(stripToolWrapper(text)).toBe(text)
+  })
+})
+
+describe('answerIsLong：长回答折叠阈值', () => {
+  it('短回答不折', () => {
+    expect(answerIsLong('好的，我已经看完了。')).toBe(false)
+  })
+
+  it('字符数超限就折', () => {
+    expect(answerIsLong('x'.repeat(ANSWER_COLLAPSE_CHARS))).toBe(true)
+  })
+
+  it('行数超限就折（报告类字符不多、行很多）', () => {
+    const lines = Array.from({ length: ANSWER_COLLAPSE_LINES + 1 }, (_, i) => `第 ${i} 行`).join(
+      '\n',
+    )
+    expect(lines.length).toBeLessThan(ANSWER_COLLAPSE_CHARS)
+    expect(answerIsLong(lines)).toBe(true)
   })
 })
 
