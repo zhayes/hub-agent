@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { Command } from 'commander'
 import { createBrainFromEnv } from '../../brain/create-brain'
@@ -30,6 +30,7 @@ import { acquireLock } from '../../shared/lock'
 import { dbPath, hubDir, lockPath } from '../../shared/paths'
 import { openDatabase } from '../../storage/db'
 import { migrate } from '../../storage/migrate'
+import { countChatProgressBefore, pruneChatProgress } from '../../storage/queries/chat'
 import { getTaskEvidence } from '../../storage/queries/evidence'
 import { listTaskEvents, listTasks } from '../../storage/queries/tasks'
 import { startHub } from '../http/server'
@@ -208,11 +209,22 @@ export function createCli(version: string): Command {
 
   program
     .command('gc')
-    .description('清理过期 transcript / artifact；默认 dry-run')
-    .option('--days <n>', '保留天数', (value) => Number.parseInt(value, 10), 30)
+    .description('清理过期 transcript / artifact / 过程行；默认 dry-run')
+    .option(
+      '--days <n>',
+      'transcript / artifact 保留天数',
+      (value) => Number.parseInt(value, 10),
+      30,
+    )
+    .option(
+      '--progress-days <n>',
+      '对话过程行（工具 / 思考 / 输出）保留天数',
+      (value) => Number.parseInt(value, 10),
+      7,
+    )
     .option('--apply', '实际删除（默认只列出）')
     .option('--json', '输出机器可读 JSON')
-    .action((options: { days: number; apply?: boolean; json?: boolean }) => {
+    .action((options: { days: number; progressDays: number; apply?: boolean; json?: boolean }) => {
       try {
         const cutoff = Date.now() - options.days * 24 * 60 * 60_000
         const candidates = [
@@ -222,11 +234,34 @@ export function createCli(version: string): Command {
         if (options.apply === true) {
           for (const file of candidates) rmSync(file, { force: true })
         }
+        /*
+         * 对话过程行：完整版本在 transcript 里，所以按时间淘汰不会真丢信息。
+         * 库不存在时不开库（openDatabase 会建文件，gc 不该有这种副作用）。
+         */
+        const progressBefore = new Date(
+          Date.now() - options.progressDays * 24 * 60 * 60_000,
+        ).toISOString()
+        let progressRows = 0
+        const file = dbPath(hubDir())
+        if (existsSync(file)) {
+          const db = openDatabase(file)
+          try {
+            migrate(db)
+            progressRows =
+              options.apply === true
+                ? pruneChatProgress(db, { before: progressBefore })
+                : countChatProgressBefore(db, progressBefore)
+          } finally {
+            db.close()
+          }
+        }
         const payload = {
           ok: true,
           dryRun: options.apply !== true,
           days: options.days,
+          progressDays: options.progressDays,
           candidates,
+          progressRows,
           removed: options.apply === true ? candidates.length : 0,
         }
         if (options.json === true) {
@@ -236,6 +271,9 @@ export function createCli(version: string): Command {
             `${payload.dryRun ? 'dry-run' : 'removed'}: ${candidates.length} files older than ${options.days} days\n`,
           )
           for (const file of candidates) process.stdout.write(`  ${file}\n`)
+          process.stdout.write(
+            `${payload.dryRun ? 'would delete' : 'deleted'}: ${progressRows} progress rows older than ${options.progressDays} days\n`,
+          )
         }
       } catch (error) {
         writeCliError(error, options.json === true)

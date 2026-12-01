@@ -1,6 +1,6 @@
 # PLAN-CHAT-ORCHESTRATION-UX：多 Agent 调度的对话呈现
 
-> 状态：**P0 / P1 已实施**（2026-11-30），P2–P4 未开始
+> 状态：**P0 / P1 / §12 修复 / P2 / P3 / P4 / §16 工具行反馈 已实施**（2026-12-01）
 > 关联：PRD §6.2 / §6.5、ADR 0036（Brain 决定并行）、ADR 0032（三栏外壳）、ADR 0033（工作纸表面语言）、ADR 0040（跨机工作区）、PLAN-CONSOLE-INTERACTION §3.6（过程流 v8 终稿）、PLAN-CHAT-TURNS
 >
 > 本文只回答一件事：**并行、多 Agent、跨机执行，在对话里怎么呈现**。
@@ -8,21 +8,26 @@
 
 ---
 
-### 落地状态（2026-11-30）
+### 落地状态（2026-12-01）
 
 | 阶段 | 状态 | 说明 |
 |---|---|---|
 | **P0** | ✅ 已落地 | 数据层 + 派生层。零视觉变化 |
 | **P1** | ✅ 已落地 | 中栏 lane 视图、身份位官方图形、在跑不渲染 dock、已清掉 `RunDock` 死分支 |
-| **P2–P4** | ⬜ 未开始 | — |
+| **P2** | ✅ 已落地 | 产物归属：lane 行直接显示 `+N −M`，展开看文件列表与 patch |
+| **P3** | ✅ 已落地（降级） | 「N 分钟无输出」提示 + 失败 lane 打开运行证据；**无单 lane 重试/取消**（后端无端点，不做假按钮） |
+| **P4** | ✅ 已落地 | 运行脉冲环、lane 进行中计时、§4.4 可展开计划清单、产物文件名可点开右栏 |
 
 **当前代码与本文的差距（照实记录）：**
 
 - 界面上已经按 lane 渲染；`dockAgents` 的 `split('：')` 已删除（`dockAgents` / `dockPlan` 整个派生一并移除）。
 - `AgentAvatar` 已接官方图形；但**没走 `--brand-*` CSS 变量**——§4.6 把 `tokens.css` 列为不动，所以品牌色直接写在 `agent-glyphs.ts`，黑白标用 `currentColor`。
-- **脉冲环没做**：运行时只有「底亮一档 + 一圈描边」，静止帧可分辨，但少了动效。已归入 P4。
+- **脉冲环已做（P4，§15.1）**：在跑的 lane 身份位多一圈向外扩散的环（`.hx-lane-pulse`，`motion.css`）。只挂在 lane 行的头像上，叠标里不画；`prefers-reduced-motion` 下关闭。
 - lane 展开区的缩进用 `pl-[26px]`（与过程流一致），**没画样稿那根竖线**——竖线需要 17px 偏移，不在间距白名单（`spacing-scale.test.ts`）里，不值得为它拓宽刻度。
-- §4.4「计划行」只做了数据：有 lane 时隐藏「计划 N 个步骤：a / b / c」的散文行（lane 就是清单），但没有可展开的勾选清单。
+- **§4.4「计划行」已做（P4，§15.3）**：计划变成一行可展开的清单，状态直接来自 lane，点一项定位到对应 lane。
+- **P3 降级实现（§14）**：没有单子任务的重试/取消端点，所以只做「N 分钟无输出」提示与「打开运行证据」，不做假按钮。
+- **工具行按试用反馈改过（§16）**：去掉「· completed」，跑着的用转圈，折叠行带上命令/路径，展开区与 lane 文字对齐。
+- **试用后报出两个缺陷，已在 §12 修复**：思考与工具不按时间交错（后端 `createEventSink` 累加同一条消息）、展开控件两套语汇。
 
 ---
 
@@ -261,11 +266,11 @@ v8 当时用首字母徽标，是因为仓库里没有品牌素材（“凭空�
 |---|---|---|---|---|
 | **P0** ✅ | 结构化字段（**含 `subtaskId`**）+ `run-model`，**零视觉变化** | `runtime/brain-run.ts`、`runtime/chat/chat-service.ts`、`domain/chat.ts`、`web/shared/api.ts`、新增 `features/chat/run-model.ts`、`packages/web/test/run-model.test.ts` | 单测覆盖：3 并行、同 Agent 2 子任务、跨机、等待归轨、老数据降级、0 子任务；`typecheck` / `lint` / `arch` / 全量单测全绿；**未跑像素比对**（无渲染改动，按结构保证） | 1.5d |
 | **P1** ✅ | **只改中栏**：lane 视图 + 身份位状态 + 派单/完成合并 + 在跑态不渲染 dock + **清掉 `RunDock` 死分支（②）** + **删 `dockAgents` 的 `split('：')`** | `features/chat/ChatView.tsx`（`TurnBlock`/`TurnStep`/`MessageRow` 内部 + `RunDock` 渲染条件）、`features/chat/RunDock.tsx`（只留决策体）、`components/ui/AgentAvatar.tsx`（加图标与 `state`）、新增 `components/ui/agent-glyphs.ts`、`components/ui/ProcessTrace.tsx`（`trailing` 槽位） | 3 并行在 1440 与 390 都可读；154 步折叠 ≤ 6 行；在跑时页面上只有一份「现在」；改中文文案不影响分组；**页头/抽屉/composer 与其他页零变化** | 2.5d |
-| **P2** | 产物归属 + diff 展开 | `run-model.ts`、`TurnBlock`、复用 `DiffView`/`DiffPatch`、`taskDetail` 映射 `execution.subtaskId → lane` | 「谁改了什么」不打开任务页也能回答；diff 可展开 | 1.5d |
-| **P3** | 就地操作 + 卡住提示 | `interfaces/http`（重试单子任务 / 取消单 lane）、`features/chat`（lane 行内动作，**不进 dock**）、`run-model` | 失败 lane 就地重试；「N 分钟无输出」提示；不再只能停整条 | 2d |
-| **P4** | 打磨（可选） | — | 复制/引用、per-lane 计时、触屏展开入口、减动效复核 | 1d |
+| **P2** ✅ | 产物归属 + diff 展开 | `run-model.ts`（`laneArtifacts`）、`TurnBlock`（lane 行 + 产物块）、复用 `DiffPatch` | 「谁改了什么」不打开任务页也能回答；diff 可展开 | 1.5d |
+| **P3** ✅ | 就地操作 + 卡住提示 | `features/chat/run-model.ts`（`laneIdleMs`）、`features/chat/ChatView.tsx`（lane 行内动作，**不进 dock**） | 「N 分钟无输出」提示；失败 lane 可打开运行证据；不再只能停整条 | 2d |
+| **P4** ✅ | 打磨 | `AgentAvatar`（`pulse`）、`styles/motion.css`、`run-model.ts`（`laneElapsedMs` / `plan`）、`ChatView.tsx` | 运行脉冲环、per-lane 计时、计划勾选清单、产物文件名可点开 | 1d |
 
-> P3 依赖后端端点：`retry` / `cancel` 目前只有任务级或线程级。**没有端点就不放假按钮**（ADR 0031），P3 可以先只做「打开该 lane 的证据」。
+> P3 依赖后端端点：`retry` / `cancel` 目前只有任务级或线程级。**没有端点就不放假按钮**（ADR 0031），P3 实际只做了「N 分钟无输出」与「打开该 lane 的证据」（见 §14）。
 
 ---
 
@@ -279,6 +284,10 @@ v8 当时用首字母徽标，是因为仓库里没有品牌素材（“凭空�
 | `web/shared/api.ts` | 新增 `ChatMessageDetail`：tool 行（`command/path/output`）与步骤行（`subtaskId/executionId/peer/verdict/plan`）同住一列，全字段可选 |
 | 新增 `web/features/chat/run-model.ts` | 纯派生；被 `ChatView` 的 `TurnBlock` 消费（P1 已接线） |
 | `components/ui/AgentAvatar.tsx` | 增加 `state?: 'running' \| 'done' \| 'failed' \| 'idle'`（反色 + 环，不新增语义色）—— **P1** |
+| 新增 `web/components/ui/ProcessRow.tsx` | 过程行的唯一渲染口（图标 + 类型标签 + 单行摘要 + `<details>` 展开） |
+| 新增 `hub/runtime/chat/event-sink.ts` | ACP 事件→过程行；工具调用处**分段**，思考/输出不累加到同一条 |
+| `hub/storage/queries/chat.ts` | 新增 `pruneChatProgress` / `countChatProgressBefore`（只删 tool/thought/output 旧行） |
+| `interfaces/cli/cli.ts` | `ha gc` 增 `--progress-days`（缺省 7）；归档线程即清该线程进度行 |
 | 迁移 | **无**（031 留待确有查询需求时） |
 
 ---
@@ -359,13 +368,311 @@ v8 当时用首字母徽标，是因为仓库里没有品牌素材（“凭空�
 
 ## 11. 建议的下一步
 
-1. ✅ **P0 / P1 已完成**（2026-11-30）：并行在界面上能看到，一个子任务一行，身份位直接用官方图形。
-2. **P2 下一步**：产物归属 + diff 展开。`Execution` 已带 `subtaskId` / `evidence.changedFiles`，只需把 `taskDetail` 映射到 lane，复用现有 `DiffView` / `DiffPatch`。
-3. P3 注意：lane 行内的重试/取消需要先有后端端点；**没有端点就只做「打开证据」**（ADR 0031）。
-4. 每次改动按仓库门禁走：`typecheck` + 相关单测 + 明暗截图。
+1. ✅ **P0 / P1 / §12 / P2 / P3 / P4 已完成**（2026-12-01）。
+2. ✅ **P2**：产物归属 + diff 展开（§13）。
+3. ✅ **P3**：lane 卡住提示 + 打开运行证据；**单 lane 重试/取消留待后端端点**（§14）。
+4. ✅ **P4**：脉冲环、per-lane 计时、计划清单、产物文件名接右栏（§15）。
+5. 每次改动按仓库门禁走：`typecheck` + 相关单测 + 明暗截图。
+
+---
+
+## 12. P1 修复（2026-12-01，已实施）
+
+试用真实 dsh 回合后报告的两个问题。两个都是**独立缺陷**，不是同一件事。
+
+### 12.1 问题 A：思考与工具不按时间交错
+
+**现象**：一条 lane 展开后，所有思考堆在上面，所有工具行在下面；dsh 内部的顺序是 思考 → 工具 → 思考 → 工具。
+
+**证据（后端，不是渲染）**
+
+| 位置 | 事实 |
+|---|---|
+| `chat-service.ts:857-863` | 每个 sink **只有一对** `thoughtId` / `outputId` |
+| `chat-service.ts:946-954` | 所有 `message.delta`（role=thought）都追加到**同一条**消息，`schedule()` 原地更新 |
+| `chat-service.ts:955-965` | `output` 同理 |
+
+后果：这条「思考」消息的 `created_at` 停在**第一次**思考的那一刻，内容却包含全程。
+时间轴上它永远排在本次 run 的所有工具行之前 → 读起来就是「思考全在上、工具全在下」。
+
+**渲染侧没错**：`run-model.ts` 按消息顺序追加，`lane.steps` 保序。所以**不需要动 `run-model` / `TurnBlock` 的分组逻辑**。
+
+**修法：按工具调用分段**
+
+1. `tool.call` / `tool.call.update` 到达时「封段」：先 `flush()`，再 `thoughtId = undefined; outputId = undefined`（`thoughtText` / `outputText` 一并清空）。
+2. 下一段 delta 自然新建一条消息 → 顺序变成 思考 → 工具 → 思考 → 工具。
+3. `finalizeOutput()` 连带改：返回**最后一段**的 `{ id, 该段正文 }`，而不是 `agentOutput` 全文；否则回答行会把前面所有段再重复一遍。
+4. `agentOutput` 保留（多子任务 synthesis 仍可能用全文）。
+
+**边界**
+
+- 消息条数约 2×（想法段 + 工具行各一条）。现状工具本来就是一条一个，所以是同一量级，不是爆炸。
+- 单条仍 ≤6000 字符。
+- **加护栏**：段数超过 ~50 后不再新开段（后续增量并回当前段），防止极端长跑把 DB 灌爆。
+- 并行 / 跳机：每个 Agent 独立 sink，互不影响。
+- SSE 走 `updated_at` 水位，新段是新消息（`updated_at` 更新），能拿到；实现时需确认 `listChatMessagesUpdatedAfter` 不漏。
+
+### 12.2 问题 B：展开控件不统一
+
+**现象**：工具行悬停才出箭头，文本输出是「展开」文字链接且默认两行——
+同一个过程里并存两套折叠语汇（截图里 `> todo_write` 与 `展开` 就挨着）。
+
+**决定性输入（2026-12-01，用户）**：封装一个**公共折叠组件**，思考 / 功能执行等所有行统一用它；
+布局照 dsh：**默认折叠，单行展示图标 + 类型标签 + · + 内容**；**不再有「展开/收起」文字按钮**。
+
+**证据（前端）**
+
+| 行类型 | 位置 | 现状 |
+|---|---|---|
+| tool（有 detail） | `ChatView.tsx:1873-1910` | `<details>` + 悬停图标↔箭头交叉淡入，摘要单行 |
+| tool（无 detail） | `ChatView.tsx:1864-1871` | 纯文本行，**不可展开** |
+| thought / output | `ChatView.tsx:1936-1941` → `StepText`（`1819-1836`） | `line-clamp-2` + 「展开/收起」文字按钮 |
+
+**修法：新建 `components/ui/ProcessRow.tsx`**（与 `ProcessTrace` 同级、同属门面）
+
+行形态（照 dsh）——左列 18px 图标槽，`类型标签` 退一档墨色，`·` 分隔，内容占满剩余并单行截断：
+
+```
+⊠  思考 · git status output empty? It printed nothing after git status. Maybe clean. Let me …
+>_ 运行命令 · List tracked files
+```
+
+| 行类型 | 折叠态（单行） | 展开后 |
+|---|---|---|
+| tool（有 detail） | 标签 + 命令（mono） | command / path / output 卡片 |
+| tool（无 detail） | 标签 + 命令（mono） | 不可展开 |
+| thought / output / thinking | 标签 + 正文 | 全文 `whitespace-pre-wrap` |
+| 状态行（planned/dispatching/waiting/completed/failed） | 标签 + 内容 | 不可展开（短标签，加折叠只是噪音） |
+
+规则：
+
+- **默认折叠**：`<details>` 不带 `open`；状态由 DOM 持有，不用 signal（回合重建时 `For` 按消息对象复用节点，展开不会丢）。
+- **折叠态只一行**：`truncate`；完整文本进 `title` 兼作悬停提示。
+- **折叠态行内内容是「最新」的**：内容会随流式增长而重渲染，所以那一行永远反映当前最新文本，不会停在第一句。
+- **只有可展开的行**在悬停时交叉淡入箭头，在 `details[open]` 时旋转 90°；不可展开的行悬停不变形。
+- **删掉**「展开/收起」文字按钮，以及它带来的第三行高度；`StepText` 整个删除。
+- `chatExpand` / `chatCollapse` 两个 i18n 键随之删除（全仓只 `StepText` 用过）。
+- 语义：`<details>/<summary>` 自带键盘与展开状态，不额外加 `aria-hidden`。
+
+### 12.3 计划外的结构性改动（为了能测）
+
+`createEventSink` 现在是私有方法，绑在 `this.options.db` 上，无法直接测。
+建议抽成 `runtime/chat/event-sink.ts` 的工厂函数：
+
+```ts
+export function createChatEventSink(input: {
+  db: Db
+  threadId: ChatThreadId
+  agentName: string
+}): { onEvent: (event: AcpExecutionEvent) => void; flush: () => void; finalizeOutput: () => { id: string; text: string } | undefined }
+```
+
+`chat-service` 只剩一行调用。这样顺序回归可以直接断言，不用起真实 ACP 进程。
+
+### 12.4 验证
+
+1. hub 新增单测：`thought → tool → thought` 三段事件，断言消息顺序与 stage 序列；再断言 `finalizeOutput` 只指最后一段。
+2. `pnpm typecheck` / `lint` / `test:unit` / `arch`。
+3. web：真实 `/chat` 页面截图（长文本行 + 工具行混排），明暗 × 1440/390。
+4. axe 10 条不回归（`<details>` 改动会碰 chat 页与画廊）。
+5. 手工：跑一次真实 dsh，确认顺序与展开手感。
+
+### 12.5 不做
+
+- 不改 lane 分组、不改 `run-model` 的归属规则（它们已经保序）。
+- 不改 dock。
+- 不引入新依赖（图标仍走 `components/ui/Icon` 门面）。
+- 不给状态行加折叠。
+
+### 12.6 顺序与估时
+
+| # | 内容 | 估时 |
+|---|---|---|
+| 1 | 抽 `event-sink.ts` + 分段修复 + 单测 | 0.5d |
+| 2 | `ProcessRow` 公共折叠组件 + 删 `StepText` | 0.5d |
+| 3 | 截图核对与门禁 | 0.2d |
+
+**已定（2026-12-01，用户确认）**：
+
+1. 回合级的 `thinking`（「正在分析你的请求…」那一行）也收成一行 + 可展开。
+2. 状态行（派给 / 完成）强制单行、不可展开。
+3. 思考按**段**落库（工具调用处分段）。
+4. 单段思考字符上限从 6000 下调到 **2000**（全文在 transcript 里，对话面是摘要）。
+5. `chat_messages` 补 gc：进度行（`tool` / `thought` / `output`）保留 **7 天**；线程归档时即清进度行；结论与授权记录永久。
+
+**实施时的两处取舍（与计划字面的差异）**：
+
+- **工具行不带类型标签**：我们的工具内容已经自带动词（`执行 ls -la` / `读取 README.md`），
+  再加「运行命令 · 」就成了 `运行命令 · 执行 ls -la`。所以标签只给无自动词的自由文本行（思考 / 输出 / 计划）。
+  若要严格对齐 dsh 的「种类 · 参数」，得在后端把动词从内容里拆出去（未做）。
+- **「最新内容」的取法**：`live` 行（流式追加的最后一行）取**最后一行**，其余行取**第一行**。
+  已收尾的段落取首行保留主语，在跑的那行才跟着最新句子跑。
+
+**实测结果**：真实 `/chat` 页面（mock 一条 dsh lane）顺序为
+思考 → 执行 ls -la → 思考 → 执行 git ls-files → 思考 → 读取 README → todo_write，
+与 dsh 自己的 TUI 一致；展开态分别渲染全文与命令卡片；明暗两套主题均正常。
 
 **P1 遗留（不阻塞 P2）**：
 
 - 运行态的**脉冲环**未做（需新增 keyframe，§4.6 把全局样式排除在外）——归入 P4。
 - lane 行上还没有进行中计时（只有完成/失败才显示耗时），同样归 P4。
 - §4.4 的可展开勾选清单未做，目前只是「有 lane 时隐藏散文计划行」。
+
+---
+
+## 13. P2 产物归属（2026-12-01，已实施）
+
+### 13.1 做了什么
+
+lane 行右侧多了产物摘要，展开才看文件列表与 patch：
+
+```
+[cc] 修复 truncate 的截断逻辑                  +10 −2  完成  1:10
+     ↳ 读取 truncate.js · completed
+     ↳ 思考 · 超长时要补省略号，短的不动。
+       truncate.js
+       truncate.test.js
+       ▸ 补丁 · 2 个文件        ← 点开是红绿行
+```
+
+- 新增 `run-model.laneArtifacts(executions)`：按 `subtaskId` 与 `executionId` **双键**索引，
+  重试多次时后一次覆盖前一次（读者关心的是最终产物）。
+- 数据直接用已加载的 `taskDetail().executions`，**不额外请求**（与 `changedFiles` 同一个来源）。
+- 只在 `done` / `failed` 的 lane 上展示：在跑的时候数字还在变。
+- `+N −M` 不画 `−0`（`+6 −0` 是噪声）；没有增删的只画 `+0`。
+
+### 13.2 一个必须写下来的细节：行数从哪来
+
+`git diff --stat` **每行的 `+`/`-` 是按宽度缩放的**，直接相加会得到错数字
+（真实案例：14 行新增可能只显示 `+1`）。
+所以 `diffTotals()` **优先读结尾 summary 行**
+（`2 files changed, 14 insertions(+), 8 deletions(-)` —— 这行是精确的），
+没有 summary 时才退回累加，且这种情况下的数字可能偏小。
+
+新增单测守住这一点（`run-model.test.ts` 里「行数取 summary 行的精确值，不把缩放过的 +/- 相加」）。
+
+### 13.3 未做
+
+- 没有用 `DiffView`（按文件列 `+`/`-` 的表格）：lane 里先给文件名列表更紧凑，
+  patch 用 `DiffPatch`；`DiffView` 留给右栏与本任务详情页。
+- 产物块里的文件名**已接右栏**（P4，§15.4）：点文件名走 `onOpenFile`，打开右栏文件观察面。
+
+---
+
+## 14. P3 就地操作与卡住提示（2026-12-01，已实施）
+
+### 14.1 为什么没有「重试 / 取消」按钮
+
+后端只有两个相关入口：`POST /api/v1/chat/threads/:id/cancel`（**线程级**）与 CLI `ha task retry <id>`（**任务级**，且只对 paused/failed 生效）。
+**单子任务 / 单 lane 没有 HTTP 端点**，而 ADR 0031 不允许假按钮，所以 P3 不做重试与取消。
+
+真要做的最小路径（留给以后）：新增 `POST /tasks/:id/subtasks/:subtaskId/retry` 与 `.../cancel`，由 Runtime 校验子任务状态后执行；Brain 的 `reject(next=retry)` 已经在，可复用。
+
+### 14.2 卡住提示（纯前端）
+
+- `run-model.laneIdleMs(lane, nowMs)`：只对 `running` 有意义，返回 `now - 最后一次步骤的 createdAt`。
+- `LANE_STALL_MS = 2 分钟`；超过就在 lane 行右侧用 `text-warning` 显示「{minutes} 分钟无输出」，**替换**「执行中」标签——两句话说同一件事只会更吵。
+- 「现在」复用既有 250ms 时钟（`ChatView` 新增 `nowMs` signal，与 `thinkingMs` 同一支 interval），不另起 timer，也不假装后端有心跳。
+
+### 14.3 打开运行证据
+
+- failed lane 行尾多一个 `panelRight` 图标按钮（`aria-label` = 「运行详情」），点开**右栏**任务详情（executions / verdict / diff 都在那里）。
+- 只在 `failed` 且回合带 task 时出现；`needs_you` 的决策卡已经在行内，不重复。
+- 与 §15.4 区分：lane 行尾打开的是**运行面板**，产物块里点的是**具体文件**。
+
+### 14.4 验证
+
+- 单测：`laneIdleMs` / `laneElapsedMs`（running / done / queued / nowMs=0）。
+- 视觉：临时 playwright spec mock 3 条 lane（running / failed / queued），1440 与 390、明暗各一张，确认提示与图标对齐；spec 用完删除，不入库。
+
+---
+
+## 15. P4 打磨（2026-12-01，已实施）
+
+### 15.1 运行脉冲环
+
+- `AgentAvatar` 新增 `pulse?: boolean`：只在 `state === 'running'` 时渲染一个 `absolute inset-0` 的环。
+- `.hx-lane-pulse` 落在 `motion.css`：`scale(1) → 1.5` 并淡出，1.6s 循环；`prefers-reduced-motion` 下 `animation: none; opacity: 0`。
+- **只挂在 lane 行的头像上**，回合头右侧的身份叠标不加，避免多个环互相干扰。
+- 没有改 `tokens.css`，也没动 Tailwind 主题——仍守 §4.6 的「不动 tokens」（环色用既有 `--hx-line-control`）。
+
+### 15.2 per-lane 计时
+
+- 问题：`lane.elapsedMs` 只在**收尾时**算，running 时一直是空，分轨计时停在 `0:00`。
+- `laneElapsedMs(lane, nowMs)`：running 用 `now - startedAt` 实走，其余用记下的 `elapsedMs`。同样复用 `nowMs`，不额外开时钟。
+
+### 15.3 计划清单（§4.4）
+
+- `RunView.plan: RunPlanItem[]`：来自 `planned.detail.plan` 的结构化项，按 id 去重保序；状态取对应 lane 的 `state`（一条事实，不解析文字）。
+- 渲染：过程区顶部一行 `ProcessRow`（`icon=tasks`、label=「计划」、summary=各标题用 ` / ` 连接），**默认折叠**；展开是清单项：状态图标（完成 check / 失败 alert / 在跑 activity / 其余 clock）+ 标题 + 状态文字。
+- 点一项：先确保该 lane 展开，再 `scrollIntoView({ block: 'nearest' })` 定位（lane 的 `<li>` 带 `id`）。不另造一套导航。
+- 有 lane 时**仍隐藏**散文行「计划 N 个步骤：a / b / c」，两处写同一件事只会重复。
+
+### 15.4 产物文件名接右栏
+
+- 产物块的文件名从 `<li>` 纯文本改成按钮：`onClick → onOpenFile(path)`，打开右栏文件观察面（§13.3 的那条尾巴）。
+
+### 15.5 不做
+
+- 复制 / 引用、触屏长按等额外入口：现有展开本来就能点，没加第二套手势。
+- 计划清单**不做可勾选**：它反映 Runtime 状态，不是用户维护的 todo，勾了也不会改变执行。
+
+### 15.6 验证
+
+`typecheck` / `lint` / `arch` / `test:unit`（752 passed）/ `contrast` / `build:web`（gzip 135.85 → 136.77 kB，+0.92 kB）全绿；`/chat` 明暗、1440/390 截图人工核对通过。
+
+---
+
+## 16. 工具行（2026-12-01，试用反馈）
+
+试用 dsh 真实回合后报的三点，全部落在工具行。
+
+### 16.1 去掉「· completed」
+
+旧实现把状态写进正文：`content = `${title} · ${status}``，于是折叠行是 `bash · completed`。
+现在 **`content` 只留工具名**，状态进 `detail.status`。
+旧数据不会重写，所以 UI 侧（`toolRow`）仍会剥掉末尾的**已知状态词**——只认 `completed / failed / cancelled / in_progress / pending / running`，
+不会把 `运行命令 · ls` 里的 `ls` 误当状态吃掉。
+
+### 16.2 折叠行带上命令 / 路径
+
+折叠行现在读 `detail.command ?? path ?? pattern`（`pattern` 是新加的，收 `pattern / query / glob`），
+所以是 `bash · git status --short`、`read · src/auth/session.ts`、`glob · src/**/*.ts`。
+标题里已经包含命令时不重复（`title.includes(target)`）。没有命令/路径的工具（`skill`、`todo_write`）只显示工具名。
+lane 副标题用同一个规则（`laneLine`），不再只剩一个 `bash`。
+
+**展开块 = 头行 + 输出预览**：头行是这条工具到底做了什么（`$ 命令` / 路径 / 模式），
+**固定单行、过长省略**（悬停看全文），不换行也不出现横向滚动条——这是「高度协调」的关键；
+下面才是输出预览，封顶 `max-h-40`（与 `RegistryView.monoBlock` 同一个刻度），超出在框内滚动。
+ACP 常把结果包在 `<path>/<type>/<content>` 里，路径已经在头行显示了，
+所以预览会剥掉这层壳（`stripToolWrapper`，**只在输出开头就是这个形状**时才剥，普通输出原样返回）。
+
+### 16.3 在跑用转圈，跑完就消失
+
+`ProcessRow` 新增 `busy`：图标位换成一个转圈（与 `Sidebar` 已有 spinner 同一套 `animate-spin` 样式，不另造一套动效），
+完成即恢复成工具图标，**不写「已完成」**。
+`busy` 判定在 `toolRow`：`status` 存在且不在 `completed / failed / cancelled / canceled` 里。
+
+### 16.4 缩进：一列对齐
+
+两处叠加造成了「缩进过多」：
+
+1. lane 展开区额外的 `pl-[26px]`（已删除）；
+2. 嵌套 `<ol>` **没带 `p-0`**，于是继承了浏览器默认的 `padding-inline-start: 40px`（其它列表都带 `p-0`，只有它漏了）。
+
+修完实测（`getBoundingClientRect().left`）：
+
+| 元素 | x |
+|---|---|
+| lane 头像 | 518 |
+| lane 子级图标 | 518 |
+| lane 标题 | 543 |
+| lane 子级文字 | 543 |
+
+图标对齐头像、文字对齐标题，整列读下来是一条竖线。
+
+### 16.5 验证
+
+- 单测新增：`toolRow` 5 条（剥状态、路径、busy、无内容、不误剥）+ lane 副标题 1 条；`event-sink` 断言正文不再带状态、`detail.status` 落库。
+- 全量 `test:unit` **758 passed**；`typecheck` / `lint` / `arch` / `contrast` / `build:web`（gzip 137.11 kB）全绿。
+- 视觉：临时 spec mock 工具行（completed / in_progress），1440 与 390 截图核对后删除。

@@ -340,6 +340,47 @@ export function listChatMessagesAfter(
   return rows.map((row) => ({ seq: row.seq, message: toMessage(row) }))
 }
 
+/**
+ * 回收旧进度行。
+ *
+ * 过程行的完整版本在 `~/.hubagent/transcripts/`（`evidence.transcriptRef`），
+ * 对话面只留摘要，所以可以按时间淘汰；结论（text / result）、授权（approval）、
+ * 澄清（clarification）与用户消息**永不删除**。
+ *
+ * 只删 `kind = 'progress'` 且 stage 属于 tool / thought / output 的行：
+ * 同样叫 progress 的 planned / dispatching / completed / failed 是回合骨架，保留。
+ */
+export function pruneChatProgress(
+  db: Db,
+  input: { before: string; threadId?: ChatThreadId },
+): number {
+  const scope = input.threadId === undefined ? '' : ' AND thread_id = ?'
+  const params: [string, ...string[]] = [input.before]
+  if (input.threadId !== undefined) params.push(input.threadId)
+  const result = db
+    .prepare(
+      `DELETE FROM chat_messages
+        WHERE kind = 'progress'
+          AND stage IN ('tool', 'thought', 'output')
+          AND created_at < ?${scope}`,
+    )
+    .run(...params)
+  return Number(result.changes)
+}
+
+/** 与 `pruneChatProgress` 同一个筛选条件，只计数（给 dry-run 用）。 */
+export function countChatProgressBefore(db: Db, before: string): number {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS count FROM chat_messages
+        WHERE kind = 'progress'
+          AND stage IN ('tool', 'thought', 'output')
+          AND created_at < ?`,
+    )
+    .get(before) as { count: number } | undefined
+  return Number(row?.count ?? 0)
+}
+
 export function appendChatMessage(
   db: Db,
   input: {

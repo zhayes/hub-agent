@@ -12,10 +12,20 @@ import { createSignal } from 'solid-js'
  */
 const [workspace, setWorkspace] = createSignal<string>()
 const [active, setActive] = createSignal(false)
+/**
+ * 草稿期的派单范围（ADR 0038）。
+ *
+ * 会话建好前没有 `runSettings` 可存，但“开始新会话之前就能选 Agent”是合理的：
+ * 先把选择放这里，`send` 建线程时一并带上。`begin` 不重置它——选目录可能发生在
+ * 选完 Agent 之后；只有 `end()`（进了真实会话）才清回“全部”。
+ */
+const [agents, setAgents] = createSignal<string[]>([])
 
 export const draft = {
   workspace,
   active,
+  agents,
+  setAgents,
   begin: (path: string): void => {
     setWorkspace(path)
     setActive(true)
@@ -24,5 +34,6 @@ export const draft = {
   end: (): void => {
     setWorkspace(undefined)
     setActive(false)
+    setAgents([])
   },
 }

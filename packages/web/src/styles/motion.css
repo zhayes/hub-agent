@@ -182,3 +182,29 @@ dialog[open] {
     animation: none;
   }
 }
+
+/* 运行中身份位的脉冲环（P4）：向外扩散并淡出，不循环反色、不盖品牌色。 */
+@keyframes hx-lane-pulse {
+  0% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+
+.hx-lane-pulse {
+  border: 1px solid var(--hx-line-control);
+  border-radius: inherit;
+  animation: hx-lane-pulse 1.6s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hx-lane-pulse {
+    animation: none;
+    opacity: 0;
+  }
+}

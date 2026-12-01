@@ -1,11 +1,14 @@
+import type { JSX } from '@solidjs/web'
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { inspector } from '../../app/inspector'
 import { AgentAvatar } from '../../components/ui/AgentAvatar'
 import { Button } from '../../components/ui/Button'
+import { DiffPatch } from '../../components/ui/DiffPatch'
 import { fieldControl } from '../../components/ui/Field'
 import { Icon, type IconName } from '../../components/ui/Icon'
 import { LoadingState } from '../../components/ui/LoadingState'
 import { RichText } from '../../components/ui/Markdown'
+import { ProcessRow } from '../../components/ui/ProcessRow'
 import { ProcessTrace } from '../../components/ui/ProcessTrace'
 import { ThinkingTrace } from '../../components/ui/ThinkingTrace'
 import { toast } from '../../components/ui/Toaster'
@@ -31,7 +34,19 @@ import { type Locale, type MessageKey, statusKey, type Translator } from '../../
 import { AgentPicker } from './AgentPicker'
 import { draft } from './draft'
 import { RunDock } from './RunDock'
-import { buildRunView, type RunLane, type RunState } from './run-model'
+import {
+  buildRunView,
+  LANE_STALL_MS,
+  type LaneArtifact,
+  laneArtifacts,
+  laneElapsedMs,
+  laneIdleMs,
+  parseDetail,
+  type RunLane,
+  type RunState,
+  stripToolWrapper,
+  toolRow,
+} from './run-model'
 import {
   readCachedThread,
   readPermissionMode,
@@ -124,6 +139,8 @@ export function ChatView(props: ChatViewProps) {
   const [picking, setPicking] = createSignal(false)
   const [hasMore, setHasMore] = createSignal(false)
   const [thinkingMs, setThinkingMs] = createSignal(0)
+  /* 卡住判断 / 分轨计时需要的“现在”。与 thinkingMs 同一支 250ms 时钟，不另起一路。 */
+  const [nowMs, setNowMs] = createSignal(0)
   const [menuIndex, setMenuIndex] = createSignal(0)
   const [taskDetail, setTaskDetail] = createSignal<TaskView>()
   let taskRequestSeq = 0
@@ -486,6 +503,8 @@ export function ChatView(props: ChatViewProps) {
           worktree: chosen,
           title: value.slice(0, 72),
           ...(permissionMode() === 'workspace-write' ? {} : { permissionMode: permissionMode() }),
+          /* 草稿期选的派单范围随建线程一起落库，第一条消息就按它执行。 */
+          ...(scopedAgents().length === 0 ? {} : { runSettings: { agents: scopedAgents() } }),
         })
         id = created.thread.id
         draft.end()
@@ -669,8 +688,8 @@ export function ChatView(props: ChatViewProps) {
     return props.t('permissionWorkspaceWrite')
   }
 
-  /* 本次会话圈定的 Agent（空 = 全部可用）。 */
-  const scopedAgents = (): string[] => thread()?.runSettings?.agents ?? []
+  /* 本次会话圈定的 Agent（空 = 全部可用）；草稿期读草稿态。 */
+  const scopedAgents = (): string[] => thread()?.runSettings?.agents ?? draft.agents()
 
   /**
    * 选择**立刻**落库（ADR 0038）：会话级偏好不是表单，没有「保存」。
@@ -678,7 +697,11 @@ export function ChatView(props: ChatViewProps) {
    */
   const saveAgentScope = (agents: string[]): void => {
     const current = thread()
-    if (current === undefined) return
+    /* 还没有会话：先存在草稿里，建线程时（`send`）一并带上。 */
+    if (current === undefined) {
+      draft.setAgents(agents)
+      return
+    }
     const previous = scopedAgents()
     setThread({ ...current, runSettings: { agents } })
     void chatApi
@@ -779,6 +802,9 @@ export function ChatView(props: ChatViewProps) {
     }
     return [...files]
   }
+
+  /* 产物按子任务/执行分组：lane 行直接显示「几个文件 · +N −M」，展开才看 patch。 */
+  const artifacts = createMemo(() => laneArtifacts(taskDetail()?.executions ?? []))
 
   /* 运行详情是右栏，不是页：点任务/文件只换观察面，不换对话。 */
   const openTask = (taskId: string): void => inspector.openTask(taskId)
@@ -882,14 +908,20 @@ export function ChatView(props: ChatViewProps) {
     if (!active() || current === undefined) {
       setStopping(false)
       setThinkingMs(0)
+      setNowMs(0)
       if (current !== undefined) writeCachedThread(current.id, { runStartedAt: undefined })
       return
     }
     const cached = readCachedThread(current.id)?.runStartedAt
     const started = cached ?? Date.now()
     if (cached === undefined) writeCachedThread(current.id, { runStartedAt: started })
-    setThinkingMs(Date.now() - started)
-    elapsedClock = setInterval(() => setThinkingMs(Date.now() - started), 250)
+    const tick = (): void => {
+      const now = Date.now()
+      setThinkingMs(now - started)
+      setNowMs(now)
+    }
+    tick()
+    elapsedClock = setInterval(tick, 250)
   }
 
   createEffect(
@@ -1269,6 +1301,7 @@ export function ChatView(props: ChatViewProps) {
                                       : 'done'
                             }
                             elapsedMs={turnElapsed(turn())}
+                            nowMs={nowMs()}
                             streaming={active() && lastTurnKey() === turn().key}
                             processOpen={processIsOpen(turn())}
                             onToggleProcess={() => toggleProcess(turn())}
@@ -1276,6 +1309,7 @@ export function ChatView(props: ChatViewProps) {
                             onToggleLane={(laneKey) => toggleLane(turn().key, laneKey)}
                             threadId={thread()?.id}
                             task={contextTask()}
+                            artifacts={artifacts()}
                             files={changedFiles()}
                             onOpenTask={openTask}
                             onOpenFile={openFile}
@@ -1428,7 +1462,6 @@ export function ChatView(props: ChatViewProps) {
                     aria-label={props.t('agentScope')}
                     aria-haspopup="dialog"
                     aria-expanded={agentPickerOpen() ? 'true' : 'false'}
-                    disabled={thread() === undefined}
                     onClick={() => setAgentPickerOpen((open) => !open)}
                   >
                     <Show
@@ -1539,12 +1572,27 @@ function laneLabel(state: RunState, t: Translator): string {
   return t('stepPending')
 }
 
+/** lane 在 DOM 里的锚点：计划清单点击后用它定位。 */
+function laneDomId(turnKey: string, laneKey: string): string {
+  return `lane-${turnKey}-${laneKey}`
+}
+
+/** 计划清单项的状态图标；没有新语义，只复用已有图标集。 */
+function planIcon(state: RunState): IconName {
+  if (state === 'done') return 'check'
+  if (state === 'failed') return 'alert'
+  if (state === 'running') return 'activity'
+  return 'clock'
+}
+
 function TurnBlock(props: {
   turn: { key: string; user?: ChatMessage; steps: ChatMessage[]; final?: ChatMessage }
   t: Translator
   locale: Locale
   phase: 'running' | 'failed' | 'waiting' | 'done'
   elapsedMs: number
+  /** 当前时钟（毫秒）。只在跑的时候非 0；用于分轨计时与「N 分钟无输出」。 */
+  nowMs: number
   streaming: boolean
   /** 过程区展开状态由调用方保存（回合块会被重建，不能放在组件内）。 */
   processOpen: boolean
@@ -1552,6 +1600,8 @@ function TurnBlock(props: {
   /** 单条 lane 的展开状态，同样存在调用方。 */
   laneOpen: (laneKey: string) => boolean
   onToggleLane: (laneKey: string) => void
+  /** 子任务 → 产物（文件 / diff）；`taskDetail` 没拉到时为空。 */
+  artifacts: Map<string, LaneArtifact>
   threadId?: string
   task?: TaskRow
   files: string[]
@@ -1634,8 +1684,35 @@ function TurnBlock(props: {
   const laneTitle = (lane: RunLane): string => lane.title ?? lane.agentName ?? lane.peer ?? ''
   const laneSub = (lane: RunLane): string =>
     lane.state === 'done' || lane.state === 'queued' ? '' : (lane.lastLine ?? '')
-  const laneTime = (lane: RunLane): string =>
-    lane.elapsedMs === undefined || lane.state === 'queued' ? '' : mmss(lane.elapsedMs)
+  const laneTime = (lane: RunLane): string => {
+    const elapsed = laneElapsedMs(lane, props.nowMs)
+    return elapsed === undefined ? '' : mmss(elapsed)
+  }
+
+  /* 「N 分钟无输出」：纯前端从最后一次动静算，不假装后端有心跳。 */
+  const stallMinutes = (lane: RunLane): number | undefined => {
+    const idle = laneIdleMs(lane, props.nowMs)
+    return idle !== undefined && idle >= LANE_STALL_MS ? Math.floor(idle / 60_000) : undefined
+  }
+
+  /*
+   * 失败 lane 的就地入口：后端只有任务级 / 线程级端点（ADR 0031），
+   * 所以这里只打开右栏的运行证据，不做重试/取消的假按钮。
+   */
+  const canInspect = (lane: RunLane): boolean => lane.state === 'failed' && props.task !== undefined
+  const inspectLane = (): void => {
+    if (props.task !== undefined) props.onOpenTask(props.task.id)
+  }
+
+  /* 计划清单点击后定位到对应 lane：先确保展开，再滚到可见处。 */
+  const focusLane = (laneKey: string): void => {
+    if (!props.laneOpen(laneKey)) props.onToggleLane(laneKey)
+    if (typeof document === 'undefined') return
+    document.getElementById(laneDomId(props.turn.key, laneKey))?.scrollIntoView({
+      block: 'nearest',
+      behavior: 'smooth',
+    })
+  }
 
   /* 派单 / 完成不再是单独的行：状态已经在 lane 行上，再写一句就是重复。 */
   const detailSteps = (lane: RunLane): ChatMessage[] =>
@@ -1646,6 +1723,15 @@ function TurnBlock(props: {
         step.stage === 'output' ||
         step.stage === 'waiting',
     )
+
+  /* 产物：按 executionId 再按 subtaskId 查，两个都没有就为空。 */
+  const artifactOf = (lane: RunLane): LaneArtifact | undefined =>
+    (lane.executionId === undefined ? undefined : props.artifacts.get(lane.executionId)) ??
+    (lane.subtaskId === undefined ? undefined : props.artifacts.get(lane.subtaskId))
+
+  /** 只有收尾了的 lane 才展示产物；在跑的时候数字还在变。 */
+  const artifactFor = (lane: RunLane): LaneArtifact | undefined =>
+    lane.state === 'done' || lane.state === 'failed' ? artifactOf(lane) : undefined
 
   return (
     <article class="flex flex-col">
@@ -1666,15 +1752,53 @@ function TurnBlock(props: {
         open={props.processOpen}
         onToggle={() => props.onToggleProcess()}
       >
+        {/* 计划清单（§4.4）：一行折叠，展开后点任一项就能定位到对应 lane。 */}
+        <Show when={run().plan.length > 0 && run().lanes.length > 0}>
+          <ProcessRow
+            icon="tasks"
+            label={props.t('stepPlan')}
+            summary={run()
+              .plan.map((item) => item.title)
+              .join(' / ')}
+          >
+            <ul class="flex list-none flex-col gap-0.5 p-0">
+              <For each={run().plan}>
+                {(item) => (
+                  <li>
+                    <button
+                      type="button"
+                      class="flex w-full items-start gap-2 rounded-control py-0.5 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                      title={item.title}
+                      onClick={() => focusLane(item.id)}
+                    >
+                      <span
+                        class={`mt-[2px] grid size-[18px] shrink-0 place-items-center ${laneTone(item.state)}`}
+                        aria-hidden="true"
+                      >
+                        <Icon name={planIcon(item.state)} size={11} />
+                      </span>
+                      <span class="min-w-0 flex-1 truncate text-meta text-ink-2">{item.title}</span>
+                      <span class={`shrink-0 text-badge ${laneTone(item.state)}`}>
+                        {laneLabel(item.state, props.t)}
+                      </span>
+                    </button>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </ProcessRow>
+        </Show>
+
         <Show when={shared().length > 0}>
           <ol class="flex list-none flex-col gap-1.5 p-0">
             <For each={shared()}>
-              {(step) => (
+              {(step, index) => (
                 <TurnStep
                   step={step}
                   t={props.t}
                   locale={props.locale}
                   threadId={props.threadId}
+                  live={props.streaming && index() === shared().length - 1}
                   onOpenTask={props.onOpenTask}
                   onApprove={props.onApprove}
                   onReject={props.onReject}
@@ -1692,67 +1816,171 @@ function TurnBlock(props: {
               {(laneKey) => (
                 <Show when={laneByKey().get(laneKey)}>
                   {(lane) => (
-                    <li>
-                      <button
-                        type="button"
-                        class="flex w-full items-start gap-2 rounded-control py-1 pr-1 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-                        aria-expanded={props.laneOpen(laneKey) ? 'true' : 'false'}
-                        onClick={() => props.onToggleLane(laneKey)}
-                      >
-                        <Show
-                          when={(lane().agentName ?? lane().peer ?? '') !== ''}
-                          fallback={<span class="size-[18px] shrink-0" aria-hidden="true" />}
+                    <li id={laneDomId(props.turn.key, laneKey)}>
+                      <div class="flex items-start gap-1">
+                        <button
+                          type="button"
+                          class="flex min-w-0 flex-1 items-start gap-2 rounded-control py-1 pr-1 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                          aria-expanded={props.laneOpen(laneKey) ? 'true' : 'false'}
+                          onClick={() => props.onToggleLane(laneKey)}
                         >
-                          <AgentAvatar
-                            name={lane().agentName ?? lane().peer ?? ''}
-                            size={18}
-                            state={avatarStateOf(lane().state)}
-                          />
-                        </Show>
-                        <span class="min-w-0 flex-1">
-                          <span class="flex items-center gap-1.5 text-meta text-ink">
-                            <span class="truncate">{laneTitle(lane())}</span>
-                            <Icon
-                              name="chevronRight"
-                              size={11}
-                              class={`shrink-0 text-ink-3 transition-transform duration-150 ${
-                                props.laneOpen(laneKey) ? 'rotate-90' : ''
-                              }`}
+                          <Show
+                            when={(lane().agentName ?? lane().peer ?? '') !== ''}
+                            fallback={<span class="size-[18px] shrink-0" aria-hidden="true" />}
+                          >
+                            <AgentAvatar
+                              name={lane().agentName ?? lane().peer ?? ''}
+                              size={18}
+                              state={avatarStateOf(lane().state)}
+                              pulse
                             />
-                          </span>
-                          <Show when={laneSub(lane()) !== ''}>
-                            <span class="mt-0.5 block truncate font-mono text-badge text-ink-3">
-                              {laneSub(lane())}
-                            </span>
                           </Show>
-                        </span>
-                        <span class="flex shrink-0 items-baseline gap-2 text-badge">
-                          <span class={laneTone(lane().state)}>
-                            {laneLabel(lane().state, props.t)}
-                          </span>
-                          <Show when={laneTime(lane()) !== ''}>
-                            <span class="tabular-nums text-ink-3">{laneTime(lane())}</span>
-                          </Show>
-                        </span>
-                      </button>
-                      <Show when={props.laneOpen(laneKey) && detailSteps(lane()).length > 0}>
-                        <ol class="mt-1 mb-1 flex list-none flex-col gap-1.5 pt-0.5 pb-0.5 pl-[26px]">
-                          <For each={detailSteps(lane())}>
-                            {(step) => (
-                              <TurnStep
-                                step={step}
-                                t={props.t}
-                                locale={props.locale}
-                                threadId={props.threadId}
-                                onOpenTask={props.onOpenTask}
-                                onApprove={props.onApprove}
-                                onReject={props.onReject}
-                                onAnswer={props.onAnswer}
-                                onAuthRetried={props.onAuthRetried}
+                          <span class="min-w-0 flex-1">
+                            <span class="flex items-center gap-1.5 text-meta text-ink">
+                              <span class="truncate">{laneTitle(lane())}</span>
+                              <Icon
+                                name="chevronRight"
+                                size={11}
+                                class={`shrink-0 text-ink-3 transition-transform duration-150 ${
+                                  props.laneOpen(laneKey) ? 'rotate-90' : ''
+                                }`}
                               />
+                            </span>
+                            <Show when={laneSub(lane()) !== ''}>
+                              <span class="mt-0.5 block truncate font-mono text-badge text-ink-3">
+                                {laneSub(lane())}
+                              </span>
+                            </Show>
+                          </span>
+                          <span class="flex shrink-0 items-baseline gap-2 text-badge">
+                            {/* 行数只在有值时才画；`−0` 这种噪声不画。 */}
+                            <Show when={artifactFor(lane())}>
+                              {(artifact) => (
+                                <Show
+                                  when={
+                                    (artifact().added ?? 0) > 0 || (artifact().removed ?? 0) === 0
+                                  }
+                                >
+                                  <span class="tabular-nums text-success">
+                                    +{artifact().added ?? 0}
+                                  </span>
+                                </Show>
+                              )}
+                            </Show>
+                            <Show when={(artifactFor(lane())?.removed ?? 0) > 0}>
+                              <span class="tabular-nums text-danger">
+                                −{artifactFor(lane())?.removed}
+                              </span>
+                            </Show>
+                            <Show
+                              when={stallMinutes(lane())}
+                              fallback={
+                                <span class={laneTone(lane().state)}>
+                                  {laneLabel(lane().state, props.t)}
+                                </span>
+                              }
+                            >
+                              {(minutes) => (
+                                <span class="text-warning">
+                                  {props.t('laneStalled', { minutes: minutes() })}
+                                </span>
+                              )}
+                            </Show>
+                            <Show when={laneTime(lane()) !== ''}>
+                              <span class="tabular-nums text-ink-3">{laneTime(lane())}</span>
+                            </Show>
+                          </span>
+                        </button>
+                        <Show when={canInspect(lane())}>
+                          <button
+                            type="button"
+                            class="mt-1 grid size-[18px] shrink-0 place-items-center rounded-control text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                            title={props.t('laneEvidence')}
+                            aria-label={props.t('laneEvidence')}
+                            onClick={() => inspectLane()}
+                          >
+                            <Icon name="panelRight" size={12} />
+                          </button>
+                        </Show>
+                      </div>
+                      <Show
+                        when={
+                          props.laneOpen(laneKey) &&
+                          (detailSteps(lane()).length > 0 || artifactFor(lane()) !== undefined)
+                        }
+                      >
+                        <div class="mt-1 mb-1">
+                          <Show when={detailSteps(lane()).length > 0}>
+                            <ol class="flex list-none flex-col gap-1.5 p-0">
+                              <For each={detailSteps(lane())}>
+                                {(step, index) => (
+                                  <TurnStep
+                                    step={step}
+                                    t={props.t}
+                                    locale={props.locale}
+                                    threadId={props.threadId}
+                                    live={
+                                      props.streaming && index() === detailSteps(lane()).length - 1
+                                    }
+                                    onOpenTask={props.onOpenTask}
+                                    onApprove={props.onApprove}
+                                    onReject={props.onReject}
+                                    onAnswer={props.onAnswer}
+                                    onAuthRetried={props.onAuthRetried}
+                                  />
+                                )}
+                              </For>
+                            </ol>
+                          </Show>
+                          <Show when={artifactFor(lane())}>
+                            {(artifact) => (
+                              <div class="mt-2 rounded-control bg-subtle p-2">
+                                <Show when={artifact().files.length > 0}>
+                                  <ul class="flex list-none flex-col gap-0.5 p-0">
+                                    <For each={artifact().files}>
+                                      {(path) => (
+                                        <li>
+                                          <button
+                                            type="button"
+                                            class="block w-full truncate text-left font-mono text-badge text-ink-2 transition-colors hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                                            title={path}
+                                            onClick={() => props.onOpenFile(path)}
+                                          >
+                                            {path}
+                                          </button>
+                                        </li>
+                                      )}
+                                    </For>
+                                  </ul>
+                                </Show>
+                                <Show when={artifact().diff}>
+                                  {(patch) => (
+                                    <details class="group mt-1">
+                                      <summary class="flex w-fit cursor-pointer items-center gap-1.5 rounded-control py-0.5 text-badge text-ink-3 transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
+                                        <Icon
+                                          name="chevronRight"
+                                          size={11}
+                                          class="transition-transform group-open:rotate-90"
+                                        />
+                                        <span>
+                                          {props.t('taskPatchFiles', {
+                                            count: artifact().files.length,
+                                          })}
+                                        </span>
+                                      </summary>
+                                      <DiffPatch
+                                        class="mt-1.5"
+                                        patch={patch()}
+                                        limitLabel={props.t('patchLimit')}
+                                        {...(artifact().diffTruncated ? { truncated: true } : {})}
+                                      />
+                                    </details>
+                                  )}
+                                </Show>
+                              </div>
                             )}
-                          </For>
-                        </ol>
+                          </Show>
+                        </div>
                       </Show>
                     </li>
                   )}
@@ -1816,30 +2044,13 @@ function TurnBlock(props: {
   )
 }
 
-function StepText(props: { text: string; t: Translator }) {
-  const [open, setOpen] = createSignal(false)
-  const long = (): boolean => props.text.length > 180 || props.text.split('\n').length > 2
-  return (
-    <>
-      <p class={`whitespace-pre-wrap ${!open() && long() ? 'line-clamp-2' : ''}`}>{props.text}</p>
-      <Show when={long()}>
-        <button
-          type="button"
-          class="mt-1 text-badge text-ink-3 underline-offset-2 hover:text-ink hover:underline"
-          onClick={() => setOpen(!open())}
-        >
-          {open() ? props.t('chatCollapse') : props.t('chatExpand')}
-        </button>
-      </Show>
-    </>
-  )
-}
-
 function TurnStep(props: {
   step: ChatMessage
   t: Translator
   locale: Locale
   threadId?: string
+  /** 正在流式追加的最后一行：折叠态要跟到最新一句。 */
+  live?: boolean
   onOpenTask: (taskId: string) => void
   onApprove: (id: string) => void
   onReject: (id: string) => void
@@ -1849,97 +2060,99 @@ function TurnStep(props: {
   const step = props.step
 
   if (step.kind === 'progress' && step.stage === 'tool') {
-    const detail = (): { command?: string; path?: string; output?: string } | undefined => {
-      if (step.detail === undefined) return undefined
-      try {
-        return JSON.parse(step.detail) as { command?: string; path?: string; output?: string }
-      } catch {
-        return undefined
-      }
+    /* 工具行：折叠态是「工具名 · 命令/路径」，在跑时图标位转圈；
+       展开才看完整 command / path / output。状态不再写进正文。 */
+    const detail = parseDetail(step.detail)
+    const row = toolRow(step.content, detail)
+    /*
+     * 展开块：头行说明这条工具到底做了什么（命令 / 路径），下面才是输出。
+     * 头行**固定单行**（过长省略，悬停看全文），不换行、不出现横向滚动条，
+     * 所以不会把块撑高；输出预览封顶 10 行。
+     */
+    const head = (): string | undefined =>
+      detail === undefined
+        ? undefined
+        : detail.command !== undefined
+          ? `$ ${detail.command}`
+          : (detail.path ?? detail.pattern)
+    const preview = (): string | undefined => {
+      const output = detail?.output
+      return output === undefined || output === '' ? undefined : stripToolWrapper(output)
+    }
+    const card = (): JSX.Element | undefined => {
+      if (head() === undefined && preview() === undefined) return undefined
+      return (
+        <div class="flex flex-col gap-1 rounded-control bg-subtle p-1.5">
+          <Show when={head()}>
+            {(line) => (
+              <p class="truncate font-mono text-badge text-ink-2" title={line()}>
+                {line()}
+              </p>
+            )}
+          </Show>
+          <Show when={preview()}>
+            {(text) => (
+              <pre class="max-h-40 overflow-auto overscroll-contain rounded-control bg-canvas px-1.5 py-1 font-mono text-badge text-ink-2">
+                {text()}
+              </pre>
+            )}
+          </Show>
+        </div>
+      )
     }
     return (
       <li>
-        <Show
-          when={step.detail !== undefined}
-          fallback={
-            <div class="flex items-start gap-2">
-              <span class="mt-[2px] grid size-[18px] shrink-0 place-items-center text-ink-3">
-                <Icon name="tool" size={12} />
-              </span>
-              <span class="min-w-0 break-words text-ink">{step.content}</span>
-            </div>
-          }
-        >
-          <details class="group/tool">
-            {/* 悬停时同一 18px 槽位里图标交叉淡入为箭头；展开后箭头转 90°（v8）。 */}
-            <summary class="flex cursor-pointer list-none items-start gap-2 text-ink [&::-webkit-details-marker]:hidden">
-              <span class="relative mt-[2px] grid size-[18px] shrink-0 place-items-center text-ink-3">
-                <Icon
-                  name="tool"
-                  size={12}
-                  class="transition-opacity group-hover/tool:opacity-0 group-open/tool:opacity-0"
-                />
-                <Icon
-                  name="chevronRight"
-                  size={11}
-                  class="absolute opacity-0 transition-all group-hover/tool:opacity-100 group-open/tool:rotate-90 group-open/tool:opacity-100"
-                />
-              </span>
-              <span class="min-w-0 flex-1 truncate font-mono text-badge text-ink">
-                {step.content}
-              </span>
-            </summary>
-            <div class="mt-1.5 ml-[26px] flex flex-col gap-1.5 rounded-control bg-subtle p-2">
-              <Show when={detail()?.command}>
-                {(command) => (
-                  <pre class="overflow-x-auto font-mono text-badge text-ink-2">$ {command()}</pre>
-                )}
-              </Show>
-              <Show when={detail()?.path}>
-                {(path) => <p class="font-mono text-badge text-ink-3">{path()}</p>}
-              </Show>
-              <Show when={detail()?.output}>
-                {(output) => (
-                  <pre class="max-h-64 overflow-auto rounded-control bg-canvas p-2 font-mono text-badge text-ink-2">
-                    {output()}
-                  </pre>
-                )}
-              </Show>
-            </div>
-          </details>
-        </Show>
+        <ProcessRow
+          icon="tool"
+          {...(row.target === undefined ? {} : { label: row.title })}
+          summary={row.target ?? row.title}
+          mono
+          busy={row.busy}
+          live={props.live}
+          children={card()}
+        />
       </li>
     )
   }
 
   if (step.kind === 'progress') {
-    /* 行内不再追加“完成/失败”：后端文案本身已经说了（`执行完成（验收 通过）`），
-       状态由图标颜色承载，重复一遍反而像缺格的表格（v8 反馈）。 */
+    /* 自由文本行（思考 / 输出 / 分析 / 计划）与无法展开的状态行共用一个组件，
+       只有前者给 children，于是“能不能展开”由结构决定，不靠另一个开关。 */
+    const freeText =
+      step.stage === 'thought' ||
+      step.stage === 'output' ||
+      step.stage === 'thinking' ||
+      step.stage === 'planned'
+    const label =
+      step.stage === 'planned'
+        ? props.t('stepPlan')
+        : step.stage === 'output'
+          ? props.t('taskOutput')
+          : step.stage === 'thought' || step.stage === 'thinking'
+            ? props.t('modelThinking')
+            : undefined
+    const tone =
+      step.stage === 'failed'
+        ? 'danger'
+        : step.stage === 'completed'
+          ? 'success'
+          : step.stage === 'waiting'
+            ? 'warning'
+            : 'default'
     return (
-      <li class="flex items-start gap-2">
-        <span class="mt-[2px] grid size-[18px] shrink-0 place-items-center">
-          <Icon
-            name={stepIcon(step.stage)}
-            size={12}
-            class={
-              step.stage === 'failed'
-                ? 'text-danger'
-                : step.stage === 'completed'
-                  ? 'text-success'
-                  : step.stage === 'waiting'
-                    ? 'text-warning'
-                    : 'text-ink-3'
-            }
-          />
-        </span>
-        <div class="min-w-0 break-words text-ink">
-          <Show
-            when={step.stage === 'thought' || step.stage === 'output'}
-            fallback={<span class="whitespace-pre-wrap">{step.content}</span>}
-          >
-            <StepText text={step.content} t={props.t} />
-          </Show>
-        </div>
+      <li>
+        <ProcessRow
+          icon={stepIcon(step.stage)}
+          {...(label === undefined ? {} : { label })}
+          summary={step.content}
+          tone={tone}
+          live={props.live}
+          children={
+            freeText ? (
+              <div class="whitespace-pre-wrap break-words text-meta text-ink-2">{step.content}</div>
+            ) : undefined
+          }
+        />
       </li>
     )
   }

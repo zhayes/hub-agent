@@ -24,6 +24,9 @@ export interface AgentPickerProps {
 }
 
 export function AgentPicker(props: AgentPickerProps) {
+  /* 空选择 = 全部可用，所以“全部”是一个可被选中的常态，而不是一个“恢复”动作。 */
+  const allChosen = (): boolean => props.selected.length === 0
+
   return (
     <>
       {/* 透明遮罩只负责「点外面关掉」，不挡输入框的键盘操作。 */}
@@ -35,9 +38,6 @@ export function AgentPicker(props: AgentPickerProps) {
       >
         <div class="flex items-baseline gap-1.5 px-1.5 pt-0.5 pb-1">
           <span class="text-badge font-semibold text-ink-2">{props.t('agentScope')}</span>
-          <span class="min-w-0 flex-1 truncate text-badge text-ink-3">
-            {props.t('agentScopeHint')}
-          </span>
         </div>
 
         <Show
@@ -76,13 +76,21 @@ export function AgentPicker(props: AgentPickerProps) {
           </div>
         </Show>
 
-        <div class="mt-1 flex items-center border-t border-line pt-1">
+        <div class="mt-1 border-t border-line pt-1">
           <button
             type="button"
-            class="w-full rounded-control px-1.5 py-1 text-left text-badge text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+            class={`flex w-full items-center gap-2 rounded-control px-1.5 py-1 text-left text-badge transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
+              allChosen() ? 'bg-active text-ink' : 'text-ink-2 hover:bg-hover'
+            }`}
+            aria-pressed={allChosen() ? 'true' : 'false'}
             onClick={() => props.onClear()}
           >
-            {props.t('agentScopeClear')}
+            <span class="grid size-[18px] shrink-0 place-items-center">
+              <Show when={allChosen()}>
+                <Icon name="check" size={12} class="text-accent" />
+              </Show>
+            </span>
+            <span class="min-w-0 flex-1 truncate">{props.t('agentScopeAllowAll')}</span>
           </button>
         </div>
       </div>

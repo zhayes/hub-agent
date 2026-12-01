@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { buildRunView, parseDetail } from '../src/features/chat/run-model'
+import {
+  buildRunView,
+  LANE_STALL_MS,
+  laneArtifacts,
+  laneElapsedMs,
+  laneIdleMs,
+  parseDetail,
+  stripToolWrapper,
+  toolRow,
+} from '../src/features/chat/run-model'
 import type { ChatMessage } from '../src/shared/api'
 
 let seq = 0
@@ -29,6 +38,96 @@ describe('parseDetail', () => {
 
   it('对象原样解析', () => {
     expect(parseDetail('{"subtaskId":"s1"}')).toEqual({ subtaskId: 's1' })
+  })
+})
+
+describe('laneArtifacts：产物归属', () => {
+  it('按 subtaskId 与 executionId 双键索引', () => {
+    const map = laneArtifacts([
+      {
+        id: 'e1',
+        subtaskId: 's1',
+        status: 'succeeded',
+        attempt: 1,
+        evidence: {
+          changedFiles: ['a.ts'],
+          diffstat: ' a.ts | 1 +\n 1 file changed, 1 insertion(+)',
+        },
+      },
+    ])
+    expect(map.get('s1')?.files).toEqual(['a.ts'])
+    expect(map.get('e1')?.files).toEqual(['a.ts'])
+  })
+
+  it('行数取 summary 行的精确值，不把缩放过的 +/- 相加', () => {
+    /* 每行的 `+` 是按宽度缩放的；真实是 14 行新增，如果按标记数会得到 2。 */
+    const map = laneArtifacts([
+      {
+        id: 'e1',
+        subtaskId: 's1',
+        status: 'succeeded',
+        attempt: 1,
+        evidence: {
+          changedFiles: ['a.ts', 'b.ts'],
+          diffstat: ' a.ts | 1 +\n b.ts | 1 -\n 2 files changed, 14 insertions(+), 8 deletions(-)',
+        },
+      },
+    ])
+    expect(map.get('s1')?.added).toBe(14)
+    expect(map.get('s1')?.removed).toBe(8)
+  })
+
+  it('没有 summary 时退回累加', () => {
+    const map = laneArtifacts([
+      {
+        id: 'e1',
+        status: 'succeeded',
+        attempt: 1,
+        evidence: { changedFiles: ['a.ts'], diffstat: ' a.ts | 2 ++--' },
+      },
+    ])
+    expect(map.get('e1')?.added).toBe(2)
+    expect(map.get('e1')?.removed).toBe(2)
+  })
+
+  it('同一子任务重试时后一次覆盖前一次', () => {
+    const map = laneArtifacts([
+      {
+        id: 'e1',
+        subtaskId: 's1',
+        status: 'failed',
+        attempt: 1,
+        evidence: { changedFiles: ['old.ts'] },
+      },
+      {
+        id: 'e2',
+        subtaskId: 's1',
+        status: 'succeeded',
+        attempt: 2,
+        evidence: { changedFiles: ['new.ts'] },
+      },
+    ])
+    expect(map.get('s1')?.files).toEqual(['new.ts'])
+  })
+
+  it('没有证据的执行被跳过，只读任务不硬造假数字', () => {
+    const map = laneArtifacts([{ id: 'e1', subtaskId: 's1', status: 'succeeded', attempt: 1 }])
+    expect(map.size).toBe(0)
+  })
+
+  it('有 patch 但没有 diffstat 时，行数缺省而不是 0', () => {
+    const map = laneArtifacts([
+      {
+        id: 'e1',
+        subtaskId: 's1',
+        status: 'succeeded',
+        attempt: 1,
+        evidence: { diff: 'diff --git a/x b/x' },
+      },
+    ])
+    expect(map.get('s1')?.diff).toBe('diff --git a/x b/x')
+    expect(map.get('s1')?.added).toBeUndefined()
+    expect(map.get('s1')?.removed).toBeUndefined()
   })
 })
 
@@ -271,5 +370,170 @@ describe('buildRunView：降级与边界', () => {
     expect(view.lanes[0]?.state).toBe('failed')
     expect(view.lanes[0]?.verdict).toBe('fail')
     expect(view.outcome.state).toBe('failed')
+  })
+})
+
+describe('buildRunView：计划清单（§4.4）', () => {
+  it('按下发顺序列出子任务，状态直接来自对应 lane', () => {
+    const view = buildRunView([
+      msg({
+        stage: 'planned',
+        content: '计划 2 个步骤',
+        detail: json({
+          plan: [
+            { id: 's1', title: '读仓库' },
+            { id: 's2', title: '改测试' },
+          ],
+        }),
+      }),
+      msg({
+        stage: 'dispatching',
+        agentName: 'cc',
+        content: '派给 cc',
+        detail: json({ subtaskId: 's1' }),
+      }),
+      msg({
+        stage: 'completed',
+        agentName: 'cc',
+        content: 'cc 完成',
+        detail: json({ subtaskId: 's1', verdict: 'pass' }),
+      }),
+    ])
+
+    expect(view.plan.map((item) => item.id)).toEqual(['s1', 's2'])
+    expect(view.plan.map((item) => item.title)).toEqual(['读仓库', '改测试'])
+    expect(view.plan.map((item) => item.state)).toEqual(['done', 'queued'])
+  })
+
+  it('重规划重复下发时按 id 去重，不重复列项', () => {
+    const view = buildRunView([
+      msg({
+        stage: 'planned',
+        content: '计划',
+        detail: json({ plan: [{ id: 's1', title: '一' }] }),
+      }),
+      msg({
+        stage: 'planned',
+        content: '重规划',
+        detail: json({ plan: [{ id: 's1', title: '一' }] }),
+      }),
+    ])
+
+    expect(view.plan).toEqual([{ id: 's1', title: '一', state: 'queued' }])
+  })
+
+  it('没有计划时清单为空，老数据不会凭空造项', () => {
+    const view = buildRunView([msg({ stage: 'tool', agentName: 'cc', content: 'git status' })])
+    expect(view.plan).toEqual([])
+  })
+})
+
+describe('laneIdleMs / laneElapsedMs：卡住与计时', () => {
+  const running = (): ReturnType<typeof buildRunView> =>
+    buildRunView([
+      msg({
+        stage: 'dispatching',
+        agentName: 'cc',
+        content: '派给 cc',
+        detail: json({ subtaskId: 's1' }),
+      }),
+    ])
+
+  it('在跑的轨道按最后一次动静算闲置时长', () => {
+    const lane = running().lanes[0]
+    if (lane === undefined) throw new Error('missing lane')
+    const last = Date.parse(lane.steps.at(-1)?.createdAt ?? '')
+    expect(laneIdleMs(lane, last + LANE_STALL_MS)).toBe(LANE_STALL_MS)
+  })
+
+  it('没有时钟（nowMs<=0）或已收尾时不做卡住判断', () => {
+    const lane = running().lanes[0]
+    if (lane === undefined) throw new Error('missing lane')
+    expect(laneIdleMs(lane, 0)).toBeUndefined()
+    expect(laneIdleMs({ ...lane, state: 'done' }, Date.now())).toBeUndefined()
+  })
+
+  it('在跑的轨道用真实时钟走，收尾后用记下的时长', () => {
+    const lane = running().lanes[0]
+    if (lane === undefined) throw new Error('missing lane')
+    const started = Date.parse(lane.startedAt ?? '')
+    expect(laneElapsedMs(lane, started + 5_000)).toBe(5_000)
+    expect(laneElapsedMs(lane, 0)).toBeUndefined()
+    expect(laneElapsedMs({ ...lane, state: 'done', elapsedMs: 1_500 }, 999_999)).toBe(1_500)
+    expect(laneElapsedMs({ ...lane, state: 'queued' }, 999_999)).toBeUndefined()
+  })
+})
+
+describe('toolRow：工具行折叠态', () => {
+  it('旧数据把状态写在正文末尾时剥掉，命令搬到折叠行', () => {
+    expect(toolRow('bash · completed', { command: 'git status' })).toEqual({
+      title: 'bash',
+      target: 'git status',
+      busy: false,
+    })
+  })
+
+  it('读文件用路径当折叠行内容', () => {
+    expect(toolRow('read · completed', { path: 'src/auth/session.ts' })).toEqual({
+      title: 'read',
+      target: 'src/auth/session.ts',
+      busy: false,
+    })
+  })
+
+  it('还在跑（in_progress / pending）时 busy，供图标位画转圈', () => {
+    expect(toolRow('bash · in_progress', { command: 'pnpm test' }).busy).toBe(true)
+    expect(toolRow('bash', { status: 'pending' }).busy).toBe(true)
+    expect(toolRow('bash', { status: 'completed' }).busy).toBe(false)
+  })
+
+  it('没有命令/路径时只留工具名，不会凭空造内容', () => {
+    expect(toolRow('skill', undefined)).toEqual({ title: 'skill', busy: false })
+  })
+
+  it('标题里已经包含命令时不再重复，也不把普通词当状态剥掉', () => {
+    expect(toolRow('运行命令 · ls', { command: 'ls' }).target).toBeUndefined()
+    expect(toolRow('运行命令 · ls', undefined).title).toBe('运行命令 · ls')
+  })
+})
+
+describe('stripToolWrapper：展开预览剥壳', () => {
+  it('剥掉 read 工具的 path/type/content 外壳', () => {
+    const wrapped = '<path>/a/b.py</path>\n<type>file</type>\n<content>\n1: x\n2: y'
+    expect(stripToolWrapper(wrapped)).toBe('1: x\n2: y')
+  })
+
+  it('有收尾的 </content> 时一并去掉', () => {
+    const wrapped = '<path>/a/b.py</path>\n<type>file</type>\n<content>\n1: x\n</content>'
+    expect(stripToolWrapper(wrapped)).toBe('1: x')
+  })
+
+  it('普通输出原样返回', () => {
+    expect(stripToolWrapper('git status\nclean')).toBe('git status\nclean')
+  })
+
+  it('只是碰巧以 <path> 开头、没有 <content> 时不剥', () => {
+    const text = '<path>weird</path>\nnot a tool wrapper'
+    expect(stripToolWrapper(text)).toBe(text)
+  })
+})
+
+describe('lane 副标题', () => {
+  it('工具行带上命令，而不是只剩工具名', () => {
+    const view = buildRunView([
+      msg({
+        stage: 'dispatching',
+        agentName: 'dsh',
+        content: '派给 dsh',
+        detail: json({ subtaskId: 's1' }),
+      }),
+      msg({
+        stage: 'tool',
+        agentName: 'dsh',
+        content: 'bash',
+        detail: json({ command: 'git status', status: 'in_progress' }),
+      }),
+    ])
+    expect(view.lanes[0]?.lastLine).toBe('bash · git status')
   })
 })

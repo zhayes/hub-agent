@@ -1,8 +1,7 @@
 import { statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
-import type { AcpExecutionEvent } from '../../adapters/acp/event'
 import type { BrainDelta, ChatTurn, OrchestratorBrain } from '../../brain/types'
-import type { ChatMessage, ChatProgressStage, ChatRunSettings, ChatThread } from '../../domain/chat'
+import type { ChatMessage, ChatRunSettings, ChatThread } from '../../domain/chat'
 import { DEFAULT_RUN_SETTINGS } from '../../domain/chat'
 import type { Approval } from '../../domain/entities'
 import {
@@ -25,6 +24,7 @@ import {
   getChatThread,
   listChatMessages,
   listChatThreads,
+  pruneChatProgress,
   updateChatMessage,
   updateChatThread,
 } from '../../storage/queries/chat'
@@ -40,6 +40,7 @@ import { failTask } from '../recovery/fail'
 import { resumeExecution } from '../resume-execution'
 import { completeTaskAfterDelivery } from '../workspace/finalize'
 import { collectAgentOutputs } from './agent-outputs'
+import { createChatEventSink } from './event-sink'
 import { threadHistoryTaskIds } from './history-results'
 import { scopeAgents } from './run-settings'
 
@@ -89,86 +90,6 @@ const HISTORY_MESSAGES = 40
 const HISTORY_TURNS = 24
 const HISTORY_CHARS = 6_000
 
-/**
- * 控制台对话：每条用户消息都是一次 Brain 回合。
- *
- * Brain 可以直接 reply（问答/闲聊），也可以拆计划交给本机 Agent 执行；
- * 需要用户补充信息时落 Clarification，由 UI 渲染成可点选项。
- * 只有真正执行时才建 Task，不存在“问一句话也必须建任务”的路径。
- */
-function toolDetail(raw: unknown): string | undefined {
-  const value = raw as
-    | {
-        kind?: string
-        rawInput?: Record<string, unknown>
-        content?: Array<{ content?: { text?: string } }>
-      }
-    | undefined
-  const input = value?.rawInput ?? {}
-  const command = typeof input.command === 'string' ? input.command : undefined
-  const path =
-    typeof (input.path ?? input.file_path ?? input.filePath) === 'string'
-      ? String(input.path ?? input.file_path ?? input.filePath)
-      : undefined
-  const output = (value?.content ?? [])
-    .map((item) => item.content?.text)
-    .filter((text): text is string => typeof text === 'string' && text !== '')
-    .join('\n')
-  const payload = {
-    ...(command === undefined ? {} : { command }),
-    ...(path === undefined ? {} : { path }),
-    ...(value?.kind === undefined ? {} : { kind: value.kind }),
-    ...(output === '' ? {} : { output: output.slice(0, 8_000) }),
-  }
-  return Object.keys(payload).length === 0 ? undefined : JSON.stringify(payload)
-}
-
-function mergeToolDetail(
-  previous: string | undefined,
-  next: string | undefined,
-): string | undefined {
-  if (previous === undefined) return next
-  if (next === undefined) return previous
-  try {
-    return JSON.stringify({
-      ...(JSON.parse(previous) as Record<string, unknown>),
-      ...(JSON.parse(next) as Record<string, unknown>),
-    })
-  } catch {
-    return next
-  }
-}
-
-function toolLabel(raw: unknown): string {
-  const value = raw as { kind?: string; rawInput?: Record<string, unknown> } | undefined
-  const input = value?.rawInput
-  if (input !== undefined) {
-    const command = input.command ?? input.cmd
-    if (typeof command === 'string' && command.trim() !== '') {
-      return `执行 ${command.split('\n')[0]?.slice(0, 80) ?? ''}`
-    }
-    const path = input.path ?? input.file_path ?? input.filePath
-    if (typeof path === 'string' && path !== '') {
-      const verb = value?.kind === 'edit' ? '编辑' : value?.kind === 'read' ? '读取' : '访问'
-      return `${verb} ${path}`
-    }
-  }
-  switch (value?.kind) {
-    case 'execute':
-      return '执行命令'
-    case 'read':
-      return '读取文件'
-    case 'edit':
-      return '编辑文件'
-    case 'search':
-      return '搜索'
-    case 'fetch':
-      return '抓取'
-    default:
-      return '工具调用'
-  }
-}
-
 function serializeProgressDetail(step: RunProgressStep): string | undefined {
   const payload: Record<string, unknown> = {}
   if (step.subtaskId !== undefined) payload.subtaskId = step.subtaskId
@@ -178,6 +99,14 @@ function serializeProgressDetail(step: RunProgressStep): string | undefined {
   if (step.plan !== undefined) payload.plan = step.plan
   return Object.keys(payload).length === 0 ? undefined : JSON.stringify(payload)
 }
+
+/**
+ * 控制台对话：每条用户消息都是一次 Brain 回合。
+ *
+ * Brain 可以直接 reply（问答/闲聊），也可以拆计划交给本机 Agent 执行；
+ * 需要用户补充信息时落 Clarification，由 UI 渲染成可点选项。
+ * 只有真正执行时才建 Task，不存在“问一句话也必须建任务”的路径。
+ */
 
 export class ChatService {
   private readonly active = new Set<string>()
@@ -275,6 +204,14 @@ export class ChatService {
     if (thread.archivedAt === undefined) {
       updateChatThread(this.options.db, threadId, { archivedAt: new Date().toISOString() })
     }
+    /*
+     * 归档即清过程行：它们只是“这次跑过什么”的摘要，全文在 transcript 里；
+     * 结论与授权记录不在此列（pruneChatProgress 只碰 tool / thought / output）。
+     */
+    pruneChatProgress(this.options.db, {
+      before: new Date(Date.now() + 1000).toISOString(),
+      threadId,
+    })
     return getChatThread(this.options.db, threadId) ?? thread
   }
 
@@ -846,154 +783,9 @@ export class ChatService {
     return { onDelta, finish, dispose }
   }
 
-  /**
-   * 把 ACP 的 session/update 折叠成可读的进度行：
-   * 工具调用一条（原地更新状态），思考/输出各一条（最多 450ms 刷一次）。
-   * 高频 delta 直接落库会写爆 SQLite，所以按时间片合并。
-   */
+  /** ACP 事件 → 过程行；折叠与分段规则见 `./event-sink`。 */
   private createEventSink(threadId: ChatThreadId, agentName: string) {
-    const db = this.options.db
-    const tools = new Map<string, { messageId: string; title: string; detail?: string }>()
-    let agentOutput = ''
-    let outputFinalized = false
-    let afterTool = false
-    let thoughtId: string | undefined
-    let thoughtText = ''
-    let outputId: string | undefined
-    let outputText = ''
-    let timer: ReturnType<typeof setTimeout> | undefined
-
-    const append = (stage: ChatProgressStage, text: string, detail?: string): string =>
-      appendChatMessage(db, {
-        threadId,
-        role: 'assistant',
-        kind: 'progress',
-        content: text,
-        agentName,
-        stage,
-        ...(detail === undefined ? {} : { detail }),
-      }).id
-
-    const flush = (): void => {
-      if (timer !== undefined) {
-        clearTimeout(timer)
-        timer = undefined
-      }
-      try {
-        if (thoughtId !== undefined) {
-          updateChatMessage(db, asChatMessageId(thoughtId), {
-            content: thoughtText.slice(0, 6_000),
-          })
-        }
-        if (outputId !== undefined && !outputFinalized) {
-          updateChatMessage(db, asChatMessageId(outputId), {
-            content: outputText.slice(0, 6_000),
-          })
-        }
-      } catch {
-        // 过程展示失败不能影响任务执行。
-      }
-    }
-
-    const schedule = (): void => {
-      if (timer !== undefined) return
-      timer = setTimeout(flush, 80)
-    }
-
-    const onEvent = (event: AcpExecutionEvent): void => {
-      try {
-        handle(event)
-      } catch {
-        // 同上：事件折叠是旁路，不能拖垮 ACP。
-      }
-    }
-
-    const handle = (event: AcpExecutionEvent): void => {
-      switch (event.kind) {
-        case 'tool.call': {
-          afterTool = true
-          const title = event.title ?? toolLabel(event.raw)
-          const detail = toolDetail(event.raw)
-          const id = append(
-            'tool',
-            `${title}${event.status === undefined ? '' : ` · ${event.status}`}`,
-            detail,
-          )
-          tools.set(event.toolCallId, {
-            messageId: id,
-            title,
-            ...(detail === undefined ? {} : { detail }),
-          })
-          break
-        }
-        case 'tool.call.update': {
-          afterTool = true
-          const entry = tools.get(event.toolCallId)
-          if (entry === undefined) break
-          const title = event.title ?? entry.title
-          const detail = mergeToolDetail(entry.detail, toolDetail(event.raw))
-          tools.set(event.toolCallId, {
-            messageId: entry.messageId,
-            title,
-            ...(detail === undefined ? {} : { detail }),
-          })
-          updateChatMessage(db, asChatMessageId(entry.messageId), {
-            content: `${title}${event.status === undefined ? '' : ` · ${event.status}`}`,
-            ...(detail === undefined ? {} : { detail }),
-          })
-          break
-        }
-        case 'message.delta': {
-          if (event.role === 'thought') {
-            if (thoughtId === undefined) {
-              thoughtText = event.text
-              thoughtId = append('thought', thoughtText)
-            } else {
-              thoughtText += event.text
-              schedule()
-            }
-          } else if (event.role === 'agent') {
-            if (afterTool && agentOutput !== '') agentOutput += '\n\n'
-            afterTool = false
-            agentOutput += event.text
-            if (outputId === undefined) {
-              outputText = event.text
-              outputId = append('output', outputText)
-            } else {
-              outputText += event.text
-              schedule()
-            }
-          }
-          break
-        }
-        case 'process.exit': {
-          append(
-            'failed',
-            `ACP 进程退出（${event.reason}${event.code === null ? '' : ` · code ${event.code}`}）`,
-          )
-          break
-        }
-        case 'plan.updated': {
-          const text = event.entries
-            .map((entry) => entry.content)
-            .join(' / ')
-            .slice(0, 240)
-          if (text !== '') append('planned', `计划：${text}`)
-          break
-        }
-        default:
-          break
-      }
-    }
-
-    /** 成功的任务把 Agent 的最终输出当作回答，而不是只报一个任务编号。 */
-    const finalizeOutput = (): { id: string; text: string } | undefined => {
-      outputFinalized = true
-      const text = agentOutput.trim()
-      return outputId === undefined || text === '' ? undefined : { id: outputId, text }
-    }
-
-    return { onEvent, flush, finalizeOutput }
+    return createChatEventSink({ db: this.options.db, threadId, agentName })
   }
 
   private async run(

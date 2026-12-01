@@ -23,6 +23,8 @@ export interface AgentAvatarProps {
   size?: number
   /** 叠在别人身上时描一圈画布色边，避免两个标糊在一起。 */
   stacked?: boolean
+  /** 在跑时上一圈缓慢扩散的脉冲环（P4）。只在 lane 行用，叠标里不画。 */
+  pulse?: boolean
   state?: AgentAvatarState
   class?: string
 }
@@ -74,11 +76,25 @@ export function AgentAvatar(props: AgentAvatarProps) {
         ? 'ring-1 ring-danger'
         : ''
 
-  /* 在跑：底亮一档 + 一圈描边。不用反色（会盖掉品牌色），也不靠动画（静止帧也要能分辨）。 */
+  const pulsing = (): boolean => props.pulse === true && props.state === 'running'
+
+  /* 在跑：底亮一档 + 一圈描边。不用反色（会盖掉品牌色）。 */
   const tile = (): string => {
     if (glyph() === undefined) return toneOf(props.name)
     return props.state === 'running' ? 'bg-hover ring-1 ring-ink-3' : 'bg-subtle ring-1 ring-line'
   }
+
+  const root = (): string =>
+    [
+      'inline-grid shrink-0 place-items-center rounded-control font-semibold leading-none select-none',
+      tile(),
+      props.stacked === true ? 'ring-2 ring-surface' : '',
+      stateRing(),
+      pulsing() ? 'relative' : '',
+      props.class ?? '',
+    ]
+      .filter((part) => part !== '')
+      .join(' ')
 
   const maskStyle = (mask: string): Record<string, string> => ({
     width: '72%',
@@ -96,9 +112,7 @@ export function AgentAvatar(props: AgentAvatarProps) {
 
   return (
     <span
-      class={`inline-grid shrink-0 place-items-center rounded-control font-semibold leading-none select-none ${tile()} ${
-        props.stacked === true ? 'ring-2 ring-surface' : ''
-      } ${stateRing()} ${props.class ?? ''}`}
+      class={root()}
       style={{
         width: `${size()}px`,
         height: `${size()}px`,
@@ -108,6 +122,9 @@ export function AgentAvatar(props: AgentAvatarProps) {
       aria-hidden="true"
       title={props.name}
     >
+      <Show when={pulsing()}>
+        <span class="hx-lane-pulse pointer-events-none absolute inset-0 rounded-control" />
+      </Show>
       <Show
         when={glyph()}
         fallback={

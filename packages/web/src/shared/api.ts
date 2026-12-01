@@ -405,6 +405,10 @@ export interface ChatMessageDetail {
   command?: string
   path?: string
   output?: string
+  /** 工具行：搜索/匹配模式（glob 之类）。 */
+  pattern?: string
+  /** 工具行的 ACP 状态（`in_progress` / `completed`…）；旧数据没有，改看 content 尾部。 */
+  status?: string
   kind?: string
   /** 步骤行：并行分轨的唯一稳定依据 */
   subtaskId?: string
@@ -436,13 +440,20 @@ export interface ClarificationView {
 export const chatApi = {
   threads: () => request<{ threads: ChatThreadSummary[] }>('/api/v1/chat/threads'),
   /** 新建会话**必须**带工作区（产品规则）。 */
-  create: (input: { worktree: string; title?: string; permissionMode?: PermissionMode }) =>
+  create: (input: {
+    worktree: string
+    title?: string
+    permissionMode?: PermissionMode
+    /** 建线程时就带上派单范围：新会话第一条消息就按它执行。 */
+    runSettings?: ChatRunSettings
+  }) =>
     request<{ thread: ChatThread }>('/api/v1/chat/threads', {
       method: 'POST',
       body: JSON.stringify({
         worktree: input.worktree,
         ...(input.title === undefined ? {} : { title: input.title }),
         ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
+        ...(input.runSettings === undefined ? {} : { runSettings: input.runSettings }),
       }),
     }),
   /** 弹系统目录选择框（daemon 侧）；不收路径参数。 */
