@@ -61,6 +61,8 @@ export interface JobsRunnerOptions {
   maxParallel?: number
   owner?: string
   now?: () => number
+  /** 这条会话是不是正在跑交互回合（同一会话不能两个 Pi 回合）。 */
+  isThreadBusy?: (threadId: string) => boolean
 }
 
 export class JobsRunner {
@@ -71,6 +73,7 @@ export class JobsRunner {
   private readonly maxParallel: number
   private readonly owner: string
   private readonly now: () => number
+  private readonly isThreadBusy: (threadId: string) => boolean
   private readonly inFlight = new Map<string, Promise<void>>()
   private timer: ReturnType<typeof setInterval> | undefined
   private stopped = false
@@ -97,6 +100,7 @@ export class JobsRunner {
     this.maxParallel = options.maxParallel ?? DEFAULT_MAX_PARALLEL
     this.owner = options.owner ?? `runner-${newId()}`
     this.now = options.now ?? (() => Date.now())
+    this.isThreadBusy = options.isThreadBusy ?? (() => false)
   }
 
   /** 启动周期 tick（立即先跑一轮）。 */
@@ -133,6 +137,8 @@ export class JobsRunner {
       if (this.stopped) return
       if (this.inFlight.has(job.id)) continue
       if (this.inFlight.size >= this.maxParallel) return
+      /* 交互回合还在跑：让路，下一 tick 再来（一条会话不能两个 Pi 回合）。 */
+      if (this.isThreadBusy(job.threadId)) continue
       const now = new Date(this.now()).toISOString()
       if (!claimJob(this.db, job.id, this.owner, now, this.intervalMs * 3)) continue
       const promise = this.runJob(job).finally(() => {

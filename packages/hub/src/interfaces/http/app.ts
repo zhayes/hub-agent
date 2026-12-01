@@ -601,6 +601,7 @@ export function createHttpApp(options: HttpAppOptions): Hono {
         ...(body.budget === undefined ? {} : { budget: normalizeBudgetInput(body.budget) }),
         ...(body.requireVerify === undefined ? {} : { requireVerify: body.requireVerify }),
       })
+      options.jobNotifier?.emit(job)
       return context.json({ ok: true, job, thread }, 201)
     } catch (error) {
       return errorResponse(context, error)
@@ -751,6 +752,7 @@ export function createHttpApp(options: HttpAppOptions): Hono {
       ...(body.budget === undefined ? {} : { budget: normalizeBudgetInput(body.budget) }),
       ...(body.requireVerify === undefined ? {} : { requireVerify: body.requireVerify }),
     })
+    options.jobNotifier?.emit(job)
     return context.json({ ok: true, job }, 201)
   })
 

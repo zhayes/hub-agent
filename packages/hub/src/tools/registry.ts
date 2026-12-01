@@ -16,6 +16,7 @@ import { createAgentTranscriptTool } from './agent-transcript'
 import { createAgentWaitTool } from './agent-wait'
 import { createAskUserTool } from './ask-user'
 import { createGitDiffTool } from './git-diff'
+import { createRunInBackgroundTool } from './run-in-background'
 import type { ModernTool, ToolContext } from './types'
 import { createUpdatePlanTool } from './update-plan'
 import { createVerifyRunTool } from './verify-run'
@@ -40,6 +41,7 @@ export function createTools(ctx: ToolContext): ToolSet {
     createGitDiffTool(ctx),
     createVerifyRunTool(ctx),
     createUpdatePlanTool(ctx),
+    createRunInBackgroundTool(ctx),
     createAskUserTool(ctx),
   ]
   return { tools, byName: new Map(tools.map((tool) => [tool.name, tool])) }

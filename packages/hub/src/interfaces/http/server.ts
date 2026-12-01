@@ -130,6 +130,7 @@ export async function startHub(options: StartHubOptions): Promise<HubHandle> {
     worktree: options.worktree ?? process.cwd(),
     brain,
     executor,
+    onJobCreated: (job) => notifier.emit(job),
   })
   const jobs = new JobsRunner({
     db,
@@ -139,6 +140,7 @@ export async function startHub(options: StartHubOptions): Promise<HubHandle> {
     brain,
     executor,
     notifier,
+    isThreadBusy: (threadId) => chat.isRunning(threadId),
     ...(options.maxParallel === undefined ? {} : { maxParallel: options.maxParallel }),
   })
   const app = createHttpApp({

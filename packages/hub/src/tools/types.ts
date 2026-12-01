@@ -9,6 +9,7 @@
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 import type { TSchema } from 'typebox'
 import type { RunExecutor } from '../agent/executor'
+import type { JobRecord } from '../jobs/types'
 import type { PermissionMode } from '../policy/permission-mode'
 import type { RunError } from '../runs/types'
 import type { SandboxProvider } from '../sandbox/types'
@@ -61,6 +62,8 @@ export interface ToolContext {
   budget?: ToolBudget
   /** 批处理模式：ask_user 不阻塞，直接标记需要人工。 */
   batch?: boolean
+  /** 回合里新建 job（`run_in_background`）时通知订阅者（SSE）。 */
+  onJobCreated?: (job: JobRecord) => void
 }
 
 export type ModernTool = ToolDefinition<TSchema, unknown>

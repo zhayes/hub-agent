@@ -32,6 +32,16 @@
 - 底座：`runs` / `jobs` / `workspace_leases` / transcript / 进程监管 / 沙箱。
 - 决策者：Pi。交互模式由人驱动，批处理模式由 tick 驱动，**同一套工具、同一份数据**。
 
+### 1.2.1 三层各管什么（读代码前先记住这张表）
+
+| 层 | 由谁推动 | 落在哪 | 一句话 |
+| --- | --- | --- | --- |
+| **job** | 人（「转后台」）或 Pi 自己（`run_in_background`） | `jobs` 表 | 「多久让 Pi 想一次」——**无人值守的容器，不是执行者** |
+| **Pi 回合** | tick 每 5s 一次，或用户发一条消息 | `chat_messages` | 「派谁去干」——Pi 没有文件/命令工具，只做调度 |
+| **run** | Pi 调 `agent_start` | `runs` 表 | 「脏活」——沙箱里真跑，终态不可改写，重试 = 新 run |
+
+约束：同一条会话同一时刻只能跑一个 Pi 回合（交互与 tick 互斥，tick 见到正在跑的会话就让路）。
+
 ### 1.3 不做的事
 
 - 不做 token 预算（只按 runs / 墙钟 / 并发）。
@@ -116,6 +126,7 @@ a2a   → runs
 | `git_diff` | `runId` | `{files, diffstat, patch?}` |
 | `verify_run` | `runId, checks` | `{verdict, details}` |
 | `update_plan` | `items: [{id?, title}]` | `{items}`（写入 `jobs.plan_json`，仅后台任务可用；**派活前必调**） |
+| `run_in_background` | `objective?, maxRuns?` | `{jobId, status, note}`（自己判断活得长时转后台） |
 | `ask_user` | `question, options?` | `{answer}` |
 
 约定：
@@ -536,6 +547,7 @@ runtime/verify/runner.ts → verify/runner.ts
 - 每 tick 只跑**一轮**，会话里 Pi 说「还要继续」就留到下一 tick，避免单 tick 无限长。
 - 预算：`COUNT(runs WHERE job_id=?)` 与 `now-started_at` 检查在 `agent_start` 内执行（工具层，不是提示词层）。
 - 清单闸门：后台任务未 `update_plan` 时 `agent_start` 返回 `plan_required`（可重试）；`planItem` 不在清单里返回 `invalid_params` 并给出可用 id。
+- 让路：`isThreadBusy` 为真（交互回合在跑）时 tick 跳过该 job，下一轮再来。
 - `require_verify=1`：`job_done` 前检查最近 run 的 verify。
 - 空转：比较最近 3 个 run 的 `changedFiles` 与 `error_code`。
 - 越界（装依赖/出网/HOME 外写）→ `blocked('needs_human')`，不是 failed。
@@ -543,6 +555,7 @@ runtime/verify/runner.ts → verify/runner.ts
 **UI**
 
 - 没有独立的「后台任务」页/菜单：job 就是会话的属性。会话里有 job 时，输入框上方固定一条任务条（状态、清单、绿勾/转圈/灰点、用时）。
+- 入口以 **Pi 自主为主**：`run_in_background` 让模型自己判断「还得跑很久」就转后台；右上角的「转后台」按钮只是人工兑底（同会话已有未结束 job 时不会重复创建）。
 - 任务条只读：暂停/加预算/重试都不暴露；`blocked` 时用户在该会话里说一句话即恢复（服务端在 `POST /chat/threads/:id/messages` 里重新入队）。
 - 侧栏会话行按 job 状态显示转圈（跑）或「需要你」点（`blocked`），优先于线程自己的 `active`。
 

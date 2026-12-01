@@ -10,6 +10,7 @@ import type { RunExecutor } from '../agent/executor'
 import { listAgents } from '../agent/registry'
 import { buildSystemPrompt, buildUserPrompt } from '../brain/pi/prompt'
 import type { BrainDelta, OrchestratorBrain } from '../brain/types'
+import type { JobRecord } from '../jobs/types'
 import type { SandboxProvider } from '../sandbox/types'
 import type { Db } from '../storage/db'
 import {
@@ -33,6 +34,8 @@ export interface TurnDeps {
   brain: OrchestratorBrain
   clientVersion: string
   home: string
+  /** 回合里新建 job（`run_in_background`）时通知订阅者。 */
+  onJobCreated?: (job: JobRecord) => void
 }
 
 export interface TurnInput {
@@ -203,6 +206,7 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
     ...(input.jobId === undefined ? {} : { jobId: input.jobId }),
     ...(input.budget === undefined ? {} : { budget: input.budget }),
     ...(input.batch === true ? { batch: true } : {}),
+    ...(deps.onJobCreated === undefined ? {} : { onJobCreated: deps.onJobCreated }),
   }
   const { tools } = createTools(ctx)
 

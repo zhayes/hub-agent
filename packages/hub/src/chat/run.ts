@@ -7,6 +7,7 @@
 import { RunExecutor } from '../agent/executor'
 import { createBrainFromEnv } from '../brain/create-brain'
 import type { OrchestratorBrain } from '../brain/types'
+import type { JobRecord } from '../jobs/types'
 import type { PermissionMode } from '../policy/permission-mode'
 import type { SandboxProvider } from '../sandbox/types'
 import { HubError } from '../shared/errors'
@@ -49,6 +50,8 @@ export interface ChatServiceOptions {
   brain?: OrchestratorBrain
   /** 与 jobs 共享同一个执行器时传入；缺省自建。 */
   executor?: RunExecutor
+  /** 回合里新建 job（`run_in_background`）时通知订阅者（SSE）。 */
+  onJobCreated?: (job: JobRecord) => void
 }
 
 interface PendingQuestion {
@@ -81,12 +84,18 @@ export class ChatService {
       brain: options.brain ?? createBrainFromEnv(),
       clientVersion: options.clientVersion,
       home: this.home,
+      ...(options.onJobCreated === undefined ? {} : { onJobCreated: options.onJobCreated }),
     }
   }
 
   /** 供 jobs 复用同一个执行器（避免同 thread 两个执行器视图）。 */
   get runExecutor(): RunExecutor {
     return this.deps.executor
+  }
+
+  /** 这条会话是不是正在跑一轮（交互回合）——jobs 的 tick 据此让路。 */
+  isRunning(id: string): boolean {
+    return this.active.has(id)
   }
 
   createThread(input: CreateThreadInput = {}): ChatThread {
