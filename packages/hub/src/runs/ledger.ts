@@ -29,6 +29,7 @@ interface RunRow {
   peer_id: string | null
   remote_task_id: string | null
   remote_context_id: string | null
+  remote_agent: string | null
   remote_state: string | null
   event_cursor: string | null
   idempotency_key: string
@@ -85,6 +86,7 @@ export function toRunRecord(row: RunRow): RunRecord {
     ...(row.remote_task_id === null ? {} : { remoteTaskId: row.remote_task_id }),
     ...(row.remote_context_id === null ? {} : { remoteContextId: row.remote_context_id }),
     ...(row.remote_state === null ? {} : { remoteState: row.remote_state }),
+    ...(row.remote_agent === null ? {} : { remoteAgent: row.remote_agent }),
     ...(row.event_cursor === null ? {} : { eventCursor: row.event_cursor }),
     idempotencyKey: row.idempotency_key,
     cwd: row.cwd,
@@ -111,12 +113,22 @@ export function toRunRecord(row: RunRow): RunRecord {
 }
 
 export interface CreateRunInput {
+  /** 预生成的 run id（工具层先建卡，再让执行器落同一条 run）。 */
+  readonly id?: string
   readonly threadId: string
   readonly agentId: string
   readonly cwd: string
   readonly permissionMode: PermissionMode
   readonly idempotencyKey: string
   readonly jobId?: string
+  /** 执行器：本地 ACP（缺省）或远端 peer。 */
+  readonly executorKind?: ExecutorKind
+  readonly peerId?: string
+  readonly remoteTaskId?: string
+  readonly remoteContextId?: string
+  readonly remoteState?: string
+  /** 远端真正的 agent 名（本地库只有 `peer:<id>` 占位行）。 */
+  readonly remoteAgent?: string
   /** 人类可读的任务标题（派活 prompt 的首行），任务清单用它当行名。 */
   readonly label?: string
   /** 归属的任务清单项 id。 */
@@ -150,17 +162,18 @@ export function createRun(db: Db, input: CreateRunInput): CreateRunResult {
   const insert = db.prepare(
     `INSERT INTO runs (
        id, job_id, thread_id, step_seq, agent_id, executor_kind,
+       peer_id, remote_task_id, remote_context_id, remote_state, remote_agent,
        idempotency_key, cwd, branch, base_ref, session_id,
        model_provider, model_id, reasoning_effort, permission_mode,
        status, transcript_ref, started_at, label, plan_item
-     ) VALUES (?, ?, ?, ?, ?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?)`,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?)`,
   )
 
   const nextStep = db
     .prepare('SELECT COALESCE(MAX(step_seq), 0) + 1 AS next FROM runs WHERE thread_id = ?')
     .get(input.threadId) as { next: number }
 
-  const id = newId()
+  const id = input.id ?? newId()
 
   try {
     insert.run(
@@ -169,6 +182,12 @@ export function createRun(db: Db, input: CreateRunInput): CreateRunResult {
       input.threadId,
       nextStep.next,
       input.agentId,
+      input.executorKind ?? 'local',
+      input.peerId ?? null,
+      input.remoteTaskId ?? null,
+      input.remoteContextId ?? null,
+      input.remoteState ?? null,
+      input.remoteAgent ?? null,
       input.idempotencyKey,
       input.cwd,
       input.branch ?? null,
@@ -283,6 +302,20 @@ export function markInterrupted(db: Db, now: string = new Date().toISOString()):
   })()
 
   return ids
+}
+
+/** 记录远端观测状态（peer run 对账 tick 写入；不改终态）。 */
+export function recordRemoteState(
+  db: Db,
+  runId: string,
+  input: { remoteState?: string; eventCursor?: string },
+): void {
+  db.prepare(
+    `UPDATE runs SET
+       remote_state = COALESCE(?, remote_state),
+       event_cursor = COALESCE(?, event_cursor)
+     WHERE id = ?`,
+  ).run(input.remoteState ?? null, input.eventCursor ?? null, runId)
 }
 
 /** 记录一次 run 的改动文件（空数组也写，表示“确实没改”）。 */

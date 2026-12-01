@@ -19,6 +19,18 @@ export function createAgentListTool(ctx: ToolContext): ModernTool {
           name: agent.name,
           status: agent.status,
         })),
+        ...(ctx.peers === undefined
+          ? {}
+          : {
+              peers: ctx
+                .peers()
+                .filter((peer) => peer.enabled)
+                .map((peer) => ({
+                  id: peer.id,
+                  displayName: peer.displayName,
+                  executor: `peer:${peer.id}`,
+                })),
+            }),
       }),
   }
 }

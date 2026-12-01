@@ -10,37 +10,30 @@
  * 失败一律翻译成 `RunError`（见 `agent/errors.ts`），不抛裸异常给工具层。
  */
 import { join } from 'node:path'
+import { AcpClient } from '../agent/acp/client'
+import { collectGitEvidence, type GitEvidence, readGitHead } from '../agent/acp/git-evidence'
+import { classifyAgentError } from '../agent/errors'
+import { AgentHost } from '../agent/host/agent-host'
+import type { AgentProcess } from '../agent/host/types'
 import type { PermissionMode } from '../policy/permission-mode'
 import { decidePermission, toPermissionResponse } from '../policy/tool-permission'
+import type { SandboxNetworkMode, SandboxProvider } from '../sandbox/types'
+import { HubError } from '../shared/errors'
+import { newId } from '../shared/id'
+import { hubDir } from '../shared/paths'
+import type { Db } from '../storage/db'
+import type { RunExecutor, StartRunInput, StartRunResult, WaitResult } from './executor'
 import {
   type CreateRunInput,
   createRun,
   finishRun,
   markRunRunning,
   recordRunEvidence,
-} from '../runs/ledger'
-import { slimTranscriptEvent } from '../runs/slim-event'
-import { getRun } from '../runs/store'
-import { appendTranscript } from '../runs/transcript'
-import {
-  isTerminalRunStatus,
-  type RunError,
-  type RunModelSelection,
-  type RunRecord,
-  type RunStatus,
-} from '../runs/types'
-import type { SandboxNetworkMode, SandboxProvider } from '../sandbox/types'
-import { HubError } from '../shared/errors'
-import { newId } from '../shared/id'
-import { hubDir } from '../shared/paths'
-import type { Db } from '../storage/db'
-import { AcpClient } from './acp/client'
-import type { AcpExecutionEvent } from './acp/event'
-import { collectGitEvidence, type GitEvidence, readGitHead } from './acp/git-evidence'
-import { classifyAgentError } from './errors'
-import { AgentHost } from './host/agent-host'
-import type { AgentProcess } from './host/types'
-import type { AgentRecord } from './registry'
+} from './ledger'
+import { slimTranscriptEvent } from './slim-event'
+import { getRun } from './store'
+import { appendTranscript } from './transcript'
+import { isTerminalRunStatus, type RunError, type RunRecord, type RunStatus } from './types'
 
 /** Agent stdout 上限：ACP 是整段 JSON-RPC 流，留给工具输出/diff。 */
 const MAX_STDOUT_BYTES = 32 * 1024 * 1024
@@ -58,48 +51,6 @@ export interface ExecutorOptions {
   clientVersion: string
   /** transcript 根目录；缺省 `<hubDir>/transcripts`。 */
   transcriptDir?: string
-}
-
-export interface StartRunInput {
-  threadId: string
-  agent: AgentRecord
-  prompt: string
-  cwd: string
-  permissionMode: PermissionMode
-  jobId?: string
-  /** 人类可读的任务标题（缺省由 prompt 首行推导）。 */
-  label?: string
-  /** 归属的任务清单项 id（`update_plan` 声明的）。 */
-  planItem?: string
-  model?: RunModelSelection
-  /** 续跑：复用上一个 run 的 session；失败降级新会话并标记 contextReset。 */
-  sessionId?: string
-  idempotencyKey?: string
-  /** 预生成的 run id（工具层需要先建卡再启动）。 */
-  runId?: string
-  onEvent?: (event: AcpExecutionEvent) => void
-  onStderr?: (line: string) => void
-}
-
-export interface StartRunResult {
-  runId: string
-  sessionId?: string
-  cwd: string
-  branch?: string
-  /** 续跑降级为新会话时为 true（上下文已重置）。 */
-  contextReset?: boolean
-}
-
-export interface WaitResult {
-  runId: string
-  ok: boolean
-  status: RunStatus
-  stopReason?: string
-  sessionId?: string
-  resultText?: string
-  error?: RunError
-  /** `agent_wait` 超时：run 仍在跑。 */
-  timeout?: boolean
 }
 
 interface ActiveRun {
@@ -145,7 +96,7 @@ function renderPrompt(objective: string, cwd: string, permissionMode: Permission
   ].join('\n')
 }
 
-export class RunExecutor {
+export class LocalRunExecutor implements RunExecutor {
   private readonly db: Db
   private readonly provider: SandboxProvider
   private readonly clientVersion: string
@@ -177,6 +128,7 @@ export class RunExecutor {
     await gitHost.dispose().catch(() => undefined)
 
     const createInput: CreateRunInput = {
+      id: runId,
       threadId: input.threadId,
       agentId: input.agent.id,
       cwd: input.cwd,

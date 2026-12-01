@@ -24,6 +24,10 @@ export function createAgentStatusTool(ctx: ToolContext): ModernTool {
       return toolText({
         ok: true,
         status: run.status,
+        executor: run.executorKind,
+        ...(run.peerId === undefined ? {} : { peerId: run.peerId }),
+        ...(run.remoteAgent === undefined ? {} : { remoteAgent: run.remoteAgent }),
+        ...(run.remoteState === undefined ? {} : { remoteState: run.remoteState }),
         startedAt: run.startedAt,
         lastEventAt: run.endedAt ?? run.startedAt,
       })

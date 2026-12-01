@@ -1,8 +1,10 @@
 import { statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { type Static, Type } from 'typebox'
+import { ensurePeerAgent } from '../agent/registry'
 import { getJob } from '../jobs/store'
 import { isPermissionMode } from '../policy/permission-mode'
+import { parseExecutorTarget } from '../runs/executor'
 import type { RunError } from '../runs/types'
 import { newId } from '../shared/id'
 import { createAgentFolding } from './fold'
@@ -28,6 +30,11 @@ const params = Type.Object({
   planItem: Type.Optional(
     Type.String({ description: '本次派活对应任务清单（update_plan）里的哪一项 id' }),
   ),
+  executor: Type.Optional(
+    Type.String({
+      description: "本地（缺省 'local'）或远端：'peer:<连接 id>'（见 agent_list.peers）",
+    }),
+  ),
 })
 
 /** workspace 必须是绝对路径且已存在（拒绝回落到进程 cwd）。 */
@@ -49,11 +56,26 @@ export function createAgentStartTool(ctx: ToolContext): ModernTool {
     name: 'agent_start',
     label: 'Start agent',
     description:
-      'Dispatch work to a local agent. Returns immediately with a runId; poll agent_wait / agent_status for completion. On provider_quota, retry with a different model via agent_models.',
+      'Dispatch work to an agent. Local by default; pass executor:"peer:<id>" to run it on a remote peer (see agent_list.peers). Returns immediately with a runId; poll agent_wait / agent_status for completion. On provider_quota, retry with a different model via agent_models.',
     promptSnippet: 'agent_start: 把一个任务派给本地 agent（立即返回 runId）',
     parameters: params,
     execute: async (_id, raw: Static<typeof params>) => {
-      const agent = resolveScopedAgent(ctx.db, raw.agent, ctx.allowedAgents)
+      const target = parseExecutorTarget(raw.executor)
+      if (target.kind === 'invalid') {
+        return toolError({
+          code: 'invalid_params',
+          message: `未知的 executor：${target.value}（用 'local' 或 'peer:<id>'）`,
+          retryable: false,
+        })
+      }
+
+      /* 远端：agent 名由对端解析，本地只保证外键有占位行。 */
+      const agent =
+        target.kind === 'peer'
+          ? raw.agent.trim() === ''
+            ? undefined
+            : { ...ensurePeerAgent(ctx.db, target.peerId), name: raw.agent.trim() }
+          : resolveScopedAgent(ctx.db, raw.agent, ctx.allowedAgents)
       if (agent === undefined) {
         return toolError({
           code: 'invalid_params',
@@ -110,9 +132,12 @@ export function createAgentStartTool(ctx: ToolContext): ModernTool {
           permissionMode,
           runId,
           ...(model === undefined ? {} : { model }),
-          ...(raw.sessionId === undefined ? {} : { sessionId: raw.sessionId }),
+          ...(raw.sessionId === undefined || target.kind === 'peer'
+            ? {}
+            : { sessionId: raw.sessionId }),
           ...(raw.planItem === undefined ? {} : { planItem: raw.planItem }),
           ...(ctx.jobId === undefined ? {} : { jobId: ctx.jobId }),
+          ...(raw.executor === undefined ? {} : { executor: raw.executor }),
           onEvent: folding.onEvent,
         })
 

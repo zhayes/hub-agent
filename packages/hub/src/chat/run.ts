@@ -4,11 +4,13 @@
  * 一轮对话的具体执行在 `chat/turn.ts`（与批处理共用）；这里只负责
  * 「谁在跑、能否再发、怎么取消、提问怎么等回答」。
  */
-import { RunExecutor } from '../agent/executor'
+
 import { createBrainFromEnv } from '../brain/create-brain'
 import type { OrchestratorBrain } from '../brain/types'
 import type { JobRecord } from '../jobs/types'
 import type { PermissionMode } from '../policy/permission-mode'
+import type { RunExecutor } from '../runs/executor'
+import { LocalRunExecutor } from '../runs/executor-local'
 import type { SandboxProvider } from '../sandbox/types'
 import { HubError } from '../shared/errors'
 import { hubDir } from '../shared/paths'
@@ -52,6 +54,8 @@ export interface ChatServiceOptions {
   executor?: RunExecutor
   /** 回合里新建 job（`run_in_background`）时通知订阅者（SSE）。 */
   onJobCreated?: (job: JobRecord) => void
+  /** 可用的远端连接（agent_list 展示）。 */
+  peers?: () => Array<{ id: string; displayName: string; enabled: boolean }>
 }
 
 interface PendingQuestion {
@@ -72,7 +76,7 @@ export class ChatService {
     this.home = options.home ?? hubDir()
     const executor =
       options.executor ??
-      new RunExecutor({
+      new LocalRunExecutor({
         db: this.db,
         provider: options.provider,
         clientVersion: options.clientVersion,
@@ -85,6 +89,7 @@ export class ChatService {
       clientVersion: options.clientVersion,
       home: this.home,
       ...(options.onJobCreated === undefined ? {} : { onJobCreated: options.onJobCreated }),
+      ...(options.peers === undefined ? {} : { peers: options.peers }),
     }
   }
 

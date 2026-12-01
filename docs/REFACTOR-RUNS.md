@@ -185,7 +185,7 @@ flowchart TD
 
 ---
 
-## 4. 数据模型（7 张表，一次建全）
+## 4. 数据模型（主干 7 张 + Step 6 的 A2A 4 张）
 
 ```sql
 CREATE TABLE agents (
@@ -333,6 +333,8 @@ CREATE UNIQUE INDEX uq_leases_active_write
 ```
 
 不变量：
+
+> A2A 的四张表（`a2a_peers` / `a2a_peer_certs` / `a2a_connections` / `a2a_tasks`）在 Step 6 追加，见该步；`runs` 同时新增 `remote_agent`。
 
 1. `run` 终态不可回退；重试 = 新 run。
 2. 没有 `parent_run` / `depends_on`；并行 = Pi 同一轮多次 `agent_start`。
@@ -677,6 +679,30 @@ runtime/verify/runner.ts → verify/runner.ts
 1. 本地 + 远程混排：一个 job 里两个 run 分属不同机器
 2. 对端离线 → `agent_offline`（可重试），不是 failed
 3. 入站任务在人不在时 `input-required` → 本机 `blocked` + 通知
+
+---
+
+#### Step 6 进展（已落地）
+
+- **执行器分两层**：`runs/executor.ts` 定义 `RunExecutor` 接口 + `ExecutorRouter`（按 `agent_start.executor` 分派；`wait / cancel / set-model` 按库里那条 run 的 `executor_kind` 找回执行器）；原 ACP 执行器移到 `runs/executor-local.ts`（`LocalRunExecutor`，行为不变）。
+- **远端执行器** `runs/executor-peer.ts`：`send` 成功后才落 run（`executor_kind='peer'`），后台轮询对账写 `remote_state`；`input-required / auth-required` 不算失败（run 保持 running，`needsHuman=true` + 通知）；对端不可达 → **不建 run**，返回 `agent_offline`（可重试）。
+- **`a2a/`**：`card`、`client`（返回 wire 状态 + 末尾文本 + 交付物）、`mtls`、`fingerprint`、`peers`（入站身份，证书指纹落 `a2a_peer_certs`）、`connections`（出站目标，token 只存密文）、`transport`（按连接缓存客户端）、`task-store`（SDK TaskStore + `run_id` 回填 + 启动收敛）、`state`（wire ↔ runs 映射）、`ingest`（入站 task → 本地 run + SDK `AgentExecutor` 胶水）、`server`（独立端口 + Peer 鉴权 + mTLS fail-closed）、`runtime`（启停/状态）。
+- **schema**：`SCHEMA_VERSION='004-a2a'`；新增 `a2a_peers` / `a2a_peer_certs` / `a2a_connections` / `a2a_tasks`（含 `run_id`）；`runs` 增加 `remote_agent`（远端 agent 名，本地只放 `peer:<id>` 占位 agent 行满足外键）。表数 7 → 11。
+- **工具 / HTTP**：`agent_start` 增 `executor`（`'local'` / `'peer:<id>'`）；`agent_list` 带 `peers`；`agent_status` 带 `executor / remoteState / remoteAgent`；远端 run 的 `git_diff` / `verify_run` 明确拒绝（改动在对端）。HTTP 新增 `/api/v1/a2a/{status,listener/start,listener/stop,peers,connections}`；`startHub` 读 `config.toml` 的 `a2a` 段装配监听面，启动失败只记状态、不拖垮本地控制台。
+- **配置**：`a2a` 增 `inboundRepoRoot` / `inboundAgent` / `inboundPermissionMode`。
+- **修复既有 bug**：`createRun` 之前忽略调用方预生成的 `runId`，导致工具卡与 `runs.id` 不一致；`CreateRunInput.id` 现在生效。
+
+**与计划的偏差**：
+
+1. `a2a/` 额外拆出 `connections.ts`、`transport.ts`、`runtime.ts`、`task-store.ts`、`fingerprint.ts`；`mapping.ts` 并入 `state.ts`。**没有**恢复 snapshot 工作区、远程探测（probe）与入站设置表——入站目录/agent 走 `config.toml`。
+2. 远端执行器位于 `runs/executor-peer.ts`，但只依赖注入的 `PeerTransport`，不 import `a2a/client`（否则 `runs → a2a` 与 `a2a → runs` 成环）。`runs` 只额外引用无依赖的 `a2a/state.ts`；架构规则 R15 明确放行它、禁止其它 a2a 模块（新增 R14/R16）。
+3. 入站任务不再建 Goal/Task 状态机：`a2a_tasks` 只做 SDK 投影，本地真相是一条普通 `run`（挂自动创建的会话上）；「人不在 → input-required」按「本地 run 因 `provider_auth` / `sandbox_denied` 无法继续」上报，并在该会话落一条 `notice`（UI 的 blocked 徽标仍只统计 job）。
+4. `a2a_peers` 的证书指纹改由 `a2a_peer_certs` 承载（一个 peer 可多张），不再用单列 + 部分唯一索引。
+5. 出站连接令牌加密复用 `shared/secret-box.ts`（`~/.hubagent/a2a-secret.key`），与旧版同口径。
+
+**验收（自动化）**：`pnpm typecheck / lint（0 error）/ arch / test:unit（374 passed）` 全绿。新增单测：`a2a-state`、`a2a-peers`、`a2a-connections`、`a2a-task-recovery`、`a2a-http`、`runs-executor-peer`（成功 / 离线不落 run / input-required / 取消）、`runs-executor-router`。
+
+**待手工联调**（DoD §Step 6）：两台机器互加 peer / connection 后跑「同一 job 两个 run 分属不同机器」；对端离线返回 `agent_offline`；对端要人时本机看到通知；真实 mTLS 证书链。
 
 ---
 

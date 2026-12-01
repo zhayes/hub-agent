@@ -7,11 +7,13 @@
  * 并发：进程内 `inFlight` + DB `tick_owner` claim 双层保护——
  * 前者防同进程重入，后者防双 daemon 同时领同一个 job。
  */
-import { RunExecutor } from '../agent/executor'
+
 import { createBrainFromEnv } from '../brain/create-brain'
 import type { OrchestratorBrain } from '../brain/types'
 import { runTurn } from '../chat/turn'
 import type { ChatMessage } from '../chat/types'
+import type { RunExecutor } from '../runs/executor'
+import { LocalRunExecutor } from '../runs/executor-local'
 import { countRunsByJob, listRunsByJob } from '../runs/store'
 import type { SandboxProvider } from '../sandbox/types'
 import { newId } from '../shared/id'
@@ -63,6 +65,8 @@ export interface JobsRunnerOptions {
   now?: () => number
   /** 这条会话是不是正在跑交互回合（同一会话不能两个 Pi 回合）。 */
   isThreadBusy?: (threadId: string) => boolean
+  /** 可用的远端连接（agent_list 展示）。 */
+  peers?: () => Array<{ id: string; displayName: string; enabled: boolean }>
 }
 
 export class JobsRunner {
@@ -82,7 +86,7 @@ export class JobsRunner {
     this.db = options.db
     const executor =
       options.executor ??
-      new RunExecutor({
+      new LocalRunExecutor({
         db: options.db,
         provider: options.provider,
         clientVersion: options.clientVersion,
@@ -94,6 +98,7 @@ export class JobsRunner {
       brain: options.brain ?? createBrainFromEnv(),
       clientVersion: options.clientVersion,
       home: options.home ?? hubDir(),
+      ...(options.peers === undefined ? {} : { peers: options.peers }),
     }
     this.notifier = options.notifier
     this.intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS

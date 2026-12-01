@@ -10,7 +10,7 @@
  * 本地开发阶段不迁移历史数据：建库即建全表（`CREATE TABLE IF NOT EXISTS`）。
  */
 
-export const SCHEMA_VERSION = '003-plan'
+export const SCHEMA_VERSION = '004-a2a'
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS agents (
@@ -92,6 +92,8 @@ CREATE TABLE IF NOT EXISTS runs (
   remote_task_id    TEXT,
   remote_context_id TEXT,
   remote_state      TEXT,
+  -- 远端真正执行的 agent 名；本地 agents 表只有 peer:<id> 占位行（满足外键）。
+  remote_agent      TEXT,
   event_cursor      TEXT,
   idempotency_key   TEXT NOT NULL UNIQUE,
   cwd               TEXT NOT NULL,
@@ -156,6 +158,57 @@ CREATE TABLE IF NOT EXISTS workspace_leases (
 CREATE INDEX IF NOT EXISTS idx_agents_status            ON agents(status);
 CREATE INDEX IF NOT EXISTS idx_jobs_status_created      ON jobs(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_threads_updated          ON chat_threads(updated_at DESC);
+
+-- 入站 Peer 身份：只存 token 的 sha256；证书指纹单独一张表（一个 peer 可多张）。
+CREATE TABLE IF NOT EXISTS a2a_peers (
+  id           TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  token_hash   TEXT NOT NULL UNIQUE,
+  status       TEXT NOT NULL DEFAULT 'trusted',
+  created_at   TEXT NOT NULL,
+  revoked_at   TEXT,
+  last_seen_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS a2a_peer_certs (
+  fingerprint TEXT PRIMARY KEY,
+  peer_id     TEXT NOT NULL REFERENCES a2a_peers(id),
+  created_at  TEXT NOT NULL
+);
+
+-- 出站目标（本机委托给谁）：token 只存密文（AES-256-GCM，AAD=行 id）。
+CREATE TABLE IF NOT EXISTS a2a_connections (
+  id               TEXT PRIMARY KEY,
+  display_name     TEXT NOT NULL,
+  url              TEXT NOT NULL,
+  token_cipher     TEXT,
+  trust_mode       TEXT NOT NULL DEFAULT 'system',
+  trust_pem        TEXT,
+  cert_fingerprint TEXT,
+  enabled          INTEGER NOT NULL DEFAULT 1,
+  card_json        TEXT,
+  created_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL,
+  last_checked_at  TEXT,
+  last_ok_at       TEXT,
+  last_error       TEXT
+);
+
+-- A2A Task 投影（SDK TaskStore 的后端，对外视图）。
+-- run_id 指向本机为它创建的 run（入站任务）；出站任务用 runs.remote_task_id 反查。
+CREATE TABLE IF NOT EXISTS a2a_tasks (
+  id         TEXT PRIMARY KEY,
+  context_id TEXT,
+  state      TEXT NOT NULL,
+  task_json  TEXT NOT NULL,
+  owner      TEXT,
+  direction  TEXT NOT NULL DEFAULT 'inbound',
+  peer_id    TEXT,
+  run_id     TEXT REFERENCES runs(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_messages_thread_seq      ON chat_messages(thread_id, seq);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_messages_thread_seq ON chat_messages(thread_id, seq);
 CREATE INDEX IF NOT EXISTS idx_runs_job_step            ON runs(job_id, step_seq);
@@ -164,6 +217,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_runs_thread_step    ON runs(thread_id, step
 CREATE INDEX IF NOT EXISTS idx_leases_status            ON workspace_leases(status, acquired_at);
 CREATE INDEX IF NOT EXISTS idx_leases_project_status    ON workspace_leases(project_id, status);
 CREATE INDEX IF NOT EXISTS idx_leases_expires           ON workspace_leases(status, expires_at);
+CREATE INDEX IF NOT EXISTS idx_a2a_peers_status          ON a2a_peers(status, last_seen_at);
+CREATE INDEX IF NOT EXISTS idx_a2a_peer_certs_peer       ON a2a_peer_certs(peer_id);
+CREATE INDEX IF NOT EXISTS idx_a2a_connections_enabled   ON a2a_connections(enabled, updated_at);
+CREATE INDEX IF NOT EXISTS idx_a2a_tasks_owner           ON a2a_tasks(owner, updated_at);
+CREATE INDEX IF NOT EXISTS idx_a2a_tasks_context         ON a2a_tasks(context_id);
+CREATE INDEX IF NOT EXISTS idx_a2a_tasks_run             ON a2a_tasks(run_id);
 
 -- 同一 worktree 同时只允许 1 个写租约（承重墙：防两个 agent 共写一个目录）。
 CREATE UNIQUE INDEX IF NOT EXISTS uq_leases_active_write
@@ -179,4 +238,8 @@ export const TABLES = [
   'runs',
   'chat_messages',
   'workspace_leases',
+  'a2a_peers',
+  'a2a_peer_certs',
+  'a2a_connections',
+  'a2a_tasks',
 ] as const

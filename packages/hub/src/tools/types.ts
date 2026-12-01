@@ -8,9 +8,9 @@
  */
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 import type { TSchema } from 'typebox'
-import type { RunExecutor } from '../agent/executor'
 import type { JobRecord } from '../jobs/types'
 import type { PermissionMode } from '../policy/permission-mode'
+import type { RunExecutor } from '../runs/executor'
 import type { RunError } from '../runs/types'
 import type { SandboxProvider } from '../sandbox/types'
 import type { Db } from '../storage/db'
@@ -64,6 +64,8 @@ export interface ToolContext {
   batch?: boolean
   /** 回合里新建 job（`run_in_background`）时通知订阅者（SSE）。 */
   onJobCreated?: (job: JobRecord) => void
+  /** 可用的远端连接（`agent_start(executor:'peer:<id>')`）；缺省不暴露。 */
+  peers?: () => Array<{ id: string; displayName: string; enabled: boolean }>
 }
 
 export type ModernTool = ToolDefinition<TSchema, unknown>

@@ -36,6 +36,13 @@ export function createVerifyRunTool(ctx: ToolContext): ModernTool {
           retryable: false,
         })
       }
+      if (run.executorKind === 'peer') {
+        return toolError({
+          code: 'invalid_params',
+          message: '远端 run 的验收要在对端或拿回交付物后做；本地没有它的 worktree',
+          retryable: false,
+        })
+      }
       const checks = raw.checks as VerificationCheck[]
       const host = new AgentHost({ provider: ctx.provider })
       try {
@@ -43,7 +50,7 @@ export function createVerifyRunTool(ctx: ToolContext): ModernTool {
           (): GitEvidence => ({}),
         )
         const outcome = await runVerification({
-          executionId: run.id,
+          runId: run.id,
           worktree: run.cwd,
           checks,
           changedFiles: evidence.changedFiles ?? [],

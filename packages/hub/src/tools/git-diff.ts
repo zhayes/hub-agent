@@ -23,6 +23,13 @@ export function createGitDiffTool(ctx: ToolContext): ModernTool {
           retryable: false,
         })
       }
+      if (run.executorKind === 'peer') {
+        return toolError({
+          code: 'invalid_params',
+          message: '远端 run 的改动在对端，本地没有 worktree 可查；用 agent_wait 拿交付物',
+          retryable: false,
+        })
+      }
       const host = new AgentHost({ provider: ctx.provider })
       try {
         const evidence = await collectGitEvidence(host, run.cwd, run.baseRef)

@@ -260,6 +260,34 @@ export function recordAgentProbe(
   })
 }
 
+/**
+ * 远端 peer 的占位 agent 行：只为满足 `runs.agent_id` 外键，不参与本地派活。
+ *
+ * 名字固定 `peer:<connectionId>`，`status='remote'` 会被本地 Agent 列表过滤掉；
+ * 真正的远端 agent 名存在 `runs.remote_agent`，不用它冒充本地 agent。
+ */
+export function ensurePeerAgent(db: Db, peerId: string): AgentRecord {
+  const name = `peer:${peerId}`.slice(0, 120)
+  const existing = db.prepare('SELECT * FROM agents WHERE name = ?').get(name) as
+    | AgentRow
+    | undefined
+  if (existing !== undefined) return toRecord(existing)
+
+  db.prepare(
+    `INSERT INTO agents (
+       id, name, command, status, network_mode, allowed_domains, allowed_write,
+       capabilities, created_at, last_seen_at
+     ) VALUES (@id, @name, '', 'remote', 'agent-managed', '[]', '[]', NULL, @now, NULL)
+     ON CONFLICT(name) DO NOTHING`,
+  ).run({ id: newId(), name, now: new Date().toISOString() })
+
+  const row = db.prepare('SELECT * FROM agents WHERE name = ?').get(name) as AgentRow | undefined
+  if (row === undefined) {
+    throw new HubError('DB_UNAVAILABLE', `远端 peer 占位 agent 写入后读不到：${name}`)
+  }
+  return toRecord(row)
+}
+
 export function findAgentByName(db: Db, name: string): AgentRecord | undefined {
   const row = db.prepare('SELECT * FROM agents WHERE name = ?').get(name) as AgentRow | undefined
   return row === undefined ? undefined : toRecord(row)

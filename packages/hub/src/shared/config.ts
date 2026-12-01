@@ -43,6 +43,14 @@ export const ConfigSchema = z.object({
       remoteTaskTimeoutMs: z.number().int().positive().default(7_200_000),
       /** 入站并发上限；超限直接 A2A_BUSY，不排队。 */
       maxInboundConcurrency: z.number().int().min(1).default(2),
+      /** 入站任务的工作目录（接收方仓库根）；缺省用 daemon 启动目录。 */
+      inboundRepoRoot: z.string().min(1).optional(),
+      /** 入站任务用哪个本地 agent；缺省取第一个可用 agent。 */
+      inboundAgent: z.string().min(1).optional(),
+      /** 入站 run 的权限档。 */
+      inboundPermissionMode: z
+        .enum(['read-only', 'workspace-write', 'full'])
+        .default('workspace-write'),
       /** 0 = 由系统分配（测试/临时环境用）。 */
       port: z.number().int().min(0).max(65535).optional(),
       host: z.string().min(1).optional(),

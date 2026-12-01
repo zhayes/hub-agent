@@ -13,7 +13,7 @@ import type { VerificationCheck, VerificationCheckResult, VerificationRun } from
  */
 
 export interface VerificationContext {
-  executionId: string
+  runId: string
   worktree: string
   checks: readonly VerificationCheck[]
   /** 执行结束采集到的 changedFiles；用于 diffScope / noUnexpectedChange */
@@ -218,7 +218,7 @@ export async function runVerification(context: VerificationContext): Promise<Ver
 
   const run: VerificationRun = {
     id: String(newId()),
-    runId: String(context.executionId),
+    runId: String(context.runId),
     checks: results,
     verdict,
     decidedBy: 'runtime',

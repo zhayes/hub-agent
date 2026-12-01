@@ -138,31 +138,17 @@ export function probeQueues(path: string): DbProbe {
     const scalar = (sql: string): number =>
       (db?.prepare(sql).get() as { n: number } | undefined)?.n ?? 0
 
-    const failedDispatch = scalar(
-      "SELECT COUNT(*) AS n FROM dispatch_queue WHERE status = 'failed'",
+    const runningRuns = scalar(
+      "SELECT COUNT(*) AS n FROM runs WHERE status IN ('starting', 'running')",
     )
-    const claimedDispatch = scalar(
-      "SELECT COUNT(*) AS n FROM dispatch_queue WHERE status = 'claimed'",
-    )
-    const pendingDispatch = scalar(
-      "SELECT COUNT(*) AS n FROM dispatch_queue WHERE status = 'pending'",
-    )
-    const pendingDecision = scalar(
-      "SELECT COUNT(*) AS n FROM decision_queue WHERE status = 'pending'",
-    )
-    const failedDecision = scalar(
-      "SELECT COUNT(*) AS n FROM decision_queue WHERE status = 'failed'",
-    )
+    const queuedJobs = scalar("SELECT COUNT(*) AS n FROM jobs WHERE status = 'queued'")
+    const blockedJobs = scalar("SELECT COUNT(*) AS n FROM jobs WHERE status = 'blocked'")
 
-    const parts = [
-      `派发 pending ${pendingDispatch} / claimed ${claimedDispatch} / failed ${failedDispatch}`,
-      `决策点 pending ${pendingDecision} / failed ${failedDecision}`,
-    ]
-    const ok = failedDispatch === 0 && failedDecision === 0
-    return {
-      ok,
-      detail: ok ? parts.join('；') : `${parts.join('；')}（有失败项，用 ha task/logs 查原因）`,
-    }
+    const detail = [
+      `在跑 runs ${runningRuns}`,
+      `jobs queued ${queuedJobs} / blocked ${blockedJobs}`,
+    ].join('；')
+    return { ok: true, detail }
   } catch (error) {
     /* 迁移未应用时表可能不存在：这是信息，不是阻塞项。 */
     const message = error instanceof Error ? error.message : String(error)

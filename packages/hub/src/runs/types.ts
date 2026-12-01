@@ -46,6 +46,8 @@ export interface RunRecord {
   readonly remoteTaskId?: string
   readonly remoteContextId?: string
   readonly remoteState?: string
+  /** 远端真正的 agent 名（本地库只有 `peer:<id>` 占位行）。 */
+  readonly remoteAgent?: string
   readonly eventCursor?: string
   readonly idempotencyKey: string
   readonly cwd: string

@@ -75,6 +75,30 @@ module.exports = {
       from: { path: '^packages/hub/src/chat/' },
       to: { path: '^packages/hub/src/interfaces/' },
     },
+    {
+      name: 'R14-a2a-no-upper',
+      comment: 'a2a 是 wire 适配层：不得 import tools / chat / jobs / interfaces / brain',
+      severity: 'error',
+      from: { path: '^packages/hub/src/a2a/' },
+      to: { path: '^packages/hub/src/(tools|chat|jobs|interfaces|brain)/' },
+    },
+    {
+      name: 'R15-runs-no-a2a-transport',
+      comment:
+        'runs 只能引 a2a/state 这个无依赖纯映射；不得直接依赖出站客户端/入站监听（防止层间循环）',
+      severity: 'error',
+      from: { path: '^packages/hub/src/runs/' },
+      to: {
+        path: '^packages/hub/src/a2a/(client|server|transport|ingest|peers|connections|task-store|mtls|card|runtime|fingerprint)\\.ts$',
+      },
+    },
+    {
+      name: 'R16-tools-no-a2a',
+      comment: 'tools 只通过 runs 的执行器接口工作，不直接引 a2a（跨机细节留在 a2a）',
+      severity: 'error',
+      from: { path: '^packages/hub/src/tools/' },
+      to: { path: '^packages/hub/src/a2a/' },
+    },
   ],
   options: {
     doNotFollow: { path: 'node_modules' },

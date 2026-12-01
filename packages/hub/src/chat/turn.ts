@@ -6,11 +6,12 @@
  *   - 交互：ask_user 阻塞等用户回答；
  *   - 批处理：ask_user 不阻塞，标记 needsHuman，由 job 置 blocked。
  */
-import type { RunExecutor } from '../agent/executor'
+
 import { listAgents } from '../agent/registry'
 import { buildSystemPrompt, buildUserPrompt } from '../brain/pi/prompt'
 import type { BrainDelta, OrchestratorBrain } from '../brain/types'
 import type { JobRecord } from '../jobs/types'
+import type { RunExecutor } from '../runs/executor'
 import type { SandboxProvider } from '../sandbox/types'
 import type { Db } from '../storage/db'
 import {
@@ -36,6 +37,8 @@ export interface TurnDeps {
   home: string
   /** 回合里新建 job（`run_in_background`）时通知订阅者。 */
   onJobCreated?: (job: JobRecord) => void
+  /** 可用的远端连接（agent_list 展示）。 */
+  peers?: () => Array<{ id: string; displayName: string; enabled: boolean }>
 }
 
 export interface TurnInput {
@@ -207,6 +210,7 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
     ...(input.budget === undefined ? {} : { budget: input.budget }),
     ...(input.batch === true ? { batch: true } : {}),
     ...(deps.onJobCreated === undefined ? {} : { onJobCreated: deps.onJobCreated }),
+    ...(deps.peers === undefined ? {} : { peers: deps.peers }),
   }
   const { tools } = createTools(ctx)
 

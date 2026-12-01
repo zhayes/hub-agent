@@ -47,6 +47,7 @@ import type { Db } from '../../storage/db'
 import { listAgentActivity } from '../../storage/queries/run-activity'
 import { parseModelOptions } from '../../tools/model-options'
 import { ensureProject } from '../../workspace/project'
+import { type A2aHttpDeps, mountA2aRoutes } from './a2a'
 
 export interface HttpAppOptions {
   db: Db
@@ -71,6 +72,8 @@ export interface HttpAppOptions {
    * 注意：它**不接受路径参数**，只能返回用户在系统框里选的目录。
    */
   pickDirectory?: (options?: { prompt?: string }) => Promise<PickDirectoryOutcome>
+  /** A2A 跨机连接（未注入时不挂 /api/v1/a2a/*）。 */
+  a2a?: A2aHttpDeps
 }
 
 export function createHttpApp(options: HttpAppOptions): Hono {
@@ -86,6 +89,8 @@ export function createHttpApp(options: HttpAppOptions): Hono {
     }
     await next()
   })
+
+  if (options.a2a !== undefined) mountA2aRoutes(app, options.a2a)
 
   app.get('/api/v1/health', (context) =>
     context.json({ ok: true, version: options.version ?? '0.0.0' }),
