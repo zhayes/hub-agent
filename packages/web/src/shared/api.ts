@@ -1,11 +1,3 @@
-export interface TaskRow {
-  id: string
-  goalId: string
-  title: string
-  status: string
-  createdAt: string
-}
-
 export interface AgentRow {
   id: string
   name: string
@@ -148,13 +140,6 @@ export interface TaskView {
   approvals: ApprovalRow[]
 }
 
-export interface Decision {
-  id: string
-  type: string
-  rationale: string
-  decidedAt: string
-}
-
 export function getToken(): string {
   const injected = (window as Window & { __HUBAGENT_TOKEN__?: string }).__HUBAGENT_TOKEN__
   return injected ?? localStorage.getItem('hubagent_token') ?? ''
@@ -201,14 +186,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  tasks: () => request<{ tasks: TaskRow[] }>('/api/v1/tasks'),
   task: (id: string) => request<TaskView & { ok: boolean }>(`/api/v1/tasks/${id}`),
-  taskFile: (taskId: string, path: string) =>
-    request<{
-      ok: true
-      file: { path: string; content: string; truncated: boolean; source: 'worktree' | 'project' }
-    }>(`/api/v1/tasks/${taskId}/file?path=${encodeURIComponent(path)}`),
-  decisions: (id: string) => request<{ decisions: Decision[] }>(`/api/v1/tasks/${id}/decisions`),
   agents: () => request<{ agents: AgentRow[] }>('/api/v1/agents'),
   presence: () => request<AgentPresenceResponse>('/api/v1/agents/presence'),
   scanAgents: () =>
@@ -238,12 +216,6 @@ export const api = {
   approvals: () => request<{ approvals: ApprovalRow[] }>('/api/v1/approvals'),
   approve: (id: string) => request(`/api/v1/approvals/${id}/approve`, { method: 'POST' }),
   reject: (id: string) => request(`/api/v1/approvals/${id}/reject`, { method: 'POST' }),
-  /** 交付（PRD §6.12.4）：用户显式选一次交付方式。 */
-  deliverTask: (id: string, mode: DeliveryMode) =>
-    request<{ ok: true; delivery: DeliveryResult }>(`/api/v1/tasks/${id}/deliver`, {
-      method: 'POST',
-      body: JSON.stringify({ mode }),
-    }),
 }
 
 export interface ModelConfigView {
@@ -336,19 +308,6 @@ export interface ChatRunSettings {
 
 export const DEFAULT_RUN_SETTINGS: ChatRunSettings = {
   agents: [],
-}
-
-/** 交付方式（PRD §6.12.4）。同一次运行可以选一次。 */
-export type DeliveryMode = 'branch-only' | 'patch-export'
-
-export interface DeliveryResult {
-  mode: DeliveryMode
-  branch?: string
-  commitSha?: string
-  patchRef?: string
-  files: number
-  added: number
-  removed: number
 }
 
 /** 会话权限档；语义与后端 `PERMISSION_MODES` 一致。 */

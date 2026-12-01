@@ -561,10 +561,9 @@ runtime/verify/runner.ts → verify/runner.ts
 
 **HTTP / CLI**
 
-- `POST /api/v1/jobs`（自然语言 + 项目 + 预算）
+- `POST /api/v1/jobs`（自然语言 + 项目/会话 + 预算）
 - `GET /api/v1/jobs`、`GET /api/v1/jobs/:id`
 - `POST /api/v1/jobs/:id/{pause,resume,cancel,budget}`
-- `POST /api/v1/chat/threads/:id/handoff` → 建 job
 - CLI：`ha job {new,list,show,pause,resume,cancel,budget}`
 
 **验收**
@@ -588,7 +587,7 @@ runtime/verify/runner.ts → verify/runner.ts
 - **回合复用**：抽出 `chat/turn.ts`（`runTurn`），交互 `chat/run.ts` 与 `jobs/tick.ts` 共用同一套工具/消息写入；批处理模式 `ask_user` 不阻塞，直接置 `needsHuman → blocked`。
 - **预算闸门在工具层**：`agent_start` 检查 `ToolContext.budget`（`maxRuns` / 墙钟），超额返回 `budget_exhausted`，不把预算写进提示词。
 - **完成判定**：一轮结束若「没有新派活 + 没有在跑 run」→ 过闸门（`completionGate`）后 `done`；`0 run` 且 Pi 直接给出结论也视为完成。否则留待下一 tick（Pi 靠 `runs` 摘要重建上下文）。
-- **HTTP**：`POST/GET /api/v1/jobs`、`GET /api/v1/jobs/:id`、`GET /api/v1/jobs/stream`（SSE）、`POST /api/v1/jobs/:id/{pause,resume,cancel,budget}`、`POST /api/v1/chat/threads/:id/handoff`。
+- **HTTP**：`POST/GET /api/v1/jobs`、`GET /api/v1/jobs/:id`、`GET /api/v1/jobs/stream`（SSE）、`POST /api/v1/jobs/:id/{pause,resume,cancel,budget}`。
 - **CLI**：`ha job new/list/show/pause/resume/cancel/budget`。
 - **schema**：`SCHEMA_VERSION=002-jobs`；`runs` 增加 `changed_files` / `verify_verdict` / `verify_json`（仍为 7 张表）。`migrate` 增加幂等补列，旧 dev 库不会被 `IF NOT EXISTS` 卡住。
 - **启动**：`startHub` 先 `recoverJobs`，再装配共享 `RunExecutor` + `brain` + `ChatService` + `JobsRunner`（`jobsIntervalMs=0` 可关）。
@@ -630,11 +629,11 @@ runtime/verify/runner.ts → verify/runner.ts
 
 #### Step 5 进展（已落地，后端配套）
 
-- **对话页重写** `features/chat/ChatView.tsx`：渲染新消息模型 `text / thought / tool / notice / error / ask_user`；工具卡带 `status`（running/ok/error）与可展开的 command/output；失败行带「重试」（= `resume`）；头部有「转后台」（= `handoff`）。删除了任务 lane 体系（`run-model.ts`）、`RunDock.tsx`、`shared/attention.ts` 与其测试。
-- **任务（Jobs）页**：`features/jobs/JobsView.tsx` + `routes/JobsRoute.tsx`（`/jobs`）：新建（prompt + 目录 + maxRuns）、暂停/继续/取消/加预算、展开看每个 job 的 runs。后端新增 `GET /api/v1/jobs/:id/runs`。
-- **store** `app/store.tsx`：去掉 tasks/approvals/decisions/events 与 `/events/stream`，改为 `jobs` + `/api/v1/jobs/stream`（snapshot + job.update）；`jobBadge` 计 blocked，写 `document.title` 前缀；blocked 首次出现时发 Web Notification（需授权，拒绝则降级为 badge）。
+- **对话页重写** `features/chat/ChatView.tsx`：渲染新消息模型 `text / thought / tool / notice / error / ask_user`；工具卡带 `status`（running/ok/error）与可展开的 command/output；失败行带「重试」（= `resume`）。删除了任务 lane 体系（`run-model.ts`）、`RunDock.tsx`、`shared/attention.ts` 与其测试。
+- **任务条（取代 Jobs 页）**：会话里有 job 时，输入框上方固定一条可折叠清单（绿勾 / 转圈 / 灰点 / 用时）；转后台只由 Pi 决定（`run_in_background`），不再有手动按钮，也没有 `/jobs` 页面。后端新增 `GET /api/v1/jobs/:id/runs`（带 `agentName`）。
+- **store** `app/store.tsx`：去掉 tasks/approvals/decisions/events 与 `/events/stream`，改为 `jobs` + `/api/v1/jobs/stream`（snapshot + job）；`jobBadge` 计 blocked，写 `document.title` 前缀；blocked 首次出现时发 Web Notification（需授权，拒绝则降级为 badge）。侧栏会话行按 job 状态显示转圈/需要你。
 - **导航**：`AppLayout` 标题/命令面板、`Sidebar` 导航改为 会话 / 任务(Jobs) / Agent / 设置；侧栏 Jobs 行带 blocked 计数。
-- **API**：`ChatMessage` 改为新 kind + `status/runId/seq/turnSeq/finalizedAt`；新增 `jobsApi` / `runsApi`；`chatApi.answer` 改走 `/answers`，新增 `chatApi.handoff`。
+- **API**：`ChatMessage` 改为新 kind + `status/runId/seq/turnSeq/finalizedAt`；新增 `jobsApi` / `runsApi`；`chatApi.answer` 改走 `/answers`。
 - **i18n**：新增 jobs/chat 文案（en + zh）；zh 文案遵守自带字体子集（`cjk-chars.txt`），未重新生成字体。
 
 **与计划的偏差**：

@@ -40,16 +40,12 @@ describe('HTTP API', () => {
     expect(response.status).toBe(404)
   })
 
-  it('过渡兼容：/tasks 与 /approvals 返回空集合', async () => {
+  it('已删除的过渡端点不再返回空集合', async () => {
     const app = createHttpApp({ db: seed(), token: 't' })
-    const tasks = await app.request('/api/v1/tasks', { headers: { authorization: 'Bearer t' } })
-    expect(tasks.status).toBe(200)
-    expect(((await tasks.json()) as { tasks: unknown[] }).tasks).toEqual([])
-    const approvals = await app.request('/api/v1/approvals', {
-      headers: { authorization: 'Bearer t' },
-    })
-    expect(approvals.status).toBe(200)
-    expect(((await approvals.json()) as { approvals: unknown[] }).approvals).toEqual([])
+    for (const path of ['/api/v1/tasks', '/api/v1/approvals']) {
+      const response = await app.request(path, { headers: { authorization: 'Bearer t' } })
+      expect(response.status).toBe(404)
+    }
   })
 
   it('agent models：未知 agent 404', async () => {

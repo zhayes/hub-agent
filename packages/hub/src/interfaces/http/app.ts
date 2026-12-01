@@ -531,20 +531,10 @@ export function createHttpApp(options: HttpAppOptions): Hono {
   })
 
   /*
-   * 过渡兼容（Step 5 移除）：旧控制台仍会拉这两个列表渲染侧栏 badge。
-   * runs-first 下没有任务/审批实体，这里返回空集合，避免旧页面报错。
+   * 旧的证据入口：3D 办公室抽屉还在用它取一次 task 快照。
+   * runs-first 下没有 task 实体，永久 404；等办公室去留定了再一并删。
    */
-  app.get('/api/v1/tasks', (context) => context.json({ ok: true, tasks: [] }))
-  app.get('/api/v1/approvals', (context) => context.json({ ok: true, approvals: [] }))
   app.get('/api/v1/tasks/:id', (context) =>
-    context.json({ code: 'NOT_FOUND', message: 'task not found' }, 404),
-  )
-  app.get('/api/v1/clarifications/:id', (context) =>
-    context.json({ code: 'NOT_FOUND', message: 'clarification not found' }, 404),
-  )
-
-  /* 交付方式仍按旧契约暴露给设置页（未接线时仅做校验）。 */
-  app.post('/api/v1/tasks/:id/deliver', (context) =>
     context.json({ code: 'NOT_FOUND', message: 'task not found' }, 404),
   )
 
@@ -721,39 +711,6 @@ export function createHttpApp(options: HttpAppOptions): Hono {
         : updated
     if (resumed !== undefined) options.jobNotifier?.emit(resumed)
     return context.json({ ok: true, job: resumed })
-  })
-
-  app.post('/api/v1/chat/threads/:id/handoff', async (context) => {
-    if (options.chat === undefined) return context.json({ code: 'NOT_IMPLEMENTED' }, 501)
-    const body = await context.req
-      .json<{ prompt?: string; budget?: unknown; requireVerify?: boolean }>()
-      .catch((): { prompt?: string; budget?: unknown; requireVerify?: boolean } => ({}))
-    const thread = options.chat.getThread(context.req.param('id'))?.thread
-    if (thread === undefined) {
-      return context.json({ code: 'NOT_FOUND', message: 'thread not found' }, 404)
-    }
-    if (thread.worktree === undefined) {
-      return context.json({ code: 'INVALID_INPUT', message: 'thread 没有工作区' }, 400)
-    }
-    const messages = options.chat.getThread(thread.id)?.messages ?? []
-    const lastUser = [...messages].reverse().find((message) => message.role === 'user')
-    const prompt =
-      typeof body.prompt === 'string' && body.prompt.trim() !== ''
-        ? body.prompt.trim()
-        : lastUser?.content
-    if (prompt === undefined || prompt === '') {
-      return context.json({ code: 'INVALID_INPUT', message: '没有可用的 prompt' }, 400)
-    }
-    const project = ensureProject(db, thread.worktree)
-    const job = createJob(db, {
-      prompt,
-      projectId: project.id,
-      threadId: thread.id,
-      ...(body.budget === undefined ? {} : { budget: normalizeBudgetInput(body.budget) }),
-      ...(body.requireVerify === undefined ? {} : { requireVerify: body.requireVerify }),
-    })
-    options.jobNotifier?.emit(job)
-    return context.json({ ok: true, job }, 201)
   })
 
   if (options.webDist !== undefined) {
