@@ -1,6 +1,6 @@
 import type { AcpExecutionEvent } from '../agent/acp/event'
-import type { ChatProgressStage } from '../../domain/chat'
-import { asChatMessageId, type ChatThreadId } from '../../domain/ids'
+import type { ChatProgressStage } from './types'
+import type { ChatMessageId, ChatThreadId } from './types'
 import type { Db } from '../storage/db'
 import { appendChatMessage, updateChatMessage } from '../storage/queries/chat'
 

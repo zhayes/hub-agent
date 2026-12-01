@@ -5,8 +5,7 @@ import type {
   VerificationCheck,
   VerificationCheckResult,
   VerificationRun,
-} from '../../domain/entities'
-import { asExecutionId, asTimestamp, asVerificationRunId } from '../../domain/ids'
+} from './types'
 import type { SandboxNetworkMode } from '../sandbox/types'
 import { newId } from '../shared/id'
 
@@ -222,12 +221,12 @@ export async function runVerification(context: VerificationContext): Promise<Ver
   const verdict = failed ? 'fail' : manual ? 'manual_required' : 'pass'
 
   const run: VerificationRun = {
-    id: asVerificationRunId(newId()),
-    executionId: asExecutionId(context.executionId),
+    id: String(newId()),
+    runId: String(context.executionId),
     checks: results,
     verdict,
     decidedBy: 'runtime',
-    createdAt: asTimestamp(new Date().toISOString()),
+    createdAt: String(new Date().toISOString()),
   }
 
   return {

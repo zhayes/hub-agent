@@ -1,4 +1,4 @@
-import type { ChatRunSettings } from '../../domain/chat'
+import type { ChatRunSettings } from './types'
 import type { AgentRecord } from '../agent/registry'
 
 /**

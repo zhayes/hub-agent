@@ -4,7 +4,7 @@ import type {
   RequestPermissionResponse,
   ToolCallUpdate,
 } from '@agentclientprotocol/sdk'
-import { PERMISSION_MODES, type PermissionMode } from '../domain/status'
+import { PERMISSION_MODES, type PermissionMode } from './permission-mode'
 
 /**
  * ACP 工具调用授权策略（PRD §6.4.5 / 会话三档权限）。

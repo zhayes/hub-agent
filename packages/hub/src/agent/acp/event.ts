@@ -3,6 +3,7 @@ import type {
   Implementation,
   PermissionOption,
   PlanEntry,
+  SessionConfigOption,
   RequestPermissionRequest,
   SessionUpdate,
   ToolCallUpdate,
@@ -26,6 +27,10 @@ export type AcpExecutionEvent =
       agentCapabilities?: AgentCapabilities
     }
   | { kind: 'session.created'; sessionId: string }
+  | {
+      kind: 'config.updated'
+      configOptions: SessionConfigOption[]
+    }
   | {
       kind: 'message.delta'
       role: 'agent' | 'thought' | 'user'

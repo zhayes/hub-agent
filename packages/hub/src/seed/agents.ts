@@ -14,6 +14,8 @@ export interface SeedAgent {
   readonly name: string
   readonly catalogId: string
   readonly command: string
+  /** Agent 自己的状态目录必须可写，否则 ACP 启动即退出。 */
+  readonly allowedWrite: readonly string[]
 }
 
 const DSH_BIN =
@@ -28,6 +30,7 @@ export const SEED_AGENTS: readonly SeedAgent[] = [
     name: 'workbuddy',
     catalogId: 'workbuddy',
     command: `ELECTRON_RUN_AS_NODE=1 "${WORKBUDDY_APP}" "${WORKBUDDY_CLI}" --acp`,
+    allowedWrite: ['/Users/chad/.codebuddy'],
   },
   {
     name: 'dsh',
@@ -35,8 +38,9 @@ export const SEED_AGENTS: readonly SeedAgent[] = [
     command:
       'DSH_PERMISSION_MODE=danger-full-access ELECTRON_RUN_AS_NODE=1 ' +
       `"${DSH_APP}" "${DSH_BIN}" --profile acp`,
+    allowedWrite: ['/Users/chad/.dsh'],
   },
-  { name: 'hermes', catalogId: 'hermes', command: 'hermes-acp' },
+  { name: 'hermes', catalogId: 'hermes', command: 'hermes-acp', allowedWrite: ['/Users/chad/.hermes'] },
 ]
 
 /**
@@ -47,16 +51,25 @@ export function seedAgents(
   db: Db,
   now: string = new Date().toISOString(),
 ): { inserted: number; total: number } {
+  // 种子对这三条是权威的：重复执行会把命令与可写目录纠正回来，
+  // 用户在控制台改过的其它字段（状态/模型默认）不受影响。
   const insert = db.prepare(
-    'INSERT INTO agents (id, name, command, status, network_mode, created_at) ' +
-      "VALUES (?, ?, ?, 'discovered', 'agent-managed', ?) " +
-      'ON CONFLICT(name) DO NOTHING',
+    'INSERT INTO agents (id, name, command, status, network_mode, allowed_domains, allowed_write, created_at) ' +
+      "VALUES (?, ?, ?, 'discovered', 'agent-managed', '[]', ?, ?) " +
+      'ON CONFLICT(name) DO UPDATE SET ' +
+      'command = excluded.command, allowed_write = excluded.allowed_write',
   )
 
   let inserted = 0
   db.transaction(() => {
     for (const agent of SEED_AGENTS) {
-      inserted += insert.run(newId(), agent.name, agent.command, now).changes
+      inserted += insert.run(
+        newId(),
+        agent.name,
+        agent.command,
+        JSON.stringify(agent.allowedWrite),
+        now,
+      ).changes
     }
   })()
 

@@ -7,7 +7,7 @@ import {
   DEFAULT_RUN_SETTINGS,
   parseRunSettings,
   serializeRunSettings,
-} from '../../domain/chat'
+} from '../../chat/types'
 import {
   asChatMessageId,
   asChatThreadId,
@@ -17,7 +17,7 @@ import {
   type ChatMessageId,
   type ChatThreadId,
 } from '../../domain/ids'
-import { isPermissionMode, type PermissionMode } from '../../domain/status'
+import { isPermissionMode, type PermissionMode } from '../../policy/permission-mode'
 import { newId } from '../../shared/id'
 import type { Db } from '../db'
 

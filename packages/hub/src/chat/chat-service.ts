@@ -1,8 +1,8 @@
 import { statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import type { BrainDelta, ChatTurn, OrchestratorBrain } from '../../brain/types'
-import type { ChatMessage, ChatRunSettings, ChatThread } from '../../domain/chat'
-import { DEFAULT_RUN_SETTINGS } from '../../domain/chat'
+import type { ChatMessage, ChatRunSettings, ChatThread } from './types'
+import { DEFAULT_RUN_SETTINGS } from './types'
 import type { Approval } from '../../domain/entities'
 import {
   asChatMessageId,
@@ -12,7 +12,7 @@ import {
   asTimestamp,
   type ChatThreadId,
 } from '../../domain/ids'
-import type { PermissionMode } from '../../domain/status'
+import type { PermissionMode } from '../policy/permission-mode'
 import type { SandboxProvider } from '../sandbox/types'
 import { HubError } from '../shared/errors'
 import type { Db } from '../storage/db'

@@ -1,6 +1,6 @@
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import type { InitializeResponse } from '@agentclientprotocol/sdk'
+import type { InitializeResponse, SessionConfigOption } from '@agentclientprotocol/sdk'
 import { AcpClient } from './acp/client'
 import { AgentHost } from './host/agent-host'
 import type { SandboxProvider } from '../sandbox/types'
@@ -35,6 +35,10 @@ export interface ProbeResult {
   stderrTail: string[]
   protocolVersion?: number
   capabilities?: unknown
+  /** session/new 广播的配置选项（模型下拉的数据源）。 */
+  modelOptions?: SessionConfigOption[]
+  /** 指定 switchTo 时，切换后的完整选项状态。 */
+  switchedOptions?: SessionConfigOption[]
   error?: { code: string; message: string }
 }
 
@@ -45,6 +49,8 @@ export interface ProbeOptions {
   home: string
   initializeTimeoutMs?: number
   sessionTimeoutMs?: number
+  /** 建会话后顺手切一次模型（验证路由可用，不发 prompt、不耗 token）。 */
+  switchTo?: { provider: string; model: string; reasoningEffort?: string }
 }
 
 export interface AuthenticateResult {
@@ -180,9 +186,19 @@ export async function probeAgent(options: ProbeOptions): Promise<ProbeResult> {
       : { capabilities: initialized.agentCapabilities }),
   }
 
+  let modelOptions: SessionConfigOption[] | undefined
+  let switchedOptions: SessionConfigOption[] | undefined
   try {
     try {
-      await client.newSession(workspace)
+      const session = await client.newSession(workspace)
+      modelOptions = session.configOptions ?? []
+      if (options.switchTo !== undefined) {
+        switchedOptions = await client.setModel(
+          options.switchTo.provider,
+          options.switchTo.model,
+          options.switchTo.reasoningEffort,
+        )
+      }
     } catch (error) {
       // Agent 已经声明了登录方式，却建不了会话：这是「需要登录/配凭据」，不是协议失败。
       if (authMethods.length > 0 || isAuthRequired(error)) {
@@ -207,7 +223,14 @@ export async function probeAgent(options: ProbeOptions): Promise<ProbeResult> {
         error: toError(error),
       }
     }
-    return { ...base, ok: true, status: 'online', durationMs: Date.now() - startedAt }
+    return {
+      ...base,
+      ok: true,
+      status: 'online',
+      ...(modelOptions === undefined ? {} : { modelOptions }),
+      ...(switchedOptions === undefined ? {} : { switchedOptions }),
+      durationMs: Date.now() - startedAt,
+    }
   } finally {
     await close()
   }

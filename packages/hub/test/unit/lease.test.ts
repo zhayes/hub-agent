@@ -33,7 +33,7 @@ describe('WorkspaceLease：同一 worktree 只允许一个写入者', () => {
     const database = db()
     const first = acquireLease(database, {
       projectId: 'p1',
-      executionId: 'e1',
+      runId: 'e1',
       mode: 'worktree',
       path: '/tmp/worktrees/a',
       holderAgentId: 'a1',
@@ -43,7 +43,7 @@ describe('WorkspaceLease：同一 worktree 只允许一个写入者', () => {
     expect(() =>
       acquireLease(database, {
         projectId: 'p1',
-        executionId: 'e2',
+        runId: 'e2',
         mode: 'worktree',
         path: '/tmp/worktrees/a',
         holderAgentId: 'a2',
@@ -52,7 +52,7 @@ describe('WorkspaceLease：同一 worktree 只允许一个写入者', () => {
 
     const second = acquireLease(database, {
       projectId: 'p1',
-      executionId: 'e2',
+      runId: 'e2',
       mode: 'worktree',
       path: '/tmp/worktrees/b',
       holderAgentId: 'a2',
@@ -65,7 +65,7 @@ describe('WorkspaceLease：同一 worktree 只允许一个写入者', () => {
     const database = db()
     const lease = acquireLease(database, {
       projectId: 'p1',
-      executionId: 'e1',
+      runId: 'e1',
       mode: 'worktree',
       path: '/tmp/worktrees/a',
       holderAgentId: 'a1',
@@ -73,19 +73,19 @@ describe('WorkspaceLease：同一 worktree 只允许一个写入者', () => {
     releaseLease(database, lease.id)
     const next = acquireLease(database, {
       projectId: 'p1',
-      executionId: 'e2',
+      runId: 'e2',
       mode: 'worktree',
       path: '/tmp/worktrees/a',
       holderAgentId: 'a2',
     })
-    expect(next.executionId).toBe('e2')
+    expect(next.runId).toBe('e2')
   })
 
   it('过期租约被 sweep 后不再阻塞', () => {
     const database = db()
     const lease = acquireLease(database, {
       projectId: 'p1',
-      executionId: 'e1',
+      runId: 'e1',
       mode: 'worktree',
       path: '/tmp/worktrees/a',
       holderAgentId: 'a1',
@@ -97,7 +97,7 @@ describe('WorkspaceLease：同一 worktree 只允许一个写入者', () => {
 
     const next = acquireLease(database, {
       projectId: 'p1',
-      executionId: 'e2',
+      runId: 'e2',
       mode: 'worktree',
       path: '/tmp/worktrees/a',
       holderAgentId: 'a2',
@@ -109,14 +109,14 @@ describe('WorkspaceLease：同一 worktree 只允许一个写入者', () => {
     const database = db()
     acquireLease(database, {
       projectId: 'p1',
-      executionId: 'e1',
+      runId: 'e1',
       mode: 'shared',
       path: '/tmp/project',
       holderAgentId: 'a1',
     })
     acquireLease(database, {
       projectId: 'p1',
-      executionId: 'e2',
+      runId: 'e2',
       mode: 'shared',
       path: '/tmp/project',
       holderAgentId: 'a2',
@@ -126,7 +126,7 @@ describe('WorkspaceLease：同一 worktree 只允许一个写入者', () => {
     expect(() =>
       acquireLease(database, {
         projectId: 'p1',
-        executionId: 'e3',
+        runId: 'e3',
         mode: 'worktree',
         path: '/tmp/project/sub',
         holderAgentId: 'a3',

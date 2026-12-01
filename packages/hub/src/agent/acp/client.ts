@@ -9,6 +9,7 @@ import {
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SendRequestOptions,
+  type SessionConfigOption,
 } from '@agentclientprotocol/sdk'
 import type { AgentExit, AgentProcess } from '../host/types'
 import { HubError } from '../../shared/errors'
@@ -79,6 +80,7 @@ export class AcpClient {
 
   private initialized: InitializeResponse | undefined
   private sessionId: string | undefined
+  private configOptions: SessionConfigOption[] = []
   private closed = false
   private disposed = false
   private transportError: HubError | undefined
@@ -216,8 +218,108 @@ export class AcpClient {
       this.connection.agent.request('session/new', { cwd, mcpServers: [] }, options),
     )
     this.sessionId = response.sessionId
+    this.configOptions = response.configOptions ?? []
     this.emit({ kind: 'session.created', sessionId: response.sessionId })
     return response
+  }
+
+  /** 最近一次 session/new · session/resume · set_config_option 广播出来的选项。 */
+  get modelOptions(): SessionConfigOption[] {
+    return this.configOptions
+  }
+
+  /**
+   * 切换会话配置项。`value` 必须是 `modelOptions` 里的原文（不透明串），
+   * 自己拼 JSON 会因为格式差异被判 `unknown model option`。
+   */
+  async setConfigOption(configId: string, value: string): Promise<SessionConfigOption[]> {
+    const sessionId = this.requireSession()
+    const response = await this.withTimeout(
+      'session/set_config_option',
+      this.requestTimeoutMs,
+      (options) =>
+        this.connection.agent.request(
+          'session/set_config_option',
+          { sessionId: sessionId as never, configId: configId as never, value },
+          options,
+        ),
+    )
+    this.configOptions = response.configOptions
+    this.emit({ kind: 'config.updated', configOptions: response.configOptions })
+    return response.configOptions
+  }
+
+  /**
+   * 按 provider/model 切换模型（可带推理档位）。
+   * @returns 切换后的完整选项状态
+   */
+  async setModel(
+    provider: string,
+    model: string,
+    reasoningEffort?: string,
+  ): Promise<SessionConfigOption[]> {
+    const value = this.modelValueFor(provider, model)
+    if (value === undefined) {
+      throw new HubError('ADAPTER_INCOMPATIBLE', `agent 未广播模型 ${provider}/${model}`, {
+        provider,
+        model,
+      })
+    }
+    let options = await this.setConfigOption('model', value)
+    if (reasoningEffort !== undefined) {
+      options = await this.setConfigOption('reasoning_effort', reasoningEffort)
+    }
+    return options
+  }
+
+  /** 在广播的 model 选项里找 provider/model 对应的不透明值。 */
+  private modelValueFor(provider: string, model: string): string | undefined {
+    const option = this.configOptions.find((item) => item.id === 'model') as
+      | { type?: string; options?: unknown }
+      | undefined
+    if (option === undefined || option.type !== 'select' || !Array.isArray(option.options)) {
+      return undefined
+    }
+    for (const entry of option.options as Array<Record<string, unknown>>) {
+      const nested = entry['options']
+      const candidates: Array<Record<string, unknown>> = Array.isArray(nested)
+        ? (nested as Array<Record<string, unknown>>)
+        : [entry]
+      for (const candidate of candidates) {
+        const raw = candidate['value']
+        if (typeof raw !== 'string') continue
+        const route = parseRouteValue(raw)
+        if (route?.provider === provider && route.model === model) return raw
+      }
+    }
+    return undefined
+  }
+
+  /**
+   * 恢复已持久化的会话（换进程续跑）。
+   * 需要 agent 在 initialize 时声明 `sessionCapabilities.resume`。
+   */
+  async resumeSession(sessionId: string, cwd: string): Promise<SessionConfigOption[]> {
+    if (this.initialized === undefined) {
+      throw new HubError('ADAPTER_INCOMPATIBLE', '未 initialize 就调用 session/resume')
+    }
+    if (!this.supportsSessionResume()) {
+      throw new HubError('ADAPTER_INCOMPATIBLE', 'agent 未声明 session/resume 能力')
+    }
+    if (this.sessionId !== undefined) {
+      throw new HubError('ADAPTER_INCOMPATIBLE', '当前连接已有 session，不能 resume 另一个')
+    }
+    const response = await this.withTimeout('session/resume', this.requestTimeoutMs, (options) =>
+      this.connection.agent.request(
+        'session/resume',
+        { sessionId: sessionId as never, cwd, mcpServers: [] },
+        options,
+      ),
+    )
+    this.sessionId = sessionId
+    this.configOptions = response.configOptions ?? []
+    this.emit({ kind: 'session.created', sessionId })
+    return this.configOptions
   }
 
   async prompt(text: string): Promise<PromptResponse> {
@@ -400,4 +502,22 @@ export class AcpClient {
   private emit(event: AcpExecutionEvent): void {
     for (const listener of [...this.listeners]) listener(event)
   }
+}
+
+/** ACP 的 model 选项值是 `["provider","model"]` 的紧凑 JSON 串。 */
+function parseRouteValue(value: string): { provider: string; model: string } | undefined {
+  try {
+    const parsed: unknown = JSON.parse(value)
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 2 &&
+      typeof parsed[0] === 'string' &&
+      typeof parsed[1] === 'string'
+    ) {
+      return { provider: parsed[0], model: parsed[1] }
+    }
+  } catch {
+    // 非 JSON 值：不是模型路由
+  }
+  return undefined
 }

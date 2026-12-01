@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path'
-import { type AgentId, asAgentId } from '../domain/ids'
+import { type AgentId, asAgentId } from './ids'
 import type { SandboxNetworkMode } from '../sandbox/types'
 import { HubError } from '../shared/errors'
 import { newId } from '../shared/id'
@@ -199,19 +199,21 @@ export function resolveAgent(db: Db, name?: string): AgentRecord {
 export function markAgentSeen(
   db: Db,
   id: AgentId,
-  details: { capabilities?: unknown; status?: string } = {},
+  details: { capabilities?: unknown; status?: string; modelOptions?: unknown } = {},
 ): void {
   db.prepare(
     `UPDATE agents
      SET last_seen_at = @lastSeenAt,
          status = @status,
-         capabilities = COALESCE(@capabilities, capabilities)
+         capabilities = COALESCE(@capabilities, capabilities),
+         model_options = COALESCE(@modelOptions, model_options)
      WHERE id = @id`,
   ).run({
     id,
     lastSeenAt: new Date().toISOString(),
     status: details.status ?? 'online',
     capabilities: details.capabilities === undefined ? null : JSON.stringify(details.capabilities),
+    modelOptions: details.modelOptions === undefined ? null : JSON.stringify(details.modelOptions),
   })
 }
 
@@ -245,7 +247,8 @@ export function recordAgentProbe(
          last_probe_at = @at,
          last_probe_error = @error,
          last_seen_at = CASE WHEN @status = 'online' THEN @at ELSE last_seen_at END,
-         capabilities = COALESCE(@capabilities, capabilities)
+         capabilities = COALESCE(@capabilities, capabilities),
+         model_options = COALESCE(@modelOptions, model_options)
      WHERE id = @id`,
   ).run({
     id,
@@ -271,4 +274,12 @@ export function removeAgent(db: Db, name: string): boolean {
 export function setAgentStatus(db: Db, name: string, status: string): AgentRecord | undefined {
   db.prepare('UPDATE agents SET status = ? WHERE name = ?').run(status, name)
   return findAgentByName(db, name)
+}
+
+/** 记录 probe 得到的可选模型列表（模型下拉的数据源）。 */
+export function setAgentModelOptions(db: Db, id: AgentId, options: unknown): void {
+  db.prepare('UPDATE agents SET model_options = @options WHERE id = @id').run({
+    id,
+    options: JSON.stringify(options),
+  })
 }

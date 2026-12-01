@@ -12,7 +12,7 @@ import type {
 interface LeaseRow {
   id: string
   project_id: string
-  execution_id: string
+  run_id: string
   task_id: string | null
   mode: string
   path: string
@@ -31,7 +31,7 @@ function toLease(row: LeaseRow): WorkspaceLease {
   return {
     id: row.id,
     projectId: row.project_id,
-    executionId: row.execution_id,
+    runId: row.run_id,
     ...(row.task_id === null ? {} : { taskId: row.task_id }),
     mode: row.mode as WorkspaceMode,
     path: row.path,
@@ -100,8 +100,8 @@ export function acquireLease(db: Db, input: AcquireLeaseInput): WorkspaceLease {
     if (conflict !== undefined) {
       throw new HubError('LEASE_CONFLICT', `工作区已被占用：${conflict.path}`, {
         projectId: input.projectId,
-        executionId: input.executionId,
-        holderExecutionId: conflict.executionId,
+        runId: input.runId,
+        holderRunId: conflict.runId,
         holderAgentId: conflict.holderAgentId,
         path: conflict.path,
       })
@@ -110,16 +110,16 @@ export function acquireLease(db: Db, input: AcquireLeaseInput): WorkspaceLease {
     const id = newId()
     db.prepare(
       `INSERT INTO workspace_leases (
-         id, project_id, execution_id, mode, path, branch, base_ref,
+         id, project_id, run_id, mode, path, branch, base_ref,
          holder_agent_id, status, acquired_at, expires_at
        ) VALUES (
-         @id, @projectId, @executionId, @mode, @path, @branch, @baseRef,
+         @id, @projectId, @runId, @mode, @path, @branch, @baseRef,
          @holderAgentId, 'active', @acquiredAt, @expiresAt
        )`,
     ).run({
       id,
       projectId: input.projectId,
-      executionId: input.executionId,
+      runId: input.runId,
       mode: input.mode,
       path: input.path,
       branch: input.branch ?? null,
@@ -131,7 +131,7 @@ export function acquireLease(db: Db, input: AcquireLeaseInput): WorkspaceLease {
     return {
       id,
       projectId: input.projectId,
-      executionId: input.executionId,
+      runId: input.runId,
       mode: input.mode,
       path: input.path,
       ...(input.branch === undefined ? {} : { branch: input.branch }),
@@ -185,8 +185,8 @@ export function activeLeases(db: Db, projectId: string): WorkspaceLease[] {
   return listLeases(db, projectId).filter((lease) => lease.status === 'active')
 }
 
-export function leasesForExecution(db: Db, executionId: string): WorkspaceLease[] {
-  return listLeases(db).filter((lease) => lease.executionId === executionId)
+export function leasesForExecution(db: Db, runId: string): WorkspaceLease[] {
+  return listLeases(db).filter((lease) => lease.runId === runId)
 }
 
 /**

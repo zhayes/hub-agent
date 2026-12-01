@@ -1,6 +1,6 @@
 import { measureResult } from '../brain/result-text'
 import type { BrainHistory, HistoryResultRow } from '../../brain/types'
-import type { ChatThreadId } from '../../domain/ids'
+import type { ChatThreadId } from './types'
 import type { DomainState } from '../../domain/machine'
 import type { Db } from '../storage/db'
 import { listChatThreadTaskIds } from '../storage/queries/chat'

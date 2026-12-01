@@ -134,7 +134,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 CREATE TABLE IF NOT EXISTS workspace_leases (
   id               TEXT PRIMARY KEY,
   project_id       TEXT NOT NULL REFERENCES projects(id),
-  run_id           TEXT NOT NULL REFERENCES runs(id),
+  run_id           TEXT NOT NULL,
   mode             TEXT NOT NULL,
   path             TEXT NOT NULL,
   branch           TEXT,
@@ -142,6 +142,7 @@ CREATE TABLE IF NOT EXISTS workspace_leases (
   holder_agent_id  TEXT NOT NULL,
   status           TEXT NOT NULL,
   acquired_at      TEXT NOT NULL,
+  expires_at       TEXT,
   released_at      TEXT
 );
 
@@ -154,6 +155,8 @@ CREATE INDEX IF NOT EXISTS idx_runs_job_step            ON runs(job_id, step_seq
 CREATE INDEX IF NOT EXISTS idx_runs_status_started      ON runs(status, started_at);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_runs_thread_step    ON runs(thread_id, step_seq);
 CREATE INDEX IF NOT EXISTS idx_leases_status            ON workspace_leases(status, acquired_at);
+CREATE INDEX IF NOT EXISTS idx_leases_project_status    ON workspace_leases(project_id, status);
+CREATE INDEX IF NOT EXISTS idx_leases_expires           ON workspace_leases(status, expires_at);
 
 -- 同一 worktree 同时只允许 1 个写租约（承重墙：防两个 agent 共写一个目录）。
 CREATE UNIQUE INDEX IF NOT EXISTS uq_leases_active_write

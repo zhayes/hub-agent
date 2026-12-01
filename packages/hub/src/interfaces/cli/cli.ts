@@ -13,7 +13,7 @@ import { answerClarification } from '../../runtime/clarify'
 import { listDecisions } from '../../runtime/decision-record'
 import { cancelTask } from '../../runtime/recovery/cancel'
 import { pauseTask, resumeTask } from '../../runtime/recovery/pause'
-import { leasesForExecution } from '../../workspace/lease'
+import { leasesForRun } from '../../workspace/lease'
 import { runParallelAgents } from '../../runtime/workspace/parallel'
 import {
   abortWorktreeSession,
@@ -1082,7 +1082,7 @@ export function createCli(version: string): Command {
           const lease =
             lastExecution === undefined
               ? undefined
-              : leasesForExecution(db, lastExecution.id).at(-1)
+              : leasesForRun(db, lastExecution.id).at(-1)
           const worktree = options.worktree ?? lease?.path ?? process.cwd()
           const checks = buildVerificationChecks(options)
           const brain = createBrainFromEnv({

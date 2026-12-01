@@ -6,8 +6,8 @@ import {
   pickDirectory as nativePickDirectory,
   type PickDirectoryOutcome,
 } from '../../agent/host/native-picker'
-import { isDeliveryMode, normalizeRunSettings } from '../../domain/chat'
-import { asChatThreadId } from '../../domain/ids'
+import { isDeliveryMode, normalizeRunSettings } from '../../chat/types'
+import type { ChatThreadId } from '../../chat/types'
 import { isPermissionMode } from '../../domain/status'
 import { acceptExecution, rejectExecution } from '../../runtime/acceptance'
 import { adoptAgent, loginAgent, verifyAgent } from '../../agent/adopt'

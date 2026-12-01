@@ -21,6 +21,7 @@ import {
   findAgentByName,
   recordAgentProbe,
   setAgentCatalog,
+  setAgentModelOptions,
 } from './registry'
 
 /**
@@ -85,6 +86,7 @@ async function probeAndRecord(
     home: options.home,
     initializeTimeoutMs: options.initializeTimeoutMs ?? DEFAULT_ADOPT_INITIALIZE_TIMEOUT_MS,
   })
+  if (probe.modelOptions !== undefined) setAgentModelOptions(db, agent.id, probe.modelOptions)
   recordAgentProbe(db, agent.id, {
     status: probe.status,
     at: (options.now ?? new Date()).toISOString(),

@@ -6,7 +6,6 @@ import { HubError } from '../shared/errors'
 import { newId } from '../shared/id'
 import { hubDir } from '../shared/paths'
 import type { Db } from '../storage/db'
-import { completeTaskAfterDelivery } from './finalize'
 import {
   addWorktree,
   createAgentHostGitRunner,
@@ -18,7 +17,7 @@ import { acquireLease, leasesForExecution, leasesForTask, releaseLease } from '.
 import { ensureProject, getProject } from './project'
 
 export interface WorktreeSession {
-  executionId: string
+  runId: string
   projectId: string
   repoRoot: string
   worktreePath: string
@@ -43,14 +42,14 @@ export async function createWorktreeSession(
   options: CreateWorktreeSessionOptions,
 ): Promise<WorktreeSession> {
   const project = ensureProject(options.db, options.repoRoot)
-  const executionId = newId()
-  const branch = `hubagent/${executionId}`
+  const runId = newId()
+  const branch = `hubagent/${runId}`
   const worktreesRoot = join(hubDir(), 'worktrees')
   mkdirSync(worktreesRoot, { recursive: true })
-  const worktreePath = join(worktreesRoot, executionId)
+  const worktreePath = join(worktreesRoot, runId)
   const lease = acquireLease(options.db, {
     projectId: project.id,
-    executionId,
+    runId,
     mode: 'worktree',
     path: worktreePath,
     branch,
@@ -78,7 +77,7 @@ export async function createWorktreeSession(
   }
 
   return {
-    executionId,
+    runId,
     projectId: project.id,
     repoRoot: options.repoRoot,
     worktreePath,
@@ -86,7 +85,7 @@ export async function createWorktreeSession(
     leaseId: lease.id,
     gitHost,
     gitRunner,
-    gitWritePaths: gitWritePaths(options.repoRoot, executionId),
+    gitWritePaths: gitWritePaths(options.repoRoot, runId),
   }
 }
 
@@ -94,11 +93,11 @@ export async function createWorktreeSession(
  * worktree 的 `.git` 是指向 repoRoot/.git/worktrees/<id> 的文件；
  * Agent 要 commit 必须能写 index/objects/refs/logs，但不能写 hooks/config。
  */
-function gitWritePaths(repoRoot: string, executionId: string): string[] {
+function gitWritePaths(repoRoot: string, runId: string): string[] {
   const git = join(repoRoot, '.git')
   return [
     join(git, 'objects'),
-    join(git, 'worktrees', executionId),
+    join(git, 'worktrees', runId),
     join(git, 'refs', 'heads', 'hubagent'),
     join(git, 'logs', 'refs', 'heads', 'hubagent'),
     join(git, 'COMMIT_EDITMSG'),
@@ -121,18 +120,17 @@ export interface WorktreeDelivery {
 export async function finalizeWorktreeSession(
   db: Db,
   session: WorktreeSession,
-  result: { taskId?: string; goalId: string; verdict: string },
+  result: { ok: boolean },
 ): Promise<WorktreeDelivery | undefined> {
   try {
-    /* 只回复、没建任务的对话回合没有东西可交付，但租约仍要在这里释放。 */
-    if (result.taskId === undefined || result.verdict !== 'pass') return undefined
+    /* 没成功就没什么可交付，但租约仍要在这里释放。 */
+    if (!result.ok) return undefined
     const commitSha = await revParse(session.gitRunner, session.repoRoot, session.branch)
     const delivery: WorktreeDelivery = {
       mode: 'branch-only',
       branch: session.branch,
       ...(commitSha === undefined ? {} : { commitSha }),
     }
-    completeTaskAfterDelivery(db, result.taskId, result.goalId)
     return delivery
   } finally {
     try {
@@ -165,13 +163,13 @@ export async function cleanTaskWorkspace(
   taskId: string,
   force: boolean,
 ): Promise<CleanResult> {
-  // taskId 不是 executionId；先映射到该任务的所有 execution。
+  // taskId 不是 runId；先映射到该任务的所有 execution。
   const executions = db
     .prepare('SELECT id FROM executions WHERE task_id = ?')
     .all(taskId) as Array<{ id: string }>
   const targets = [
     ...executions.flatMap((execution) => leasesForExecution(db, execution.id)),
-    /* 入站 A2A 任务的租约另有 task_id 绑定（executionId 是 worktree 专用 id）。 */
+    /* 入站 A2A 任务的租约另有 task_id 绑定（runId 是 worktree 专用 id）。 */
     ...leasesForTask(db, taskId),
   ].filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index)
   const removed: string[] = []

@@ -4,7 +4,7 @@ export type WorkspaceLeaseStatus = 'active' | 'released' | 'expired' | 'abandone
 export interface WorkspaceLease {
   id: string
   projectId: string
-  executionId: string
+  runId: string
   /** 租约所属的本地 Task；入站 A2A 任务在 `onTaskCreated` 时回填。 */
   taskId?: string
   mode: WorkspaceMode
@@ -20,7 +20,7 @@ export interface WorkspaceLease {
 
 export interface AcquireLeaseInput {
   projectId: string
-  executionId: string
+  runId: string
   mode: WorkspaceMode
   path: string
   holderAgentId: string
