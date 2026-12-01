@@ -489,18 +489,8 @@ export function ChatView(props: ChatViewProps) {
               <span class="grid size-16 place-items-center rounded-full bg-subtle text-accent">
                 <BrandMark size={34} />
               </span>
-              <span class="text-section text-ink">{props.t('chatEmptyTitle')}</span>
-              <Show
-                when={workspace() === ''}
-                fallback={
-                  <span
-                    class="max-w-[520px] truncate font-mono text-badge text-ink-3"
-                    title={workspace()}
-                  >
-                    {workspace()}
-                  </span>
-                }
-              >
+              {/* 没有工作区时只留一个可操作项：其余文案（标题 / 路径）页头与输入框已经说过。 */}
+              <Show when={workspace() === ''}>
                 <span class="text-meta text-ink-2">{props.t('chatPickWorkspaceHint')}</span>
                 <Button variant="secondary" size="sm" onClick={() => void pickWorkspace()}>
                   <Icon name="folderOpen" size={14} />
