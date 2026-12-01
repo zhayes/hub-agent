@@ -49,8 +49,28 @@ interface RunRow {
   error_retryable: number | null
   result_text: string | null
   transcript_ref: string | null
+  changed_files: string | null
+  verify_verdict: string | null
   started_at: string
   ended_at: string | null
+}
+
+/** 证据列（改动文件 / 验收结论）是 JSON / 文本，坏数据当没有。 */
+function parseEvidence(row: RunRow): { changedFiles?: string[]; verifyVerdict?: string } {
+  const out: { changedFiles?: string[]; verifyVerdict?: string } = {}
+  if (row.changed_files !== null) {
+    try {
+      const value: unknown = JSON.parse(row.changed_files)
+      if (Array.isArray(value)) {
+        const files = value.filter((item): item is string => typeof item === 'string')
+        if (files.length > 0) out.changedFiles = files
+      }
+    } catch {
+      // 坏 JSON：当作没有改动记录
+    }
+  }
+  if (row.verify_verdict !== null) out.verifyVerdict = row.verify_verdict
+  return out
 }
 
 export function toRunRecord(row: RunRow): RunRecord {
@@ -84,6 +104,7 @@ export function toRunRecord(row: RunRow): RunRecord {
     ...(row.error_retryable === null ? {} : { errorRetryable: row.error_retryable === 1 }),
     ...(row.result_text === null ? {} : { resultText: row.result_text }),
     ...(row.transcript_ref === null ? {} : { transcriptRef: row.transcript_ref }),
+    ...parseEvidence(row),
     startedAt: row.started_at,
     ...(row.ended_at === null ? {} : { endedAt: row.ended_at }),
   }

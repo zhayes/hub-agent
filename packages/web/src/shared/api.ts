@@ -794,6 +794,11 @@ export interface RunRow {
   /** 加入任务清单后才有：人类可读的任务标题与归属项。 */
   label?: string
   planItem?: string
+  /** 服务端 join 的 agent 名（任务条行尾显示）。 */
+  agentName?: string
+  /** 本次改动文件（任务条显示「N 个文件」）。 */
+  changedFiles?: string[]
+  verifyVerdict?: string
   status: string
   stopReason?: string
   errorCode?: string

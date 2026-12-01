@@ -16,11 +16,15 @@ import {
   type ChatThread,
   chatApi,
   getToken,
+  type JobRow,
+  jobsApi,
   type PermissionMode,
+  type RunRow,
 } from '../../shared/api'
 import type { Locale, Translator } from '../../shared/i18n'
 import { AgentPicker } from './AgentPicker'
 import { draft } from './draft'
+import { JobStrip } from './JobStrip'
 import {
   forgetThread,
   readCachedThread,
@@ -38,6 +42,8 @@ export interface ChatViewProps {
   locale: Locale
   t: Translator
   agents: AgentRow[]
+  /** 全局后台任务快照（store 由 SSE 推送）：按 threadId 落到输入框上方的任务条。 */
+  jobs: JobRow[]
   onOpenThread: (id: string) => void
   onRefreshThreads: () => Promise<void>
   onClearThread: () => void
@@ -209,9 +215,22 @@ export function ChatView(props: ChatViewProps) {
 
   onCleanup(closeStream)
 
-  /* 跑的时候每秒走一格：回合的用时与「处理中」都靠它，不假装后端有心跳。 */
+  /* 本会话的后台任务：取最新一条（canceled 不展示）——一条会话同时只该有一个未结束的 job。 */
+  const job = createMemo<JobRow | undefined>(() => {
+    const mine = props.jobs
+      .filter((item) => item.threadId === props.threadId && item.status !== 'canceled')
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    return mine[0]
+  })
+
+  const jobActive = (): boolean => {
+    const current = job()
+    return current !== undefined && (current.status === 'queued' || current.status === 'running')
+  }
+
+  /* 跑的时候每秒走一格：回合用时、任务条用时与「处理中」都靠它，不假装后端有心跳。 */
   createEffect(
-    () => busy(),
+    () => busy() || jobActive(),
     (active) => {
       if (!active) return
       const timer = window.setInterval(() => setNow(Date.now()), 1_000)
@@ -357,6 +376,37 @@ export function ChatView(props: ChatViewProps) {
   const toggleAnswer = (id: string): void => {
     setAnswerOpen((previous) => ({ ...previous, [id]: !previous[id] }))
   }
+
+  const [runs, setRuns] = createSignal<RunRow[]>([])
+  const [stripOpen, setStripOpen] = createSignal(true)
+
+  const loadRuns = (id: string): void => {
+    void jobsApi
+      .runs(id)
+      .then((result) => setRuns(result.runs))
+      .catch(() => setRuns([]))
+  }
+
+  createEffect(
+    () => job()?.id,
+    (id) => {
+      if (id === undefined) {
+        setRuns([])
+        return
+      }
+      loadRuns(id)
+    },
+  )
+
+  /* 任务在排队/跑的时候每 2.5s 刷一次 runs：SSE 只在终态推送，过程中靠轮询。 */
+  createEffect(
+    () => (jobActive() ? job()?.id : undefined),
+    (id) => {
+      if (id === undefined) return
+      const timer = window.setInterval(() => loadRuns(id), 2_500)
+      onCleanup(() => window.clearInterval(timer))
+    },
+  )
 
   const selectedAgentScope = createMemo<string[]>(() => {
     const override = scopeOverride()
@@ -540,6 +590,23 @@ export function ChatView(props: ChatViewProps) {
           </div>
         </Show>
       </div>
+
+      <Show when={job()}>
+        {(current) => (
+          <div class="flex-none px-5 pt-1">
+            <div class="mx-auto w-full max-w-[720px]">
+              <JobStrip
+                job={current()}
+                runs={runs()}
+                t={props.t}
+                nowMs={now()}
+                open={stripOpen()}
+                onToggle={() => setStripOpen((open) => !open)}
+              />
+            </div>
+          </div>
+        )}
+      </Show>
 
       <form
         class="flex-none px-5 pb-[18px]"

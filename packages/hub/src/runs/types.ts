@@ -67,6 +67,10 @@ export interface RunRecord {
   readonly errorRetryable?: boolean
   readonly resultText?: string
   readonly transcriptRef?: string
+  /** 本次 run 改动的文件（任务条用来显示「N 个文件」）。 */
+  readonly changedFiles?: string[]
+  /** 验收结论：pass / fail（没跑验收就没有）。 */
+  readonly verifyVerdict?: string
   readonly startedAt: string
   readonly endedAt?: string
 }

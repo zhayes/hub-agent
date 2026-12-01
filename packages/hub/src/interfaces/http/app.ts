@@ -9,6 +9,7 @@ import {
   type PickDirectoryOutcome,
 } from '../../agent/host/native-picker'
 import {
+  findAgentById,
   findAgentByName,
   getAgentModelOptions,
   listAgents,
@@ -661,7 +662,13 @@ export function createHttpApp(options: HttpAppOptions): Hono {
     if (job === undefined) {
       return context.json({ code: 'NOT_FOUND', message: 'job not found' }, 404)
     }
-    return context.json({ ok: true, runs: listRunsByJob(db, job.id) })
+    return context.json({
+      ok: true,
+      runs: listRunsByJob(db, job.id).map((run) => {
+        const agent = findAgentById(db, run.agentId)
+        return { ...run, ...(agent === undefined ? {} : { agentName: agent.name }) }
+      }),
+    })
   })
 
   for (const [action, status] of [
