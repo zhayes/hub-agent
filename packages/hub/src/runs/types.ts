@@ -57,6 +57,10 @@ export interface RunRecord {
   readonly reasoningEffort?: string
   readonly permissionMode: string
   readonly status: RunStatus
+  /** 人类可读的任务标题（派活 prompt 的首行）；任务清单里用它当行名。 */
+  readonly label?: string
+  /** 归属的任务清单项（对应 `jobs.plan_json` 里的 id）；缺省表示未绑定计划。 */
+  readonly planItem?: string
   readonly stopReason?: string
   readonly errorCode?: string
   readonly errorMessage?: string

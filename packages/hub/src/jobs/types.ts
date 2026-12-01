@@ -11,6 +11,12 @@ export interface JobBudget {
   maxParallel: number
 }
 
+/** 任务清单的一项：Pi 声明的人类可读步骤，runtime 不解释、只用于展示与绑定 run。 */
+export interface PlanItem {
+  id: string
+  title: string
+}
+
 export interface JobRecord {
   id: string
   prompt: string
@@ -18,6 +24,8 @@ export interface JobRecord {
   threadId: string
   /** Pi 私有 todo；runtime 不解析。 */
   planJson?: string
+  /** `planJson` 解析后的清单（空数组 = 还没声明计划）。 */
+  plan: PlanItem[]
   status: JobStatus
   blockedReason?: string
   budget: JobBudget

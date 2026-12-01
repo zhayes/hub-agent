@@ -67,6 +67,10 @@ export interface StartRunInput {
   cwd: string
   permissionMode: PermissionMode
   jobId?: string
+  /** 人类可读的任务标题（缺省由 prompt 首行推导）。 */
+  label?: string
+  /** 归属的任务清单项 id（`update_plan` 声明的）。 */
+  planItem?: string
   model?: RunModelSelection
   /** 续跑：复用上一个 run 的 session；失败降级新会话并标记 contextReset。 */
   sessionId?: string
@@ -109,6 +113,15 @@ interface ActiveRun {
   aborted: boolean
   cancelTimer?: ReturnType<typeof setTimeout>
   completion: Promise<WaitResult>
+}
+
+/** 任务标题：派活 prompt 的第一行（去掉空行与 markdown 前缀），封顶 120 字。 */
+function firstLineOf(prompt: string): string | undefined {
+  for (const raw of prompt.split('\n')) {
+    const line = raw.replace(/^\s{0,3}(#{1,6}\s+|[-*+]\s+|>\s+)/, '').trim()
+    if (line !== '') return line.slice(0, 120)
+  }
+  return undefined
 }
 
 function renderPrompt(objective: string, cwd: string, permissionMode: PermissionMode): string {
@@ -171,6 +184,8 @@ export class RunExecutor {
       idempotencyKey: input.idempotencyKey ?? `${input.threadId}:${runId}`,
       transcriptRef,
       ...(input.jobId === undefined ? {} : { jobId: input.jobId }),
+      label: input.label ?? firstLineOf(input.prompt),
+      ...(input.planItem === undefined ? {} : { planItem: input.planItem }),
       ...(input.model === undefined ? {} : { model: input.model }),
       ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
       ...(baseRef === undefined ? {} : { baseRef }),

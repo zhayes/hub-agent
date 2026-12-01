@@ -38,6 +38,8 @@ interface RunRow {
   session_id: string | null
   model_provider: string | null
   model_id: string | null
+  label: string | null
+  plan_item: string | null
   reasoning_effort: string | null
   permission_mode: string
   status: string
@@ -74,6 +76,8 @@ export function toRunRecord(row: RunRow): RunRecord {
     ...(row.reasoning_effort === null ? {} : { reasoningEffort: row.reasoning_effort }),
     permissionMode: row.permission_mode,
     status: row.status as RunStatus,
+    ...(row.label === null ? {} : { label: row.label }),
+    ...(row.plan_item === null ? {} : { planItem: row.plan_item }),
     ...(row.stop_reason === null ? {} : { stopReason: row.stop_reason }),
     ...(row.error_code === null ? {} : { errorCode: row.error_code }),
     ...(row.error_message === null ? {} : { errorMessage: row.error_message }),
@@ -92,6 +96,10 @@ export interface CreateRunInput {
   readonly permissionMode: PermissionMode
   readonly idempotencyKey: string
   readonly jobId?: string
+  /** 人类可读的任务标题（派活 prompt 的首行），任务清单用它当行名。 */
+  readonly label?: string
+  /** 归属的任务清单项 id。 */
+  readonly planItem?: string
   readonly model?: RunModelSelection
   readonly sessionId?: string
   readonly branch?: string
@@ -123,8 +131,8 @@ export function createRun(db: Db, input: CreateRunInput): CreateRunResult {
        id, job_id, thread_id, step_seq, agent_id, executor_kind,
        idempotency_key, cwd, branch, base_ref, session_id,
        model_provider, model_id, reasoning_effort, permission_mode,
-       status, transcript_ref, started_at
-     ) VALUES (?, ?, ?, ?, ?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?)`,
+       status, transcript_ref, started_at, label, plan_item
+     ) VALUES (?, ?, ?, ?, ?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?)`,
   )
 
   const nextStep = db
@@ -151,6 +159,8 @@ export function createRun(db: Db, input: CreateRunInput): CreateRunResult {
       input.permissionMode,
       input.transcriptRef ?? null,
       now,
+      input.label ?? null,
+      input.planItem ?? null,
     )
   } catch (error) {
     if (!isUniqueViolation(error)) throw error

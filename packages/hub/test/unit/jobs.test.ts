@@ -16,6 +16,7 @@ import {
   getJob,
   listJobs,
   releaseJob,
+  setJobPlan,
   updateJob,
 } from '../../src/jobs/store'
 import { JobsRunner } from '../../src/jobs/tick'
@@ -106,6 +107,36 @@ describe('jobs store', () => {
     expect(job?.status).toBe('queued')
     expect(job?.budget.maxRuns).toBe(30)
     expect(job?.requireVerify).toBe(true)
+  })
+
+  it('任务清单落库，并随 run 绑定计划项', () => {
+    const db = database()
+    const seeded = seed(db)
+    const id = makeJob(db, seeded)
+    expect(getJob(db, id)?.plan).toEqual([])
+
+    setJobPlan(db, id, [
+      { id: 'p1', title: '修复 cookie 写入顺序' },
+      { id: 'p2', title: '补 Safari 回归用例' },
+    ])
+    expect(getJob(db, id)?.plan.map((item) => item.title)).toEqual([
+      '修复 cookie 写入顺序',
+      '补 Safari 回归用例',
+    ])
+
+    const thread = createChatThread(db, { title: 'r', worktree: seeded.worktree })
+    const { run } = createRun(db, {
+      threadId: thread.id,
+      agentId: seeded.agentId,
+      cwd: seeded.worktree,
+      permissionMode: 'workspace-write',
+      idempotencyKey: 'k-plan',
+      jobId: id,
+      label: '修复 cookie 写入顺序',
+      planItem: 'p1',
+    })
+    expect(run.label).toBe('修复 cookie 写入顺序')
+    expect(run.planItem).toBe('p1')
   })
 
   it('claim 只允许持有者或过期后抢', () => {

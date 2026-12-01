@@ -59,6 +59,8 @@ function ensureColumns(db: Db): void {
     ['changed_files', 'TEXT'],
     ['verify_verdict', 'TEXT'],
     ['verify_json', 'TEXT'],
+    ['label', 'TEXT'],
+    ['plan_item', 'TEXT'],
   ]
   for (const [name, ddl] of additions) {
     if (!columns.has(name)) db.exec(`ALTER TABLE runs ADD COLUMN ${name} ${ddl}`)

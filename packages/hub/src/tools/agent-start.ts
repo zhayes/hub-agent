@@ -24,6 +24,9 @@ const params = Type.Object({
   effort: Type.Optional(Type.String({ description: '推理档位（见 agent_models.efforts）' })),
   mode: Type.Optional(Type.String({ description: '权限档：read-only / workspace-write / full' })),
   sessionId: Type.Optional(Type.String({ description: '续跑：复用上一个 run 的 session' })),
+  planItem: Type.Optional(
+    Type.String({ description: '本次派活对应任务清单（update_plan）里的哪一项 id' }),
+  ),
 })
 
 /** workspace 必须是绝对路径且已存在（拒绝回落到进程 cwd）。 */
@@ -104,6 +107,7 @@ export function createAgentStartTool(ctx: ToolContext): ModernTool {
           runId,
           ...(model === undefined ? {} : { model }),
           ...(raw.sessionId === undefined ? {} : { sessionId: raw.sessionId }),
+          ...(raw.planItem === undefined ? {} : { planItem: raw.planItem }),
           ...(ctx.jobId === undefined ? {} : { jobId: ctx.jobId }),
           onEvent: folding.onEvent,
         })

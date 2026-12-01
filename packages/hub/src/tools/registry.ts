@@ -17,6 +17,7 @@ import { createAgentWaitTool } from './agent-wait'
 import { createAskUserTool } from './ask-user'
 import { createGitDiffTool } from './git-diff'
 import type { ModernTool, ToolContext } from './types'
+import { createUpdatePlanTool } from './update-plan'
 import { createVerifyRunTool } from './verify-run'
 
 export interface ToolSet {
@@ -38,6 +39,7 @@ export function createTools(ctx: ToolContext): ToolSet {
     createAgentTranscriptTool(ctx),
     createGitDiffTool(ctx),
     createVerifyRunTool(ctx),
+    createUpdatePlanTool(ctx),
     createAskUserTool(ctx),
   ]
   return { tools, byName: new Map(tools.map((tool) => [tool.name, tool])) }

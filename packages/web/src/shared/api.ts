@@ -760,6 +760,12 @@ export interface JobBudget {
   maxParallel: number
 }
 
+/** 后台任务的任务清单项：Pi 用 `update_plan` 申报，UI 画成进度清单。 */
+export interface PlanItem {
+  id: string
+  title: string
+}
+
 export interface JobRow {
   id: string
   prompt: string
@@ -769,6 +775,8 @@ export interface JobRow {
   blockedReason?: string
   budget: JobBudget
   requireVerify: boolean
+  /** 任务清单（空数组 = Pi 还没申报，UI 退化为只列 runs）。 */
+  plan?: PlanItem[]
   deadlineAt?: string
   createdAt: string
   startedAt?: string
@@ -783,6 +791,9 @@ export interface RunRow {
   jobId?: string
   stepSeq: number
   agentId: string
+  /** 加入任务清单后才有：人类可读的任务标题与归属项。 */
+  label?: string
+  planItem?: string
   status: string
   stopReason?: string
   errorCode?: string

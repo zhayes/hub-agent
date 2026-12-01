@@ -7,6 +7,7 @@ import {
   type JobBudget,
   type JobRecord,
   type JobStatus,
+  type PlanItem,
 } from './types'
 
 interface JobRow {
@@ -50,6 +51,34 @@ function parseBudget(raw: string): JobBudget {
   }
 }
 
+function parsePlan(raw: string | null): PlanItem[] {
+  if (raw === null || raw === '') return []
+  try {
+    const value: unknown = JSON.parse(raw)
+    /* 兼容两种形态：直接的数组，或 `{ items: [...] }`。 */
+    const list = Array.isArray(value)
+      ? value
+      : typeof value === 'object' &&
+          value !== null &&
+          Array.isArray((value as { items?: unknown }).items)
+        ? (value as { items: unknown[] }).items
+        : []
+    return list
+      .map((item, index): PlanItem | undefined => {
+        if (typeof item === 'string') return { id: `p${index + 1}`, title: item }
+        if (typeof item !== 'object' || item === null) return undefined
+        const record = item as { id?: unknown; title?: unknown }
+        const title = typeof record.title === 'string' ? record.title.trim() : ''
+        if (title === '') return undefined
+        const id = typeof record.id === 'string' && record.id !== '' ? record.id : `p${index + 1}`
+        return { id, title: title.slice(0, 120) }
+      })
+      .filter((item): item is PlanItem => item !== undefined)
+  } catch {
+    return []
+  }
+}
+
 function toRecord(row: JobRow): JobRecord {
   return {
     id: row.id,
@@ -57,6 +86,7 @@ function toRecord(row: JobRow): JobRecord {
     projectId: row.project_id,
     threadId: row.thread_id,
     ...(row.plan_json === null ? {} : { planJson: row.plan_json }),
+    plan: parsePlan(row.plan_json),
     status: row.status as JobStatus,
     ...(row.blocked_reason === null ? {} : { blockedReason: row.blocked_reason }),
     budget: parseBudget(row.budget_json),
@@ -187,6 +217,14 @@ export function updateJob(db: Db, id: string, patch: UpdateJobPatch): JobRecord 
     patch.planJson === undefined ? (current.planJson ?? null) : patch.planJson,
     id,
   )
+  return getJob(db, id)
+}
+
+/** 写任务清单（`update_plan`）：整份替换，不做增量。 */
+export function setJobPlan(db: Db, id: string, items: readonly PlanItem[]): JobRecord | undefined {
+  const job = getJob(db, id)
+  if (job === undefined) return undefined
+  updateJob(db, id, { planJson: JSON.stringify({ items }) })
   return getJob(db, id)
 }
 

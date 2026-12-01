@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { probeDatabase } from '../../src/interfaces/cli/doctor'
 import { openDatabase } from '../../src/storage/db'
 import { migrate } from '../../src/storage/migrate'
+import { SCHEMA_VERSION } from '../../src/storage/schema'
 
 /**
  * M2 review #8：doctor 必须真的检查 SQLite。
@@ -58,7 +59,7 @@ describe('doctor: 数据库自检', () => {
     const probe = probeDatabase(path)
     expect(probe.ok).toBe(true)
     expect(probe.detail).toContain('待应用迁移')
-    expect(probe.detail).toContain('002-jobs')
+    expect(probe.detail).toContain(SCHEMA_VERSION)
   })
 
   it('路径是目录时失败（之前被漏掉的场景）', () => {
