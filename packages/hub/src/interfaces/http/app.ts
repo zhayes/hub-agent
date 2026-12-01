@@ -27,7 +27,14 @@ import type { ChatService } from '../../chat/run'
 import { createThreadStream } from '../../chat/stream'
 import { normalizeRunSettings } from '../../chat/types'
 import type { JobNotifier } from '../../jobs/notify'
-import { addJobBudget, createJob, getJob, listJobs, updateJob } from '../../jobs/store'
+import {
+  addJobBudget,
+  createJob,
+  getJob,
+  latestJobOfThread,
+  listJobs,
+  updateJob,
+} from '../../jobs/store'
 import type { JobsRunner } from '../../jobs/tick'
 import type { JobBudget, JobStatus } from '../../jobs/types'
 import { isPermissionMode } from '../../policy/permission-mode'
@@ -309,6 +316,12 @@ export function createHttpApp(options: HttpAppOptions): Hono {
     }
     try {
       const thread = await options.chat.postMessage(context.req.param('id'), { text: body.text })
+      /* 卡住的 job：用户在这个会话里说一句话就当「继续」——机制不必让人学。 */
+      const blocked = latestJobOfThread(db, thread.id)
+      if (blocked !== undefined && blocked.status === 'blocked') {
+        const resumed = updateJob(db, blocked.id, { status: 'queued', blockedReason: null })
+        if (resumed !== undefined) options.jobNotifier?.emit(resumed)
+      }
       return context.json(
         { ok: true, thread, messages: options.chat.getThread(thread.id)?.messages ?? [] },
         202,

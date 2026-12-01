@@ -220,6 +220,18 @@ export function updateJob(db: Db, id: string, patch: UpdateJobPatch): JobRecord 
   return getJob(db, id)
 }
 
+/** 某条会话上「还没结束」的最新 job（按钮/恢复用）。 */
+export function latestJobOfThread(db: Db, threadId: string): JobRecord | undefined {
+  const row = db
+    .prepare(
+      `SELECT * FROM jobs
+       WHERE thread_id = ? AND status IN ('queued', 'running', 'paused', 'blocked')
+       ORDER BY created_at DESC LIMIT 1`,
+    )
+    .get(threadId) as JobRow | undefined
+  return row === undefined ? undefined : toRecord(row)
+}
+
 /** 写任务清单（`update_plan`）：整份替换，不做增量。 */
 export function setJobPlan(db: Db, id: string, items: readonly PlanItem[]): JobRecord | undefined {
   const job = getJob(db, id)

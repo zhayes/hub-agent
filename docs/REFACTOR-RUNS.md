@@ -47,7 +47,7 @@
 | --- | --- |
 | 架构 | 执行底座 + 可替换决策者 |
 | 任务状态机 | 删除；`runs` 线性，终态不可回退，重试 = 新 run |
-| 计划 | `jobs.plan_json`，Pi 私有，runtime 不解析 |
+| 计划 | `jobs.plan_json`，Pi 用 `update_plan` 申报；runtime 不解释语义，只解析给 UI 画进度清单 |
 | 模式 | 交互与批处理共用一个 thread；「转后台」= thread 加 `job_id` |
 | 批处理入口 | 一段自然语言，Pi 自行拆解 |
 | 续跑 | 复用上个 run 的 `session_id` 走 `session/resume`；失败才降级新 session，并在 UI 标注「上下文已重置」 |
@@ -106,7 +106,7 @@ a2a   → runs
 | --- | --- | --- |
 | `agent_list` | — | `[{id,name,status,models?}]` |
 | `agent_models` | `agent` | `{providers:[{id,name,models:[{id,name,value}]}], efforts[]}` |
-| `agent_start` | `agent, prompt, cwd?, model?, effort?, mode?` | `{runId, sessionId, branch, worktree}` |
+| `agent_start` | `agent, prompt, cwd?, model?, effort?, mode?, sessionId?, planItem?` | `{runId, sessionId, branch, worktree}` |
 | `agent_status` | `runId` | `{status, startedAt, lastEventAt}` |
 | `agent_wait` | `runId, timeoutMs?` | `{ok, status, result?, error?}` |
 | `agent_send` | `runId, text` | `{ok}` |
@@ -115,6 +115,7 @@ a2a   → runs
 | `agent_transcript` | `runId, offset, limit` | 分页文本 |
 | `git_diff` | `runId` | `{files, diffstat, patch?}` |
 | `verify_run` | `runId, checks` | `{verdict, details}` |
+| `update_plan` | `items: [{id?, title}]` | `{items}`（写入 `jobs.plan_json`，仅后台任务可用） |
 | `ask_user` | `question, options?` | `{answer}` |
 
 约定：
@@ -324,7 +325,7 @@ CREATE UNIQUE INDEX uq_leases_active_write
 
 1. `run` 终态不可回退；重试 = 新 run。
 2. 没有 `parent_run` / `depends_on`；并行 = Pi 同一轮多次 `agent_start`。
-3. `jobs.plan_json` 不解析。
+3. `jobs.plan_json` 只用于展示：runtime 不据此调度，状态由绑定到该项的 `run` 推导（`runs.plan_item`）。
 4. `runs.idempotency_key` 唯一 → 重启重放不重复副作用。
 5. 同一 worktree 同时最多 1 个写租约。
 6. `require_verify=1` 时，最近 run 必须 verify pass 才能 `done`。
@@ -537,6 +538,12 @@ runtime/verify/runner.ts → verify/runner.ts
 - `require_verify=1`：`job_done` 前检查最近 run 的 verify。
 - 空转：比较最近 3 个 run 的 `changedFiles` 与 `error_code`。
 - 越界（装依赖/出网/HOME 外写）→ `blocked('needs_human')`，不是 failed。
+
+**UI**
+
+- 没有独立的「后台任务」页/菜单：job 就是会话的属性。会话里有 job 时，输入框上方固定一条任务条（状态、清单、绿勾/转圈/灰点、用时）。
+- 任务条只读：暂停/加预算/重试都不暴露；`blocked` 时用户在该会话里说一句话即恢复（服务端在 `POST /chat/threads/:id/messages` 里重新入队）。
+- 侧栏会话行按 job 状态显示转圈（跑）或「需要你」点（`blocked`），优先于线程自己的 `active`。
 
 **HTTP / CLI**
 

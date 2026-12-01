@@ -54,7 +54,6 @@ export function AppLayout(props: { children?: JSX.Element }) {
   const isSettings = (): boolean => path().startsWith('/settings')
 
   const title = (): string => {
-    if (path().startsWith('/jobs')) return app.t('jobsTitle')
     if (path().startsWith('/agents') || path().startsWith('/registry')) return app.t('agents')
     if (path().startsWith('/settings')) return app.t('settings')
     if (isChat()) return app.t('chat')
@@ -106,7 +105,6 @@ export function AppLayout(props: { children?: JSX.Element }) {
       label: app.t('primaryNavigation'),
       items: [
         { value: 'nav:/chat', label: app.t('navChat') },
-        { value: 'nav:/jobs', label: app.t('navJobs') },
         { value: 'nav:/agents', label: app.t('navAgents') },
         { value: 'nav:/settings', label: app.t('navSettings') },
       ],

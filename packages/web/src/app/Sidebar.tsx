@@ -75,8 +75,6 @@ export function Sidebar(props: SidebarProps) {
   const isAgents = (): boolean =>
     location.pathname.startsWith('/agents') || location.pathname.startsWith('/registry')
 
-  const isJobs = (): boolean => location.pathname.startsWith('/jobs')
-
   /* 设置是独立页面：脚注齿轮变成普通导航，active 态跟着路由走。 */
   const isSettings = (): boolean => location.pathname.startsWith('/settings')
 
@@ -113,8 +111,31 @@ export function Sidebar(props: SidebarProps) {
     return [...map.entries()].map(([path, items]) => ({ path, items }))
   })
 
-  /* 注意力：会话自己停在等人（runs-first 下没有审批实体）。 */
-  const needsYou = (item: ChatThreadSummary): boolean => waitingStatus(item)
+  /* 注意力：会话自己停在等人（runs-first 下没有审批实体），或它挂的后台任务卡住了。 */
+  const needsYou = (item: ChatThreadSummary): boolean =>
+    waitingStatus(item) || jobState(item) === 'blocked'
+
+  /**
+   * 会话上前台/后台的执行状态。
+   *
+   * job 跑完后线程仍可能是 `active`（tick 开始时置的），所以有 job 时以 job 为准：
+   * 否则卡住的会话会一直转圈，「需要你」也被淹了。
+   */
+  const jobState = (item: ChatThreadSummary): 'running' | 'blocked' | undefined => {
+    const job = app
+      .jobs()
+      .filter((entry) => entry.threadId === item.id && entry.status !== 'canceled')
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+    if (job === undefined) return undefined
+    if (job.status === 'blocked') return 'blocked'
+    if (job.status === 'queued' || job.status === 'running' || job.status === 'paused') {
+      return 'running'
+    }
+    return undefined
+  }
+
+  const spinning = (item: ChatThreadSummary): boolean =>
+    jobState(item) === 'running' || (item.status === 'active' && jobState(item) !== 'blocked')
 
   /* 当前会话所在的工作区：切到被折叠的组里时，它要自己展开（否则“跳到会话”后看不到那一行）。 */
   const currentGroupPath = (): string | undefined => {
@@ -153,7 +174,7 @@ export function Sidebar(props: SidebarProps) {
    */
   const groupState = (group: { items: ChatThreadSummary[] }): 'attention' | 'running' | 'idle' => {
     if (group.items.some(needsYou)) return 'attention'
-    if (group.items.some((item) => item.status === 'active')) return 'running'
+    if (group.items.some(spinning)) return 'running'
     return 'idle'
   }
 
@@ -358,23 +379,6 @@ export function Sidebar(props: SidebarProps) {
         aria-label={props.t('primaryNavigation')}
       >
         <a
-          href="/jobs"
-          class={navClass(isJobs())}
-          aria-current={isJobs() ? 'page' : undefined}
-          title={props.collapsed ? props.t('navJobs') : undefined}
-          onClick={() => props.onNavigate?.()}
-        >
-          <Icon name="clock" size={15} class="shrink-0" />
-          <Show when={!props.collapsed}>
-            <span class="min-w-0 flex-1 truncate">{props.t('navJobs')}</span>
-            <Show when={app.jobBadge() > 0}>
-              <span class="shrink-0 rounded-full bg-warning-soft px-1.5 text-badge text-warning">
-                {app.jobBadge()}
-              </span>
-            </Show>
-          </Show>
-        </a>
-        <a
           href="/agents"
           class={navClass(isAgents())}
           aria-current={isAgents() ? 'page' : undefined}
@@ -540,7 +544,7 @@ export function Sidebar(props: SidebarProps) {
                                 {item.title}
                               </span>
                               <Show
-                                when={item.status === 'active'}
+                                when={spinning(item)}
                                 fallback={
                                   <span
                                     class={`shrink-0 text-badge tabular-nums group-hover:opacity-0 ${
