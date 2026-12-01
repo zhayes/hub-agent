@@ -9,7 +9,6 @@ import { LoadingState } from '../../components/ui/LoadingState'
 import { RichText } from '../../components/ui/Markdown'
 import { ProcessRow } from '../../components/ui/ProcessRow'
 import { ProcessTrace } from '../../components/ui/ProcessTrace'
-import { toast } from '../../components/ui/Toaster'
 import {
   type AgentRow,
   type ChatMessage,
@@ -94,7 +93,6 @@ export function ChatView(props: ChatViewProps) {
   const [processOpen, setProcessOpen] = createSignal<Record<string, boolean>>({})
   const [answerOpen, setAnswerOpen] = createSignal<Record<string, boolean>>({})
   const [agentPicker, setAgentPicker] = createSignal(false)
-  const [handing, setHanding] = createSignal(false)
   let source: EventSource | undefined
   let listEl: HTMLDivElement | undefined
   let composerEl: HTMLTextAreaElement | undefined
@@ -342,21 +340,6 @@ export function ChatView(props: ChatViewProps) {
     }
   }
 
-  const handoff = async (): Promise<void> => {
-    const id = props.threadId
-    if (id === undefined || handing() || messages().length === 0) return
-    try {
-      setHanding(true)
-      await chatApi.handoff(id)
-      toast(props.t('jobQueued'))
-      void props.onRefreshThreads()
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setHanding(false)
-    }
-  }
-
   const answer = async (messageId: string, value: string): Promise<void> => {
     const id = props.threadId
     if (id === undefined) return
@@ -528,12 +511,6 @@ export function ChatView(props: ChatViewProps) {
           </span>
         </Show>
         <span class="flex-1" />
-        <Show when={props.threadId !== undefined && messages().length > 0}>
-          <Button variant="secondary" size="sm" disabled={handing()} onClick={() => void handoff()}>
-            <Icon name="play" size={13} />
-            {props.t('jobHandoff')}
-          </Button>
-        </Show>
       </header>
 
       <Show when={error() !== ''}>

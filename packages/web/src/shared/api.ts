@@ -505,12 +505,6 @@ export const chatApi = {
         body: JSON.stringify({ text }),
       },
     ),
-  /** 把当前会话转成后台 job（thread → job）。 */
-  handoff: (id: string, input: { prompt?: string; budget?: Partial<JobBudget> } = {}) =>
-    request<{ ok: true; job: JobRow }>(`/api/v1/chat/threads/${id}/handoff`, {
-      method: 'POST',
-      body: JSON.stringify(input),
-    }),
 }
 
 /* --- Agent presence (PLAN-AGENT-OFFICE §3.1) ------------------------------- */
