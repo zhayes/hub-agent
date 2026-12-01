@@ -379,31 +379,47 @@ export function ChatView(props: ChatViewProps) {
 
   const [runs, setRuns] = createSignal<RunRow[]>([])
   const [stripOpen, setStripOpen] = createSignal(true)
+  /** 轮询拉到的 job 自身（`update_plan` 写库不发 SSE，只能靠拉）。 */
+  const [jobLive, setJobLive] = createSignal<JobRow>()
 
-  const loadRuns = (id: string): void => {
-    void jobsApi
-      .runs(id)
-      .then((result) => setRuns(result.runs))
-      .catch(() => setRuns([]))
+  const jobView = createMemo<JobRow | undefined>(() => {
+    const base = job()
+    if (base === undefined) return undefined
+    const live = jobLive()
+    if (live === undefined || live.id !== base.id) return base
+    /* 服务端已经给出终态/暂停时以它为准，避免轮询值把状态拖回 running。 */
+    if (base.status !== 'queued' && base.status !== 'running') return base
+    return live
+  })
+
+  const refreshJob = (id: string): void => {
+    void Promise.all([
+      jobsApi.get(id).catch(() => undefined),
+      jobsApi.runs(id).catch(() => undefined),
+    ]).then(([jobResult, runsResult]) => {
+      if (jobResult !== undefined) setJobLive(jobResult.job)
+      if (runsResult !== undefined) setRuns(runsResult.runs)
+    })
   }
 
   createEffect(
     () => job()?.id,
     (id) => {
+      setJobLive(undefined)
       if (id === undefined) {
         setRuns([])
         return
       }
-      loadRuns(id)
+      refreshJob(id)
     },
   )
 
-  /* 任务在排队/跑的时候每 2.5s 刷一次 runs：SSE 只在终态推送，过程中靠轮询。 */
+  /* 任务在排队/跑的时候每 2.5s 刷一次：SSE 只在终态推送，清单/进度得靠轮询。 */
   createEffect(
     () => (jobActive() ? job()?.id : undefined),
     (id) => {
       if (id === undefined) return
-      const timer = window.setInterval(() => loadRuns(id), 2_500)
+      const timer = window.setInterval(() => refreshJob(id), 2_500)
       onCleanup(() => window.clearInterval(timer))
     },
   )
@@ -591,7 +607,7 @@ export function ChatView(props: ChatViewProps) {
         </Show>
       </div>
 
-      <Show when={job()}>
+      <Show when={jobView()}>
         {(current) => (
           <div class="flex-none px-5 pt-1">
             <div class="mx-auto w-full max-w-[720px]">

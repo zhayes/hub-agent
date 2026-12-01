@@ -115,7 +115,7 @@ a2a   → runs
 | `agent_transcript` | `runId, offset, limit` | 分页文本 |
 | `git_diff` | `runId` | `{files, diffstat, patch?}` |
 | `verify_run` | `runId, checks` | `{verdict, details}` |
-| `update_plan` | `items: [{id?, title}]` | `{items}`（写入 `jobs.plan_json`，仅后台任务可用） |
+| `update_plan` | `items: [{id?, title}]` | `{items}`（写入 `jobs.plan_json`，仅后台任务可用；**派活前必调**） |
 | `ask_user` | `question, options?` | `{answer}` |
 
 约定：
@@ -535,6 +535,7 @@ runtime/verify/runner.ts → verify/runner.ts
 - `claim`：`UPDATE jobs SET tick_owner=?, last_tick_at=? WHERE id=? AND (tick_owner IS NULL OR last_tick_at < ?)`，防双 daemon。
 - 每 tick 只跑**一轮**，会话里 Pi 说「还要继续」就留到下一 tick，避免单 tick 无限长。
 - 预算：`COUNT(runs WHERE job_id=?)` 与 `now-started_at` 检查在 `agent_start` 内执行（工具层，不是提示词层）。
+- 清单闸门：后台任务未 `update_plan` 时 `agent_start` 返回 `plan_required`（可重试）；`planItem` 不在清单里返回 `invalid_params` 并给出可用 id。
 - `require_verify=1`：`job_done` 前检查最近 run 的 verify。
 - 空转：比较最近 3 个 run 的 `changedFiles` 与 `error_code`。
 - 越界（装依赖/出网/HOME 外写）→ `blocked('needs_human')`，不是 failed。

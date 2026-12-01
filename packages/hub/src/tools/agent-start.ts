@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { type Static, Type } from 'typebox'
+import { getJob } from '../jobs/store'
 import { isPermissionMode } from '../policy/permission-mode'
 import type { RunError } from '../runs/types'
 import { newId } from '../shared/id'
@@ -72,6 +73,9 @@ export function createAgentStartTool(ctx: ToolContext): ModernTool {
 
       const budgetError = checkBudget(ctx.budget)
       if (budgetError !== undefined) return toolError(budgetError)
+
+      const planError = checkPlan(ctx, raw.planItem)
+      if (planError !== undefined) return toolError(planError)
 
       const runId = newId()
       const model =
@@ -169,4 +173,31 @@ function checkBudget(budget: ToolBudget | undefined): RunError | undefined {
     return { code: 'budget_exhausted', message: '已超过墙钟预算', retryable: false }
   }
   return undefined
+}
+
+/**
+ * 任务清单闸门：后台任务必须先 `update_plan` 再派活。
+ *
+ * 为什么要挡在工具层：光靠提示词，模型不调用就当没这回事，UI 上的任务条永远是空的。
+ * 这里拦下后返回可重试的错误，模型下一轮就会先去申报。普通会话（无 job）不受影响。
+ */
+function checkPlan(ctx: ToolContext, planItem: string | undefined): RunError | undefined {
+  if (ctx.jobId === undefined) return undefined
+  const job = getJob(ctx.db, ctx.jobId)
+  /* job 已经没了：不因为展示层拦住真正要干的活。 */
+  if (job === undefined) return undefined
+  if (job.plan.length === 0) {
+    return {
+      code: 'plan_required',
+      message: '先调用 update_plan 申报任务清单（3–8 项），再用 agent_start 派活',
+      retryable: true,
+    }
+  }
+  if (planItem === undefined) return undefined
+  if (job.plan.some((item) => item.id === planItem)) return undefined
+  return {
+    code: 'invalid_params',
+    message: `planItem 不在清单里：${planItem}（可用：${job.plan.map((item) => item.id).join(', ')}）`,
+    retryable: true,
+  }
 }
