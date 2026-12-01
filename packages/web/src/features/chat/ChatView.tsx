@@ -1,6 +1,7 @@
 import type { JSX } from '@solidjs/web'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { AgentAvatar } from '../../components/ui/AgentAvatar'
+import { BrandMark } from '../../components/ui/BrandMark'
 import { Button } from '../../components/ui/Button'
 import { fieldControl } from '../../components/ui/Field'
 import { Icon } from '../../components/ui/Icon'
@@ -464,8 +465,8 @@ export function ChatView(props: ChatViewProps) {
           when={messages().length > 0}
           fallback={
             <div class="flex min-h-[320px] flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-              <span class="grid size-12 place-items-center rounded-full bg-subtle text-ink-3">
-                <Icon name="message" size={20} />
+              <span class="grid size-16 place-items-center rounded-full bg-subtle text-accent">
+                <BrandMark size={34} />
               </span>
               <span class="text-section text-ink">{props.t('chatEmptyTitle')}</span>
               <Show
