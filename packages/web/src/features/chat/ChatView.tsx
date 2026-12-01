@@ -78,6 +78,9 @@ export function ChatView(props: ChatViewProps) {
   const [messages, setMessages] = createSignal<ChatMessage[]>([])
   const [text, setText] = createSignal(readUnsavedDraft())
   const [busy, setBusy] = createSignal(false)
+  /** 刚落下的选择，等 PATCH 回来再交还给 thread；连点多个 Agent 不会互相覆盖。 */
+  const [scopeOverride, setScopeOverride] = createSignal<string[]>()
+  let scopeRequest = 0
   const [permissionMode, setPermissionMode] = createSignal<PermissionMode>(readPermissionMode())
   const [error, setError] = createSignal('')
   const [now, setNow] = createSignal(Date.now())
@@ -91,7 +94,6 @@ export function ChatView(props: ChatViewProps) {
   let composerEl: HTMLTextAreaElement | undefined
 
   const workspace = (): string => thread()?.worktree ?? draft.workspace() ?? ''
-  const scoped = (): string[] => thread()?.runSettings?.agents ?? []
 
   const mergeMessage = (message: ChatMessage): void => {
     setMessages((previous) => {
@@ -191,6 +193,9 @@ export function ChatView(props: ChatViewProps) {
     () => props.threadId,
     (id) => {
       closeStream()
+      /* 换会话就不能带着上一条的乐观选择。 */
+      scopeRequest += 1
+      setScopeOverride(undefined)
       if (id === undefined) {
         setThread(undefined)
         setMessages([])
@@ -229,7 +234,8 @@ export function ChatView(props: ChatViewProps) {
   }
 
   const toggleAgent = (name: string): void => {
-    const current = scoped()
+    /* 用「界面看到的」选择当基线：草稿期这个值是 draft.agents()，不是 thread 的。 */
+    const current = selectedAgentScope()
     const next = current.includes(name)
       ? current.filter((item) => item !== name)
       : [...current, name]
@@ -238,10 +244,20 @@ export function ChatView(props: ChatViewProps) {
       draft.setAgents(next)
       return
     }
+    setScopeOverride(next)
+    scopeRequest += 1
+    const generation = scopeRequest
     void chatApi
       .setRunSettings(active.id, { agents: next })
-      .then((result) => setThread(result.thread))
-      .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))
+      .then((result) => {
+        setThread(result.thread)
+        /* 只回收自己这一次；后面还有请求在飞时别把它的乐观值抹掉。 */
+        if (generation === scopeRequest) setScopeOverride(undefined)
+      })
+      .catch((cause) => {
+        if (generation === scopeRequest) setScopeOverride(undefined)
+        setError(cause instanceof Error ? cause.message : String(cause))
+      })
   }
 
   const send = async (): Promise<void> => {
@@ -342,7 +358,12 @@ export function ChatView(props: ChatViewProps) {
     setAnswerOpen((previous) => ({ ...previous, [id]: !previous[id] }))
   }
 
-  const selectedAgentScope = createMemo(() => (thread() === undefined ? draft.agents() : scoped()))
+  const selectedAgentScope = createMemo<string[]>(() => {
+    const override = scopeOverride()
+    if (override !== undefined) return override
+    const current = thread()
+    return current === undefined ? draft.agents() : (current.runSettings?.agents ?? [])
+  })
 
   const turns = createMemo<Turn[]>(() => {
     const groups = new Map<number, ChatMessage[]>()
@@ -631,10 +652,19 @@ export function ChatView(props: ChatViewProps) {
                         draft.setAgents([])
                         return
                       }
+                      setScopeOverride([])
+                      scopeRequest += 1
+                      const generation = scopeRequest
                       void chatApi
                         .setRunSettings(current.id, { agents: [] })
-                        .then((result) => setThread(result.thread))
-                        .catch(() => undefined)
+                        .then((result) => {
+                          setThread(result.thread)
+                          if (generation === scopeRequest) setScopeOverride(undefined)
+                        })
+                        .catch((cause) => {
+                          if (generation === scopeRequest) setScopeOverride(undefined)
+                          setError(cause instanceof Error ? cause.message : String(cause))
+                        })
                     }}
                     onClose={() => setAgentPicker(false)}
                   />
