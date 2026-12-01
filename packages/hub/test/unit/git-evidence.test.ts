@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { capPatch } from '../../src/adapters/acp/git-evidence'
+import { capPatch } from '../../src/agent/acp/git-evidence'
 
 describe('capPatch', () => {
   it('keeps a patch that fits', () => {

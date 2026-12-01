@@ -1,9 +1,9 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
-import { AgentHost } from '../../agent-host/agent-host'
-import type { SandboxProvider } from '../../sandbox/types'
-import { HubError } from '../../shared/errors'
-import { hubDir } from '../../shared/paths'
+import { AgentHost } from '../agent/host/agent-host'
+import type { SandboxProvider } from '../sandbox/types'
+import { HubError } from '../shared/errors'
+import { hubDir } from '../shared/paths'
 import { decodeWorkspaceBundle, type WorkspaceManifest } from './bundle'
 import { createAgentHostGitRunner, type GitRunner, revParse } from './git'
 

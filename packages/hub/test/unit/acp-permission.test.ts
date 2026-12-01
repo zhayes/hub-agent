@@ -9,7 +9,7 @@ import {
   assessToolCall,
   decidePermission,
   toPermissionResponse,
-} from '../../src/runtime/acp-permission'
+} from '../../src/policy/tool-permission'
 
 function call(kind: ToolCallUpdate['kind'], command?: string): ToolCallUpdate {
   return {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import type { PickDirectoryOutcome } from '../../src/agent-host/native-picker'
+import type { PickDirectoryOutcome } from '../../src/agent/host/native-picker'
 import { createHttpApp } from '../../src/interfaces/http/app'
 import { type Db, openDatabase } from '../../src/storage/db'
 import { migrate } from '../../src/storage/migrate'

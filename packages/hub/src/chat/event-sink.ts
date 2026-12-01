@@ -1,8 +1,8 @@
-import type { AcpExecutionEvent } from '../../adapters/acp/event'
+import type { AcpExecutionEvent } from '../agent/acp/event'
 import type { ChatProgressStage } from '../../domain/chat'
 import { asChatMessageId, type ChatThreadId } from '../../domain/ids'
-import type { Db } from '../../storage/db'
-import { appendChatMessage, updateChatMessage } from '../../storage/queries/chat'
+import type { Db } from '../storage/db'
+import { appendChatMessage, updateChatMessage } from '../storage/queries/chat'
 
 /**
  * ACP 事件 → 可读过程行。

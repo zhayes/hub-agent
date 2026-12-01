@@ -4,16 +4,16 @@ import { Command } from 'commander'
 import { createBrainFromEnv } from '../../brain/create-brain'
 import type { VerificationCheck } from '../../domain/entities'
 import { runAcpTask } from '../../runtime/acp-run'
-import { adoptAgent, loginAgent, verifyAgent } from '../../runtime/agent-adopt'
-import { scanAgents } from '../../runtime/agent-discovery/scan'
-import { addAgent, listAgents, resolveAgent } from '../../runtime/agent-registry'
+import { adoptAgent, loginAgent, verifyAgent } from '../../agent/adopt'
+import { scanAgents } from '../../agent/discovery/scan'
+import { addAgent, listAgents, resolveAgent } from '../../agent/registry'
 import { decideApproval, listApprovals } from '../../runtime/approval'
 import { runGoalWithBrain } from '../../runtime/brain-run'
 import { answerClarification } from '../../runtime/clarify'
 import { listDecisions } from '../../runtime/decision-record'
 import { cancelTask } from '../../runtime/recovery/cancel'
 import { pauseTask, resumeTask } from '../../runtime/recovery/pause'
-import { leasesForExecution } from '../../runtime/workspace/lease'
+import { leasesForExecution } from '../../workspace/lease'
 import { runParallelAgents } from '../../runtime/workspace/parallel'
 import {
   abortWorktreeSession,
@@ -21,7 +21,7 @@ import {
   createWorktreeSession,
   finalizeWorktreeSession,
   type WorktreeSession,
-} from '../../runtime/workspace/session'
+} from '../../workspace/session'
 import { sandboxExecUsable } from '../../sandbox/probe'
 import { createSrtProvider } from '../../sandbox/srt-driver'
 import type { SandboxNetworkMode } from '../../sandbox/types'

@@ -5,7 +5,7 @@ import {
   listLeases,
   releaseLease,
   sweepExpiredLeases,
-} from '../../src/runtime/workspace/lease'
+} from '../../src/workspace/lease'
 import { type Db, openDatabase } from '../../src/storage/db'
 import { migrate } from '../../src/storage/migrate'
 

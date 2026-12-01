@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AgentHost } from '../../src/agent-host/agent-host'
+import { AgentHost } from '../../src/agent/host/agent-host'
 import { createSrtProvider } from '../../src/sandbox/srt-driver'
 
 /**

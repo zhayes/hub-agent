@@ -8,7 +8,7 @@ import {
   asTimestamp,
 } from '../../src/domain/ids'
 import { emptyState } from '../../src/domain/machine'
-import { addAgent, markAgentSeen } from '../../src/runtime/agent-registry'
+import { addAgent, markAgentSeen } from '../../src/agent/registry'
 import { type Db, openDatabase } from '../../src/storage/db'
 import { migrate } from '../../src/storage/migrate'
 import { derivePresence, listAgentPresence } from '../../src/storage/queries/agent-presence'

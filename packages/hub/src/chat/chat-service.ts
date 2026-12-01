@@ -13,9 +13,9 @@ import {
   type ChatThreadId,
 } from '../../domain/ids'
 import type { PermissionMode } from '../../domain/status'
-import type { SandboxProvider } from '../../sandbox/types'
-import { HubError } from '../../shared/errors'
-import type { Db } from '../../storage/db'
+import type { SandboxProvider } from '../sandbox/types'
+import { HubError } from '../shared/errors'
+import type { Db } from '../storage/db'
 import {
   appendChatMessage,
   type ChatThreadSummary,
@@ -27,11 +27,11 @@ import {
   pruneChatProgress,
   updateChatMessage,
   updateChatThread,
-} from '../../storage/queries/chat'
+} from '../storage/queries/chat'
 import { loadState } from '../../storage/queries/state'
 import { appendEvent } from '../../storage/write/events'
 import { runAcpWithRetry } from '../acp-retry'
-import { listAgents, resolveAgent, setAgentStatus } from '../agent-registry'
+import { listAgents, resolveAgent, setAgentStatus } from '../agent/registry'
 import type { RunGoalWithBrainOptions, RunProgressStep } from '../brain-run'
 import { runGoalWithBrain } from '../brain-run'
 import { answerClarification } from '../clarify'

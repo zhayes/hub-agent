@@ -11,15 +11,15 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { allowedDirsOf, filterPatch } from '../../src/runtime/workspace/allowlist'
-import { encodeWorkspaceBundle } from '../../src/runtime/workspace/bundle'
-import type { GitRunner } from '../../src/runtime/workspace/git'
+import { allowedDirsOf, filterPatch } from '../../src/workspace/allowlist'
+import { encodeWorkspaceBundle } from '../../src/workspace/bundle'
+import type { GitRunner } from '../../src/workspace/git'
 import {
   collectWorkspaceDiff,
   destroyWorkspace,
   materializeWorkspace,
-} from '../../src/runtime/workspace/materialize'
-import { collectWorkspace } from '../../src/runtime/workspace/snapshot'
+} from '../../src/workspace/materialize'
+import { collectWorkspace } from '../../src/workspace/snapshot'
 
 const cleanup: string[] = []
 const originalHome = process.env.HUBAGENT_HOME

@@ -1,14 +1,14 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import type { AgentHost } from '../../agent-host/agent-host'
+import type { AgentHost } from '../agent/host/agent-host'
 import type {
   VerificationCheck,
   VerificationCheckResult,
   VerificationRun,
 } from '../../domain/entities'
 import { asExecutionId, asTimestamp, asVerificationRunId } from '../../domain/ids'
-import type { SandboxNetworkMode } from '../../sandbox/types'
-import { newId } from '../../shared/id'
+import type { SandboxNetworkMode } from '../sandbox/types'
+import { newId } from '../shared/id'
 
 /**
  * Verification Runner：确定性验收，不调用被验收 Agent，不采信其自述。

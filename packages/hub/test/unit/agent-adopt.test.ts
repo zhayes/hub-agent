@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { adoptAgent, loginAgent, verifyAgent } from '../../src/runtime/agent-adopt'
-import type { Catalog } from '../../src/runtime/agent-discovery/catalog'
-import { findAgentByName } from '../../src/runtime/agent-registry'
+import { adoptAgent, loginAgent, verifyAgent } from '../../src/agent/adopt'
+import type { Catalog } from '../../src/agent/discovery/catalog'
+import { findAgentByName } from '../../src/agent/registry'
 import type {
   SandboxDescription,
   SandboxedCommand,

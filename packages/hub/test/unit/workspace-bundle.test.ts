@@ -3,7 +3,7 @@ import {
   decodeWorkspaceBundle,
   encodeWorkspaceBundle,
   type WorkspaceEntry,
-} from '../../src/runtime/workspace/bundle'
+} from '../../src/workspace/bundle'
 
 const manifest = {
   version: 1 as const,

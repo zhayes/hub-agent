@@ -1,11 +1,11 @@
 import { mkdirSync, rmSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
-import { AgentHost } from '../../agent-host/agent-host'
-import type { SandboxNetworkMode, SandboxProvider } from '../../sandbox/types'
-import { HubError } from '../../shared/errors'
-import { newId } from '../../shared/id'
-import { hubDir } from '../../shared/paths'
-import type { Db } from '../../storage/db'
+import { AgentHost } from '../agent/host/agent-host'
+import type { SandboxNetworkMode, SandboxProvider } from '../sandbox/types'
+import { HubError } from '../shared/errors'
+import { newId } from '../shared/id'
+import { hubDir } from '../shared/paths'
+import type { Db } from '../storage/db'
 import { completeTaskAfterDelivery } from './finalize'
 import {
   addWorktree,

@@ -1,7 +1,7 @@
 import { ReadableStream, WritableStream } from 'node:stream/web'
 import { TextDecoder, TextEncoder } from 'node:util'
 import { ndJsonStream, type Stream } from '@agentclientprotocol/sdk'
-import type { AgentExit, AgentProcess, AgentProcessEvent } from '../../agent-host/types'
+import type { AgentExit, AgentProcess, AgentProcessEvent } from '../host/types'
 import { HubError } from '../../shared/errors'
 
 /**

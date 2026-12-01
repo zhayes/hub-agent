@@ -1,5 +1,5 @@
 import type { ChatRunSettings } from '../../domain/chat'
-import type { AgentRecord } from '../agent-registry'
+import type { AgentRecord } from '../agent/registry'
 
 /**
  * 会话级运行设置 → 运行时参数。

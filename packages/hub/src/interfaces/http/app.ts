@@ -5,16 +5,16 @@ import { Hono } from 'hono'
 import {
   pickDirectory as nativePickDirectory,
   type PickDirectoryOutcome,
-} from '../../agent-host/native-picker'
+} from '../../agent/host/native-picker'
 import { isDeliveryMode, normalizeRunSettings } from '../../domain/chat'
 import { asChatThreadId } from '../../domain/ids'
 import { isPermissionMode } from '../../domain/status'
 import { acceptExecution, rejectExecution } from '../../runtime/acceptance'
-import { adoptAgent, loginAgent, verifyAgent } from '../../runtime/agent-adopt'
-import { scanAgents } from '../../runtime/agent-discovery/scan'
-import { listAgents, removeAgent, setAgentStatus } from '../../runtime/agent-registry'
+import { adoptAgent, loginAgent, verifyAgent } from '../../agent/adopt'
+import { scanAgents } from '../../agent/discovery/scan'
+import { listAgents, removeAgent, setAgentStatus } from '../../agent/registry'
 import { decideApproval, listApprovals } from '../../runtime/approval'
-import type { ChatService } from '../../runtime/chat/chat-service'
+import type { ChatService } from '../../chat/chat-service'
 import { getClarification } from '../../runtime/clarify'
 import { listDecisions } from '../../runtime/decision-record'
 import {
@@ -23,7 +23,7 @@ import {
   parseModelPatch,
   readModelConfig,
   writeModelConfig,
-} from '../../runtime/model-config/model-config'
+} from '../../brain/model-config/model-config'
 import { readTaskFile } from '../../runtime/task-files'
 import { deliverTask } from '../../runtime/workspace/deliver'
 import type { SandboxProvider } from '../../sandbox/types'

@@ -1,5 +1,5 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk'
-import type { AcpExecutionEvent } from '../adapters/acp/event'
+import type { AcpExecutionEvent } from '../agent/acp/event'
 
 /**
  * transcript 落盘前的瘦身。

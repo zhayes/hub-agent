@@ -9,7 +9,7 @@ import {
   parseChooseFolderOutput,
   pickDirectory,
   resetPickerState,
-} from '../../src/agent-host/native-picker'
+} from '../../src/agent/host/native-picker'
 
 const dirs: string[] = []
 

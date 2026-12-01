@@ -2,8 +2,8 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AgentHost } from '../../src/agent-host/agent-host'
-import type { AgentTimeouts } from '../../src/agent-host/types'
+import { AgentHost } from '../../src/agent/host/agent-host'
+import type { AgentTimeouts } from '../../src/agent/host/types'
 import type {
   SandboxDescription,
   SandboxedCommand,

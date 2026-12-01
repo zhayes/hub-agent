@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { allowedDirsOf, filterPatch, isDeniedPath } from '../../src/runtime/workspace/allowlist'
-import type { WorkspaceManifest } from '../../src/runtime/workspace/bundle'
+import { allowedDirsOf, filterPatch, isDeniedPath } from '../../src/workspace/allowlist'
+import type { WorkspaceManifest } from '../../src/workspace/bundle'
 
 function manifest(paths: readonly string[]): WorkspaceManifest {
   return {

@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AcpClient } from '../../src/adapters/acp/client'
-import type { AcpExecutionEvent } from '../../src/adapters/acp/event'
-import { AgentHost } from '../../src/agent-host/agent-host'
-import type { AgentTimeouts } from '../../src/agent-host/types'
+import { AcpClient } from '../../src/agent/acp/client'
+import type { AcpExecutionEvent } from '../../src/agent/acp/event'
+import { AgentHost } from '../../src/agent/host/agent-host'
+import type { AgentTimeouts } from '../../src/agent/host/types'
 import type {
   SandboxDescription,
   SandboxedCommand,

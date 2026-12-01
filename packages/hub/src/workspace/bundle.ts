@@ -1,5 +1,5 @@
 import { gunzipSync, gzipSync } from 'node:zlib'
-import { HubError } from '../../shared/errors'
+import { HubError } from '../shared/errors'
 
 /**
  * 工作区快照的线格式（PLAN-CROSS-MACHINE-WORKSPACE §3.4）。

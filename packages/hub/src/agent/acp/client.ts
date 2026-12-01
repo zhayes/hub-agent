@@ -10,7 +10,7 @@ import {
   type RequestPermissionResponse,
   type SendRequestOptions,
 } from '@agentclientprotocol/sdk'
-import type { AgentExit, AgentProcess } from '../../agent-host/types'
+import type { AgentExit, AgentProcess } from '../host/types'
 import { HubError } from '../../shared/errors'
 import { type AcpExecutionEvent, mapSessionUpdate, permissionEvent } from './event'
 import { type AcpTransport, createAcpTransport } from './transport'

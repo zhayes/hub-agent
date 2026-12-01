@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { HubError } from '../../shared/errors'
+import { HubError } from '../shared/errors'
 import { isDeniedPath } from './allowlist'
 import {
   assertSafeRelativePath,

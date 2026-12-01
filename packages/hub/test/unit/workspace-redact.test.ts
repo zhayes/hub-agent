@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { buildRedactor } from '../../src/runtime/workspace/redact'
+import { buildRedactor } from '../../src/workspace/redact'
 
 let root = ''
 

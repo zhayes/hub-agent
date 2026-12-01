@@ -1,6 +1,6 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
-import type { SandboxedCommand, SandboxProvider } from '../sandbox/types'
-import { HubError } from '../shared/errors'
+import type { SandboxedCommand, SandboxProvider } from '../../sandbox/types'
+import { HubError } from '../../shared/errors'
 import type {
   AgentExit,
   AgentExitReason,

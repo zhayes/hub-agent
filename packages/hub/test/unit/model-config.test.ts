@@ -8,7 +8,7 @@ import {
   parseModelPatch,
   readModelConfig,
   writeModelConfig,
-} from '../../src/runtime/model-config/model-config'
+} from '../../src/brain/model-config/model-config'
 import { HubError } from '../../src/shared/errors'
 
 function tempDir(): string {

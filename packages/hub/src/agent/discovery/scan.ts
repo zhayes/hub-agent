@@ -1,5 +1,5 @@
 import type { Db } from '../../storage/db'
-import { type AgentRecord, listAgents } from '../agent-registry'
+import { type AgentRecord, listAgents } from '../registry'
 import {
   type Catalog,
   type CatalogEntry,

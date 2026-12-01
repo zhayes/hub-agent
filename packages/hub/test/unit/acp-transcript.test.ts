@@ -1,7 +1,7 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk'
 import { describe, expect, it } from 'vitest'
-import type { AcpExecutionEvent } from '../../src/adapters/acp/event'
-import { slimTranscriptEvent } from '../../src/runtime/acp-transcript'
+import type { AcpExecutionEvent } from '../../src/agent/acp/event'
+import { slimTranscriptEvent } from '../../src/runs/slim-event'
 
 const meta = { 'codebuddy.ai/traceId': 't-1', 'codebuddy.ai/messageId': 'm-1' }
 

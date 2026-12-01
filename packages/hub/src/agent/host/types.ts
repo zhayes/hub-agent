@@ -1,4 +1,4 @@
-import type { SandboxProvider, SandboxSpec } from '../sandbox/types'
+import type { SandboxProvider, SandboxSpec } from '../../sandbox/types'
 
 /**
  * AgentHost 的进程级契约（M3）。

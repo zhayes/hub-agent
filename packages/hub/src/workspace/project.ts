@@ -1,7 +1,7 @@
 import { basename } from 'node:path'
-import { HubError } from '../../shared/errors'
-import { newId } from '../../shared/id'
-import type { Db } from '../../storage/db'
+import { HubError } from '../shared/errors'
+import { newId } from '../shared/id'
+import type { Db } from '../storage/db'
 
 export interface ProjectRecord {
   id: string

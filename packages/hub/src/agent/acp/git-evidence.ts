@@ -1,4 +1,4 @@
-import type { AgentHost } from '../../agent-host/agent-host'
+import type { AgentHost } from '../host/agent-host'
 import type { SandboxNetworkMode } from '../../sandbox/types'
 import { newId } from '../../shared/id'
 

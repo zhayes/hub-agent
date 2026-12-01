@@ -1,9 +1,9 @@
-import { measureResult } from '../../brain/result-text'
+import { measureResult } from '../brain/result-text'
 import type { BrainHistory, HistoryResultRow } from '../../brain/types'
 import type { ChatThreadId } from '../../domain/ids'
 import type { DomainState } from '../../domain/machine'
-import type { Db } from '../../storage/db'
-import { listChatThreadTaskIds } from '../../storage/queries/chat'
+import type { Db } from '../storage/db'
+import { listChatThreadTaskIds } from '../storage/queries/chat'
 
 /** 目录最多几条（ADR 0037）。 */
 export const HISTORY_RESULT_LIMIT = 8

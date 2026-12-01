@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { asAgentId, asTimestamp } from '../../src/domain/ids'
-import { collectAgentOutputs } from '../../src/runtime/chat/agent-outputs'
+import { collectAgentOutputs } from '../../src/chat/agent-outputs'
 import { IDS, seed } from './domain-fixtures'
 
 const names = new Map([

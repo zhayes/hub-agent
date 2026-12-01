@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
-import type { SandboxSpec } from '../sandbox/types'
-import { HubError } from '../shared/errors'
+import type { SandboxSpec } from '../../sandbox/types'
+import { HubError } from '../../shared/errors'
 import { SandboxedAgentProcess } from './process'
 import {
   type AgentExit,

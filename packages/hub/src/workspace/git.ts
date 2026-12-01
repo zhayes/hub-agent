@@ -1,6 +1,6 @@
-import type { AgentHost } from '../../agent-host/agent-host'
-import type { SandboxNetworkMode } from '../../sandbox/types'
-import { HubError } from '../../shared/errors'
+import type { AgentHost } from '../agent/host/agent-host'
+import type { SandboxNetworkMode } from '../sandbox/types'
+import { HubError } from '../shared/errors'
 
 export interface GitResult {
   ok: boolean

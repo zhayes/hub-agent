@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { addAgent, listAgents, markAgentSeen, resolveAgent } from '../../src/runtime/agent-registry'
+import { addAgent, listAgents, markAgentSeen, resolveAgent } from '../../src/agent/registry'
 import { type Db, openDatabase } from '../../src/storage/db'
 import { migrate } from '../../src/storage/migrate'
 

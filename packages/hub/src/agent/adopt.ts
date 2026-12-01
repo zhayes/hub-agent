@@ -2,26 +2,26 @@ import { homedir } from 'node:os'
 import type { SandboxProvider } from '../sandbox/types'
 import { HubError } from '../shared/errors'
 import type { Db } from '../storage/db'
-import { type Catalog, loadBuiltinCatalog } from './agent-discovery/catalog'
+import { type Catalog, loadBuiltinCatalog } from './discovery/catalog'
 import {
   type DetectContext,
   evaluateDetect,
   expandHome,
   renderCommand,
-} from './agent-discovery/detect'
+} from './discovery/detect'
 import {
   type AuthenticateResult,
   authenticateAgent,
   type ProbeResult,
   probeAgent,
-} from './agent-probe'
+} from './probe'
 import {
   type AgentRecord,
   addAgent,
   findAgentByName,
   recordAgentProbe,
   setAgentCatalog,
-} from './agent-registry'
+} from './registry'
 
 /**
  * 接入 = 写注册表 + 绑定目录条目 + 验证连接。

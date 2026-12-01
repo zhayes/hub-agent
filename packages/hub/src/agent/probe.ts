@@ -1,12 +1,12 @@
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { InitializeResponse } from '@agentclientprotocol/sdk'
-import { AcpClient } from '../adapters/acp/client'
-import { AgentHost } from '../agent-host/agent-host'
+import { AcpClient } from './acp/client'
+import { AgentHost } from './host/agent-host'
 import type { SandboxProvider } from '../sandbox/types'
 import { HubError } from '../shared/errors'
 import { newId } from '../shared/id'
-import type { AgentRecord } from './agent-registry'
+import type { AgentRecord } from './registry'
 
 /**
  * 探测 / 登录一个已注册 Agent（ADR 0021）。
