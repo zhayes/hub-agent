@@ -30,7 +30,7 @@ import { addJobBudget, createJob, getJob, listJobs, updateJob } from '../../jobs
 import type { JobsRunner } from '../../jobs/tick'
 import type { JobBudget, JobStatus } from '../../jobs/types'
 import { isPermissionMode } from '../../policy/permission-mode'
-import { getRun } from '../../runs/store'
+import { getRun, listRunsByJob } from '../../runs/store'
 import { readTranscriptPage } from '../../runs/transcript'
 import type { SandboxProvider } from '../../sandbox/types'
 import { HubError } from '../../shared/errors'
@@ -654,6 +654,14 @@ export function createHttpApp(options: HttpAppOptions): Hono {
     return job === undefined
       ? context.json({ code: 'NOT_FOUND', message: 'job not found' }, 404)
       : context.json({ ok: true, job })
+  })
+
+  app.get('/api/v1/jobs/:id/runs', (context) => {
+    const job = getJob(db, context.req.param('id'))
+    if (job === undefined) {
+      return context.json({ code: 'NOT_FOUND', message: 'job not found' }, 404)
+    }
+    return context.json({ ok: true, runs: listRunsByJob(db, job.id) })
   })
 
   for (const [action, status] of [

@@ -54,11 +54,11 @@ export function AppLayout(props: { children?: JSX.Element }) {
   const isSettings = (): boolean => path().startsWith('/settings')
 
   const title = (): string => {
+    if (path().startsWith('/jobs')) return app.t('jobsTitle')
     if (path().startsWith('/agents') || path().startsWith('/registry')) return app.t('agents')
-    if (path().startsWith('/approvals')) return app.t('approvals')
     if (path().startsWith('/settings')) return app.t('settings')
     if (isChat()) return app.t('chat')
-    return app.t('tasks')
+    return app.t('chat')
   }
 
   /* 浮层挂在 layout 上，路由不会把它卸载：跳转时必须自己关掉。
@@ -106,9 +106,8 @@ export function AppLayout(props: { children?: JSX.Element }) {
       label: app.t('primaryNavigation'),
       items: [
         { value: 'nav:/chat', label: app.t('navChat') },
+        { value: 'nav:/jobs', label: app.t('navJobs') },
         { value: 'nav:/agents', label: app.t('navAgents') },
-        { value: 'nav:/tasks', label: app.t('navTasks') },
-        { value: 'nav:/approvals', label: app.t('navApprovals') },
         { value: 'nav:/settings', label: app.t('navSettings') },
       ],
     },

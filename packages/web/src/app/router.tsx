@@ -2,6 +2,7 @@ import { createRouter, type RouteDefinition } from '@solidjs/router'
 import { DevUiView } from '../dev/DevUiView'
 import { AgentsRoute } from '../routes/AgentsRoute'
 import { ChatRoute } from '../routes/ChatRoute'
+import { JobsRoute } from '../routes/JobsRoute'
 import { NotFoundRoute } from '../routes/NotFoundRoute'
 import { RegistryRoute } from '../routes/RegistryRoute'
 import { SettingsRoute } from '../routes/SettingsRoute'
@@ -21,6 +22,7 @@ const routes: RouteDefinition[] = [
       { path: '/', component: ChatRoute },
       { path: '/chat', component: ChatRoute },
       { path: '/chat/:id', component: ChatRoute },
+      { path: '/jobs', component: JobsRoute },
       { path: '/agents', component: AgentsRoute },
       { path: '/registry', component: RegistryRoute },
       { path: '/settings', component: SettingsRoute },

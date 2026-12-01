@@ -362,39 +362,20 @@ export interface ChatThreadSummary extends ChatThread {
 export interface ChatMessage {
   id: string
   threadId: string
+  /** 工具卡/文本所属的那次派活。 */
+  runId?: string
+  seq: number
+  turnSeq: number
   role: 'user' | 'assistant' | 'system'
-  kind:
-    | 'text'
-    | 'plan'
-    | 'task'
-    | 'result'
-    | 'error'
-    | 'approval'
-    | 'clarification'
-    | 'progress'
-    | 'auth'
+  kind: 'text' | 'thought' | 'tool' | 'notice' | 'error' | 'ask_user'
   content: string
-  goalId?: string
-  taskId?: string
-  approvalId?: string
-  clarificationId?: string
   agentName?: string
-  stage?:
-    | 'thinking'
-    | 'planned'
-    | 'dispatching'
-    | 'retrying'
-    | 'waiting'
-    | 'completed'
-    | 'failed'
-    | 'tool'
-    | 'thought'
-    | 'output'
-  /**
-   * 这一行的结构化明细（JSON）。两种形态同住一列：
-   * 工具行是 `command/path/output`，步骤行是 `subtaskId/executionId/peer/verdict/plan`。
-   */
+  /** tool 行：pending | running | ok | error。 */
+  status?: 'pending' | 'running' | 'ok' | 'error'
+  /** 结构化明细（工具入参/结果、ask_user options）。 */
   detail?: string
+  /** null = 还在流；非 null = 已定稿。 */
+  finalizedAt?: string
   updatedAt?: string
   createdAt: string
 }
@@ -494,15 +475,15 @@ export const chatApi = {
       `/api/v1/chat/threads/${id}${query === '' ? '' : `?${query}`}`,
     )
   },
-  answer: (id: string, clarificationId: string, answer: string) =>
-    request<{ thread: ChatThread; messages: ChatMessage[] }>(
-      `/api/v1/chat/threads/${id}/clarifications/${clarificationId}/answer`,
-      { method: 'POST', body: JSON.stringify({ answer }) },
-    ),
-  resume: (id: string, agentName?: string) =>
+  answer: (id: string, messageId: string, answer: string) =>
+    request<{ thread: ChatThread; messages: ChatMessage[] }>(`/api/v1/chat/threads/${id}/answers`, {
+      method: 'POST',
+      body: JSON.stringify({ messageId, answer }),
+    }),
+  resume: (id: string) =>
     request<{ thread: ChatThread; messages: ChatMessage[] }>(`/api/v1/chat/threads/${id}/resume`, {
       method: 'POST',
-      body: JSON.stringify(agentName === undefined ? {} : { agentName }),
+      body: '{}',
     }),
   rename: (id: string, title: string) =>
     request<{ thread: ChatThread }>(`/api/v1/chat/threads/${id}`, {
@@ -524,8 +505,12 @@ export const chatApi = {
         body: JSON.stringify({ text }),
       },
     ),
-  clarification: (id: string) =>
-    request<{ clarification: ClarificationView }>(`/api/v1/clarifications/${id}`),
+  /** 把当前会话转成后台 job（thread → job）。 */
+  handoff: (id: string, input: { prompt?: string; budget?: Partial<JobBudget> } = {}) =>
+    request<{ ok: true; job: JobRow }>(`/api/v1/chat/threads/${id}/handoff`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
 }
 
 /* --- Agent presence (PLAN-AGENT-OFFICE §3.1) ------------------------------- */
@@ -763,4 +748,87 @@ export const a2aApi = {
       method: 'PUT',
       body: JSON.stringify(input),
     }),
+}
+
+/* --- Jobs (批处理) --------------------------------------------------------- */
+
+export type JobStatus = 'queued' | 'running' | 'paused' | 'blocked' | 'done' | 'canceled'
+
+export interface JobBudget {
+  maxRuns: number
+  maxWallClockSec: number
+  maxParallel: number
+}
+
+export interface JobRow {
+  id: string
+  prompt: string
+  projectId: string
+  threadId: string
+  status: JobStatus
+  blockedReason?: string
+  budget: JobBudget
+  requireVerify: boolean
+  deadlineAt?: string
+  createdAt: string
+  startedAt?: string
+  endedAt?: string
+  lastTickAt?: string
+  tickOwner?: string
+}
+
+export interface RunRow {
+  id: string
+  threadId: string
+  jobId?: string
+  stepSeq: number
+  agentId: string
+  status: string
+  stopReason?: string
+  errorCode?: string
+  errorMessage?: string
+  resultText?: string
+  modelProvider?: string
+  modelId?: string
+  startedAt: string
+  endedAt?: string
+}
+
+export const jobsApi = {
+  list: (status?: string) =>
+    request<{ jobs: JobRow[] }>(
+      `/api/v1/jobs${status === undefined || status === '' ? '' : `?status=${encodeURIComponent(status)}`}`,
+    ),
+  get: (id: string) => request<{ job: JobRow }>(`/api/v1/jobs/${id}`),
+  runs: (id: string) => request<{ runs: RunRow[] }>(`/api/v1/jobs/${id}/runs`),
+  create: (input: {
+    prompt: string
+    worktree?: string
+    threadId?: string
+    budget?: Partial<JobBudget>
+    requireVerify?: boolean
+  }) =>
+    request<{ job: JobRow; thread?: ChatThread }>('/api/v1/jobs', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  pause: (id: string) =>
+    request<{ job: JobRow }>(`/api/v1/jobs/${id}/pause`, { method: 'POST', body: '{}' }),
+  resume: (id: string) =>
+    request<{ job: JobRow }>(`/api/v1/jobs/${id}/resume`, { method: 'POST', body: '{}' }),
+  cancel: (id: string) =>
+    request<{ job: JobRow }>(`/api/v1/jobs/${id}/cancel`, { method: 'POST', body: '{}' }),
+  budget: (id: string, delta: Partial<JobBudget>) =>
+    request<{ job: JobRow }>(`/api/v1/jobs/${id}/budget`, {
+      method: 'POST',
+      body: JSON.stringify(delta),
+    }),
+}
+
+export const runsApi = {
+  get: (id: string) => request<{ run: RunRow }>(`/api/v1/runs/${id}`),
+  transcript: (id: string, offset = 0, limit = 50) =>
+    request<{ entries: unknown[]; total: number; nextOffset: number | null }>(
+      `/api/v1/runs/${id}/transcript?offset=${offset}&limit=${limit}`,
+    ),
 }

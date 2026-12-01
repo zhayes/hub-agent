@@ -33,9 +33,7 @@ export function ChatRoute() {
   return <ChatSurface threadId={threadId()} />
 }
 
-/**
- * 对话正文的可复用外壳：路由与任务深链共用同一份接线，避免两处各写一遍。
- */
+/** 对话正文的可复用外壳：路由与深链共用同一份接线，避免两处各写一遍。 */
 export function ChatSurface(props: { threadId?: string }) {
   const app = useApp()
   const navigate = useNavigate()
@@ -53,13 +51,9 @@ export function ChatSurface(props: { threadId?: string }) {
       threadId={props.threadId}
       locale={app.locale()}
       t={app.t}
-      events={app.events()}
-      tasks={app.tasks()}
-      approvals={app.approvals()}
       agents={app.agents()}
       onOpenThread={(id) => navigate(`/chat/${id}`)}
       onRefreshThreads={app.refreshThreads}
-      onRefresh={app.refresh}
       onClearThread={() => navigate('/chat')}
     />
   )

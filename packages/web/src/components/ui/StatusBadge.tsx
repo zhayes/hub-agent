@@ -7,6 +7,7 @@ export function statusTone(status: string): StatusTone {
   if (
     status === 'completed' ||
     status === 'succeeded' ||
+    status === 'done' ||
     status === 'pass' ||
     status === 'passed' ||
     status === 'verified' ||

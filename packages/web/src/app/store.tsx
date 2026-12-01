@@ -7,18 +7,15 @@ import {
   onSettled,
   useContext,
 } from 'solid-js'
-import { toast } from '../components/ui/Toaster'
 import { readCachedSummaries, writeCachedSummaries } from '../features/chat/store'
 import {
   type AgentRow,
-  type ApprovalRow,
   api,
   type ChatThreadSummary,
   chatApi,
-  type Decision,
   getToken,
-  type TaskRow,
-  type TaskView,
+  type JobRow,
+  jobsApi,
 } from '../shared/api'
 import { detectLocale, isLocale, type Locale, type Translator, translate } from '../shared/i18n'
 import { createTheme, type ThemeController } from '../shared/theme'
@@ -26,14 +23,13 @@ import { createTheme, type ThemeController } from '../shared/theme'
 export type Connection = 'live' | 'connecting' | 'offline'
 
 export interface AppStore {
-  tasks: Accessor<TaskRow[]>
   agents: Accessor<AgentRow[]>
-  approvals: Accessor<ApprovalRow[]>
   /** Conversation summaries; the sidebar and the chat both read this one list. */
   threads: Accessor<ChatThreadSummary[]>
-  selected: Accessor<TaskView | undefined>
-  decisions: Accessor<Decision[]>
-  events: Accessor<string[]>
+  /** 后台任务（jobs）。 */
+  jobs: Accessor<JobRow[]>
+  /** 需要人介入的 job 数（blocked）——徽标与标题计数用它。 */
+  jobBadge: Accessor<number>
   error: Accessor<string>
   token: Accessor<string>
   locale: Accessor<Locale>
@@ -44,8 +40,7 @@ export interface AppStore {
   t: Translator
   refresh: () => Promise<void>
   refreshThreads: () => Promise<void>
-  openTask: (id: string, clearError?: boolean) => Promise<void>
-  decide: (id: string, action: 'approve' | 'reject') => Promise<void>
+  refreshJobs: () => Promise<void>
   setLocale: (locale: Locale) => void
 }
 
@@ -62,14 +57,25 @@ function readLocale(): Locale {
   return detectLocale(Array.from(navigator.languages ?? [navigator.language]))
 }
 
+/** 通知只在用户授权后发；被拒绝时静默降级为 badge。 */
+function notifyBlocked(job: JobRow): void {
+  if (typeof Notification === 'undefined') return
+  if (Notification.permission !== 'granted') return
+  try {
+    new Notification('HubAgent · 后台任务需要你', { body: job.prompt.slice(0, 120) })
+  } catch {
+    // 通知失败不影响使用
+  }
+}
+
+function applyTitle(badge: number): void {
+  document.title = badge > 0 ? `(${badge}) HubAgent` : 'HubAgent'
+}
+
 export function AppProvider(props: { children: JSX.Element }) {
-  const [tasks, setTasks] = createSignal<TaskRow[]>([])
   const [agents, setAgents] = createSignal<AgentRow[]>([])
-  const [approvals, setApprovals] = createSignal<ApprovalRow[]>([])
   const [threads, setThreads] = createSignal<ChatThreadSummary[]>(readCachedSummaries() ?? [])
-  const [selected, setSelected] = createSignal<TaskView>()
-  const [decisions, setDecisions] = createSignal<Decision[]>([])
-  const [events, setEvents] = createSignal<string[]>([])
+  const [jobs, setJobs] = createSignal<JobRow[]>([])
   const [error, setError] = createSignal('')
   const [token] = createSignal(getToken())
   const [locale, setLocaleSignal] = createSignal<Locale>(readLocale())
@@ -82,6 +88,7 @@ export function AppProvider(props: { children: JSX.Element }) {
   let refreshAgain = false
 
   const t: Translator = (key, params) => translate(locale(), key, params)
+  const jobBadge = (): number => jobs().filter((job) => job.status === 'blocked').length
 
   const setLocale = (next: Locale): void => {
     setLocaleSignal(next)
@@ -93,44 +100,26 @@ export function AppProvider(props: { children: JSX.Element }) {
     }
   }
 
-  const openTask = async (id: string, clearError = true): Promise<void> => {
-    try {
-      if (clearError) setError('')
-      const [task, decision] = await Promise.all([api.task(id), api.decisions(id)])
-      setSelected(task)
-      setDecisions(decision.decisions)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    }
-  }
-
   const loadSnapshot = async (): Promise<void> => {
     if (getToken() === '') return
     try {
       setError('')
-      const [taskResult, agentResult, approvalResult, threadResult] = await Promise.all([
-        api.tasks(),
+      const [agentResult, threadResult, jobResult] = await Promise.all([
         api.agents(),
-        api.approvals(),
         chatApi.threads(),
+        jobsApi.list(),
       ])
-      setTasks(taskResult.tasks)
       setAgents(agentResult.agents)
-      setApprovals(approvalResult.approvals)
       setThreads(threadResult.threads)
       writeCachedSummaries(threadResult.threads)
+      setJobs(jobResult.jobs)
+      applyTitle(jobResult.jobs.filter((job) => job.status === 'blocked').length)
       setLastSyncedAt(new Date().toISOString())
-      /* 只刷新已经打开的那张详情：不再“列表一变就自动选中第一条”。
-         自动选中会把“看一下任务页”变成“改了当前上下文”，是隐藏副作用。 */
-      const current = selected()
-      if (current !== undefined) await openTask(current.task.id, false)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
   }
 
-  /* 侧栏在发送、重命名、归档、删除之后要立刻看到变化：单独刷新会话摘要，
-     不重取任务与审批。 */
   const refreshThreads = async (): Promise<void> => {
     if (getToken() === '') return
     try {
@@ -142,8 +131,18 @@ export function AppProvider(props: { children: JSX.Element }) {
     }
   }
 
-  /* 单飞：事件来一串只跑一次；跑的过程中又来事件，就在结束后补跑一次。
-     以前一条 SSE 事件触发一次全量重取，10 事件/秒就是 10 次风暴。 */
+  const refreshJobs = async (): Promise<void> => {
+    if (getToken() === '') return
+    try {
+      const result = await jobsApi.list()
+      setJobs(result.jobs)
+      applyTitle(result.jobs.filter((job) => job.status === 'blocked').length)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
+
+  /* 单飞：事件来一串只跑一次；跑的过程中又来事件，就在结束后补跑一次。 */
   const refresh = async (): Promise<void> => {
     if (refreshing !== undefined) {
       refreshAgain = true
@@ -161,7 +160,6 @@ export function AppProvider(props: { children: JSX.Element }) {
     }
   }
 
-  /* 尾随去抖：一串事件只在停下 350ms 后同步一次。 */
   const scheduleRefresh = (): void => {
     if (refreshTimer !== undefined) return
     refreshTimer = window.setTimeout(() => {
@@ -170,18 +168,8 @@ export function AppProvider(props: { children: JSX.Element }) {
     }, 350)
   }
 
-  const decide = async (id: string, action: 'approve' | 'reject'): Promise<void> => {
-    try {
-      await (action === 'approve' ? api.approve(id) : api.reject(id))
-      await refresh()
-      /* The list re-renders without the row, so confirm the decision explicitly. */
-      toast(t(action))
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    }
-  }
-
-  const connectEvents = (): void => {
+  /* job 流：快照一次 + 增量 job.update；blocked 首次出现时发通知。 */
+  const connectJobs = (): void => {
     source?.close()
     const current = getToken()
     if (current === '') {
@@ -189,22 +177,49 @@ export function AppProvider(props: { children: JSX.Element }) {
       return
     }
     setConnection('connecting')
-    source = new EventSource(
-      `/api/v1/events/stream?sinceSeq=0&token=${encodeURIComponent(current)}`,
-    )
+    source = new EventSource(`/api/v1/jobs/stream?token=${encodeURIComponent(current)}`)
     source.addEventListener('open', () => setConnection('live'))
-    source.addEventListener('hubagent', (event) => {
-      setEvents((previous) => [event.data, ...previous].slice(0, 30))
-      scheduleRefresh()
+    source.addEventListener('snapshot', (event) => {
+      try {
+        const payload = JSON.parse(event.data) as { jobs?: JobRow[] }
+        if (Array.isArray(payload.jobs)) {
+          setJobs(payload.jobs)
+          applyTitle(payload.jobs.filter((job) => job.status === 'blocked').length)
+        }
+      } catch {
+        // 坏帧忽略
+      }
+    })
+    source.addEventListener('job', (event) => {
+      try {
+        const job = JSON.parse(event.data) as JobRow
+        setJobs((previous) => {
+          const index = previous.findIndex((item) => item.id === job.id)
+          const next =
+            index === -1
+              ? [...previous, job]
+              : previous.map((item) => (item.id === job.id ? job : item))
+          if (job.status === 'blocked') notifyBlocked(job)
+          applyTitle(next.filter((item) => item.status === 'blocked').length)
+          return next
+        })
+      } catch {
+        // 坏帧忽略
+      }
     })
     source.addEventListener('error', () => setConnection('connecting'))
   }
 
   onSettled(() => {
     document.documentElement.lang = locale()
+    applyTitle(0)
     if (token() !== '') {
       void refresh()
-      connectEvents()
+      connectJobs()
+      /* 用户授权后才有通知；拒绝就不打扰。 */
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        void Notification.requestPermission().catch(() => undefined)
+      }
     }
   })
   onCleanup(() => {
@@ -213,13 +228,10 @@ export function AppProvider(props: { children: JSX.Element }) {
   })
 
   const value: AppStore = {
-    tasks,
     agents,
-    approvals,
     threads,
-    selected,
-    decisions,
-    events,
+    jobs,
+    jobBadge,
     error,
     token,
     locale,
@@ -229,8 +241,7 @@ export function AppProvider(props: { children: JSX.Element }) {
     t,
     refresh,
     refreshThreads,
-    openTask,
-    decide,
+    refreshJobs,
     setLocale,
   }
 

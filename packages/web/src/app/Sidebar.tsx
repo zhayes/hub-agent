@@ -12,7 +12,6 @@ import {
   writeFoldedWorkspaces,
 } from '../features/chat/store'
 import { type ChatThreadSummary, chatApi } from '../shared/api'
-import { deriveAttention } from '../shared/attention'
 import { relativeTime } from '../shared/format'
 import type { Locale, Translator } from '../shared/i18n'
 import { RAIL_WIDTH, SIDEBAR_WIDTH, shell } from './shell'
@@ -75,6 +74,8 @@ export function Sidebar(props: SidebarProps) {
   const isAgents = (): boolean =>
     location.pathname.startsWith('/agents') || location.pathname.startsWith('/registry')
 
+  const isJobs = (): boolean => location.pathname.startsWith('/jobs')
+
   /* 设置是独立页面：脚注齿轮变成普通导航，active 态跟着路由走。 */
   const isSettings = (): boolean => location.pathname.startsWith('/settings')
 
@@ -111,17 +112,8 @@ export function Sidebar(props: SidebarProps) {
     return [...map.entries()].map(([path, items]) => ({ path, items }))
   })
 
-  /* 注意力只用一个点：会话自己停在等人，或者它的 task 有待批的审批。 */
-  const attentionTaskIds = createMemo<ReadonlySet<string>>(() => {
-    const ids = new Set<string>()
-    for (const item of deriveAttention({ approvals: app.approvals(), tasks: app.tasks() })) {
-      if (item.taskId !== undefined) ids.add(item.taskId)
-    }
-    return ids
-  })
-
-  const needsYou = (item: ChatThreadSummary): boolean =>
-    waitingStatus(item) || (item.taskId !== undefined && attentionTaskIds().has(item.taskId))
+  /* 注意力：会话自己停在等人（runs-first 下没有审批实体）。 */
+  const needsYou = (item: ChatThreadSummary): boolean => waitingStatus(item)
 
   /* 当前会话所在的工作区：切到被折叠的组里时，它要自己展开（否则“跳到会话”后看不到那一行）。 */
   const currentGroupPath = (): string | undefined => {
@@ -379,6 +371,23 @@ export function Sidebar(props: SidebarProps) {
         class={`mt-1.5 flex flex-none flex-col gap-0.5 ${props.collapsed ? 'items-center' : ''}`}
         aria-label={props.t('primaryNavigation')}
       >
+        <a
+          href="/jobs"
+          class={navClass(isJobs())}
+          aria-current={isJobs() ? 'page' : undefined}
+          title={props.collapsed ? props.t('navJobs') : undefined}
+          onClick={() => props.onNavigate?.()}
+        >
+          <Icon name="clock" size={15} class="shrink-0" />
+          <Show when={!props.collapsed}>
+            <span class="min-w-0 flex-1 truncate">{props.t('navJobs')}</span>
+            <Show when={app.jobBadge() > 0}>
+              <span class="shrink-0 rounded-full bg-warning-soft px-1.5 text-badge text-warning">
+                {app.jobBadge()}
+              </span>
+            </Show>
+          </Show>
+        </a>
         <a
           href="/agents"
           class={navClass(isAgents())}

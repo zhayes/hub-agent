@@ -605,7 +605,25 @@ runtime/verify/runner.ts → verify/runner.ts
 
 - `pnpm build:web` + `pnpm test:visual` 快照重生成
 - 桌面 1280 与 1440 两档无溢出
-- e2e：badge 计数、通知触发（stub Notification）
+- e2e：badge 计数、通知触发（stub Notification）。
+
+#### Step 5 进展（已落地，后端配套）
+
+- **对话页重写** `features/chat/ChatView.tsx`：渲染新消息模型 `text / thought / tool / notice / error / ask_user`；工具卡带 `status`（running/ok/error）与可展开的 command/output；失败行带「重试」（= `resume`）；头部有「转后台」（= `handoff`）。删除了任务 lane 体系（`run-model.ts`）、`RunDock.tsx`、`shared/attention.ts` 与其测试。
+- **任务（Jobs）页**：`features/jobs/JobsView.tsx` + `routes/JobsRoute.tsx`（`/jobs`）：新建（prompt + 目录 + maxRuns）、暂停/继续/取消/加预算、展开看每个 job 的 runs。后端新增 `GET /api/v1/jobs/:id/runs`。
+- **store** `app/store.tsx`：去掉 tasks/approvals/decisions/events 与 `/events/stream`，改为 `jobs` + `/api/v1/jobs/stream`（snapshot + job.update）；`jobBadge` 计 blocked，写 `document.title` 前缀；blocked 首次出现时发 Web Notification（需授权，拒绝则降级为 badge）。
+- **导航**：`AppLayout` 标题/命令面板、`Sidebar` 导航改为 会话 / 任务(Jobs) / Agent / 设置；侧栏 Jobs 行带 blocked 计数。
+- **API**：`ChatMessage` 改为新 kind + `status/runId/seq/turnSeq/finalizedAt`；新增 `jobsApi` / `runsApi`；`chatApi.answer` 改走 `/answers`，新增 `chatApi.handoff`。
+- **i18n**：新增 jobs/chat 文案（en + zh）；zh 文案遵守自带字体子集（`cjk-chars.txt`），未重新生成字体。
+
+**与计划的偏差**：
+1. `features/agents/office/*`（3D 舞台）**保留**未删：它只依赖 `agents/presence`（已改为 runs 版），删掉属于独立项，留待后续决定（计划允许“如要保留需另立项”）。
+2. `shared/api.ts` 里旧的 task/approval/delivery 方法与类型暂留（无调用方、指向已移除端点），属于待清理的死代码。
+3. 旧 `/tasks`、`/approvals` 空集合兼容端点仍在（后端），Step 5 之后已无 UI 依赖，可在后续删除。
+
+**验收（自动化）**：`pnpm typecheck / lint（0 error）/ arch / test:unit（362 passed）/ build:web` 全绿。视觉快照（`test:visual`）未重生成。
+
+**待手工**：桌面 1280/1440 无溢出、badge 计数与通知授权、真实 e2e（派活 → 换模型 → 转后台 → job 跑完）。
 
 ---
 
