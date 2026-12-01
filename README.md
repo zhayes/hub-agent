@@ -116,7 +116,6 @@ docs/                  PRD、架构、计划、ADR、UI 规范
 - Codex / Claude Code 需要额外的 ACP 适配器，未安装时在接入页显示「不可接入」。
 - Pi（`@earendil-works/pi-coding-agent`）是 Brain 的 SDK，不是 ACP Agent，不在目录里。
 - 验收默认转人工复核时，任务会停在 `waiting_input`，需要显式处理。
-- 控制台需要 WebGL2 才能显示 `/agents` 3D 舞台；接入页不受影响。
 
 ## 开发
 

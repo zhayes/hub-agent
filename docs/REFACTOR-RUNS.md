@@ -637,7 +637,7 @@ runtime/verify/runner.ts → verify/runner.ts
 - **i18n**：新增 jobs/chat 文案（en + zh）；zh 文案遵守自带字体子集（`cjk-chars.txt`），未重新生成字体。
 
 **与计划的偏差**：
-1. `features/agents/office/*`（3D 舞台）**保留**未删：它只依赖 `agents/presence`（已改为 runs 版），删掉属于独立项，留待后续决定（计划允许“如要保留需另立项”）。
+1. `features/agents/office/*`（3D 舞台）当时**保留**未删，后来在 ADR 0042 中整体删除，`/agents` 改为 2D 传送带（`features/agents/stage/**`），数据只用 `GET /api/v1/agents/activity`。
 2. `shared/api.ts` 里旧的 task/approval/delivery 方法与类型暂留（无调用方、指向已移除端点），属于待清理的死代码。
 3. 旧 `/tasks`、`/approvals` 空集合兼容端点仍在（后端），Step 5 之后已无 UI 依赖，可在后续删除。
 

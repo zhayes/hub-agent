@@ -231,33 +231,36 @@ async function mockApi(page: Page): Promise<void> {
         },
       })
     if (path === '/api/v1/agents') return route.fulfill({ json: { ok: true, agents: [] } })
-    if (path === '/api/v1/agents/presence')
+    if (path === '/api/v1/agents/activity')
       return route.fulfill({
         json: {
           ok: true,
           asOf: '2026-01-01T12:00:00Z',
           agents: [
+            { id: 'a1', name: 'Claude Code', status: 'online' },
+            { id: 'a2', name: 'dsh', status: 'online' },
+          ],
+          runs: [
             {
-              id: 'a1',
-              name: 'Claude Code',
-              status: 'online',
-              presence: 'busy',
-              networkMode: 'agent-managed',
-              allowedWrite: [],
-              allowedDomains: [],
-              capabilities: ['fs'],
-              parallelCount: 0,
-              pendingApprovals: [],
-              activity: {
-                executionId: 'exe1',
-                executionStatus: 'running',
-                taskId: 'task1',
-                taskTitle: 'Fix the login redirect loop',
-                subtaskId: 's2',
-                subtaskTitle: 'Move the cookie read after jar sync',
-                attempt: 2,
-                waitingOn: null,
-              },
+              id: 'r1',
+              agentId: 'a1',
+              agentName: 'Claude Code',
+              threadId: 't1',
+              threadTitle: 'Fix login redirect',
+              status: 'running',
+              label: 'Fix the login redirect loop',
+              startedAt: '2026-01-01T11:56:00Z',
+            },
+            {
+              id: 'r2',
+              agentId: 'a2',
+              agentName: 'dsh',
+              threadId: 't2',
+              threadTitle: 'Cookie jar',
+              status: 'succeeded',
+              label: 'Move the cookie read after jar sync',
+              startedAt: '2026-01-01T11:40:00Z',
+              endedAt: '2026-01-01T11:48:00Z',
             },
           ],
         },
@@ -398,12 +401,9 @@ const pages = [
   { name: 'settings', path: '/settings' },
   { name: 'settings-connections', path: '/settings/connections' },
   { name: 'registry', path: '/registry' },
-  /* 现场是 WebGL 画布，像素比对不稳；截图用阻断态（确定性 DOM），3D 现场只做 axe。 */
-  { name: 'agents-unsupported', path: '/agents?unsupported=1' },
+  /* 调度台是 DOM + CSS，位置由固定时钟推出，像素比对是确定的。 */
+  { name: 'agents', path: '/agents' },
 ] as const
-
-/** 只做 axe、不做像素的目的地（3D 画布）。 */
-const axeOnly = [{ name: 'agents', path: '/agents' }] as const
 
 const themes = ['light', 'dark'] as const
 
@@ -436,7 +436,7 @@ for (const theme of themes) {
   }
 }
 
-for (const target of [...pages, ...axeOnly]) {
+for (const target of pages) {
   test(`${target.name} has no critical or serious axe violations`, async ({ page }) => {
     await page.clock.setFixedTime(FIXED_NOW)
     await page.addInitScript(() => {

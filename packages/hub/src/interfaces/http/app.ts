@@ -44,7 +44,7 @@ import type { SandboxProvider } from '../../sandbox/types'
 import { HubError } from '../../shared/errors'
 import { hubDir, resolvePiAgentDir } from '../../shared/paths'
 import type { Db } from '../../storage/db'
-import { listAgentPresence } from '../../storage/queries/agent-presence'
+import { listAgentActivity } from '../../storage/queries/run-activity'
 import { parseModelOptions } from '../../tools/model-options'
 import { ensureProject } from '../../workspace/project'
 
@@ -496,8 +496,9 @@ export function createHttpApp(options: HttpAppOptions): Hono {
     }
   })
 
-  app.get('/api/v1/agents/presence', (context) =>
-    context.json({ ok: true, ...listAgentPresence(db) }),
+  /* 调度台读模型：注册的 Agent + 最近两小时与仍在跑的 run（只读）。 */
+  app.get('/api/v1/agents/activity', (context) =>
+    context.json({ ok: true, ...listAgentActivity(db) }),
   )
 
   app.delete('/api/v1/agents/:name', (context) => {

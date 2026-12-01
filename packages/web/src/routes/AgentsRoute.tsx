@@ -1,6 +1,6 @@
 import { AgentsPage } from '../features/agents/AgentsPage'
 
-/** `/agents`：Agent 目的地的「现场」分段（3D Dispatch Floor）。 */
+/** `/agents`：调度台（2D 传送带，见 ADR 0042）。 */
 export function AgentsRoute() {
   return <AgentsPage />
 }

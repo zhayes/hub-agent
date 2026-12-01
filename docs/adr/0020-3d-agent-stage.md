@@ -1,7 +1,8 @@
 # ADR 0020：Agent Office —— 3D-only 的 Agent 舞台
 
-- **状态：** 已接受（Accepted）；A1–A6 首轮实现随本 ADR 落地（2026-11-25）
+- **状态：** 已被取代（Superseded）——见 ADR 0042；原结论保留在下方
 - **日期：** 2026-11-25
+- **被取代：** 2026-12-02（`/agents` 改为 2D 传送带，删除 `three`）
 - **相关：** `docs/PLAN-AGENT-OFFICE.md`、`docs/PRD.md` §6.3 / §9.2 / §14.4 / §14.5、`docs/ARCHITECTURE.md` §8、`docs/UI-SPEC.md` §11、ADR 0003 / 0004 / 0019
 - **视觉基线：** `preview/agent-office-3d.html`、`preview/screenshots/agent-office-*.png`
 
@@ -91,3 +92,15 @@
 - reduced motion 静态不丢信息；8+6 60fps；页面隐藏暂停。
 - HUD/抽屉键盘可达；canvas `aria-hidden`；axe 0 critical/serious。
 - 旧 Agents 表格删除；无运行时 2D 回退。
+
+## 6. 复审 / 变更（2026-12-02）
+
+**结论：本 ADR 的 3D 方案被 ADR 0042 取代。** 原决策不变地保留在上文，便于追溯当时为什么选 3D。
+
+取代理由（摘要）：
+
+1. 3D 唯一真正产出的信息（谁在、谁在忙、谁需要你）在会话行、侧栏与任务条里更准更快；
+2. 为喂 3D 契约，presence 读模型长期返回空标题、假子任务与恒空的审批列表，审批端点也已删除；
+3. 约 3650 行 + 520 kB chunk 与 `three` 边界测试的持续成本换不回增量信息。
+
+替换后：`/agents` 为 2D 传送带；数据只走 `GET /api/v1/agents/activity`；UI 依赖白名单移除 `three`。

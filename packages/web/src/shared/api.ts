@@ -188,7 +188,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const api = {
   task: (id: string) => request<TaskView & { ok: boolean }>(`/api/v1/tasks/${id}`),
   agents: () => request<{ agents: AgentRow[] }>('/api/v1/agents'),
-  presence: () => request<AgentPresenceResponse>('/api/v1/agents/presence'),
+  activity: () => request<AgentActivityResponse>('/api/v1/agents/activity'),
   scanAgents: () =>
     request<{ ok: boolean } & CatalogScan>('/api/v1/agents/scan', { method: 'POST' }),
   adoptAgent: (catalogId: string, variantId?: string) =>
@@ -213,9 +213,6 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ status }),
     }),
-  approvals: () => request<{ approvals: ApprovalRow[] }>('/api/v1/approvals'),
-  approve: (id: string) => request(`/api/v1/approvals/${id}/approve`, { method: 'POST' }),
-  reject: (id: string) => request(`/api/v1/approvals/${id}/reject`, { method: 'POST' }),
 }
 
 export interface ModelConfigView {
@@ -466,65 +463,41 @@ export const chatApi = {
     ),
 }
 
-/* --- Agent presence (PLAN-AGENT-OFFICE §3.1) ------------------------------- */
+/* --- Agent 活动（调度台） -------------------------------------------------- */
 
-export type PresenceState =
-  | 'discovered'
-  | 'starting'
-  | 'initializing'
-  | 'online'
-  | 'busy'
-  | 'degraded'
-  | 'offline'
-  | 'error'
-  | 'disabled'
-
-export interface AgentActivity {
-  executionId: string
-  executionStatus: string
-  taskId: string
-  taskTitle: string
-  subtaskId: string
-  subtaskTitle: string
-  step?: number
-  steps?: number
-  attempt: number
-  startedAt?: string
-  waitingOn: 'permission' | 'input' | null
-}
-
-export interface AgentApprovalSummary {
-  id: string
-  resource: string
-  riskLevel: string
-  requestedAt: string
-}
-
-export interface AgentLastEvent {
-  type: string
-  at: string
-}
-
-export interface AgentPresence {
+export interface ActivityAgent {
   id: string
   name: string
+  /** agents 表的原始 status（不派生、不修改）。 */
   status: string
-  presence: PresenceState
-  lastSeenAt?: string
-  networkMode: string
-  allowedWrite: string[]
-  allowedDomains: string[]
-  capabilities: string[]
-  activity?: AgentActivity
-  parallelCount: number
-  pendingApprovals: AgentApprovalSummary[]
-  lastEvent?: AgentLastEvent
 }
 
-export interface AgentPresenceResponse {
+export type ActivityRunStatus =
+  | 'starting'
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'canceled'
+  | 'interrupted'
+
+export interface ActivityRun {
+  id: string
+  agentId: string
+  agentName: string
+  threadId: string
+  threadTitle?: string
+  status: ActivityRunStatus | string
+  /** 派活 prompt 的首行；缺省时用会话标题或短 id 代替。 */
+  label?: string
+  startedAt: string
+  endedAt?: string
+}
+
+export interface AgentActivityResponse {
   ok: boolean
   asOf: string
-  agents: AgentPresence[]
+  agents: ActivityAgent[]
+  runs: ActivityRun[]
 }
 
 /* --- Cross-machine connections (PLAN-A2A-CONNECTIONS §5.3) ------------------ */

@@ -47,30 +47,19 @@ Production implementation plan: `docs/WEB-CONSOLE-PLAN.md`.
 - Threads and Context each have a collapse control in their header; the conversation header keeps both toggles.
 - Collapsed Context exposes a clickable vertical rail.
 
-## Agent Office — 3D dispatch floor
+## 调度台（Agent 活动）· 2D
 
-`preview/agent-office-3d.html`（视觉 spike，配套计划 `docs/PLAN-AGENT-OFFICE.md`）。
-
-ES module + import map，**必须经 HTTP 打开**（`file://` 下浏览器会因 CORS 拒绝加载模块）：
+生产页 `/agents` 是传送带（v10 设计稿）：`docs/design/agents-stage-v10.html`，
+说明见 `docs/design/agents-stage.md`，决策见 ADR 0042。
 
 ```bash
-python3 -m http.server 4173 --directory preview
-open 'http://127.0.0.1:4173/agent-office-3d.html'
+open 'docs/design/agents-stage-v10.html'
+# 定格某一分钟：?t=748（= 12:28）；暗色：以上地址加 #dark
 ```
-
-查询参数：
-
-- `?theme=light|dark` —— 明/暗；
-- `?freeze=1` —— 确定性快照（固定布局、固定姿态），供截图/视觉回归；
-- `?motion=reduced` —— 降动效（同样信息量）；
-- `?agent=claude` —— 启动后聚焦该 Agent 并打开抽屉；
-- `?unsupported=1` —— 强制阻断态，用于核对「无 2D 兜底」文案。
 
 要点：
 
-- **3D-only**：环境不支持就显示阻断卡（WebGL2 检测 + 诊断 + `hubagent agents` 提示），不提供名单/表格兜底。
-- 演示链路：工单打印 → 进门 → 空位蓝图 → 工位弹起 → 落座 → 工作 → 举手/暂停 → 盖章 → DONE 墙 → 折桌 → 离场 → bench。
-- `preview/vendor/three.module.js` 是 three r169 的本地副本（MIT），只为预览离线可跑；生产由构建产物引入，不依赖 CDN。
-- 截图：`preview/screenshots/agent-office-{light,dark,drawer,mobile,unsupported}.png`。
-
-基线唯一：`preview/agent-office-3d.html`。早期那个带 2D 名单兜底的变体已删除（与本计划「环境不支持就是不支持」冲突）。
+- 纯 CSS + DOM，无 WebGL、无 `three`；主线只看 `GET /api/v1/agents/activity`。
+- 一条会走的传送带 = 时间轴：任务按 `started_at` 落位、随时刻左移，同一 10 分钟格叠成一摞。
+- 不写字：状态靠位置、明暗、边框与状态点；空窗口时页面才补一句说明。
+- 只动真数据：货位来自 run 的 `started_at`，吊索来自 `status = running`，不造假进度。
