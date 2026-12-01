@@ -1,11 +1,14 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import type { JSX } from '@solidjs/web'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { AgentAvatar } from '../../components/ui/AgentAvatar'
 import { Button } from '../../components/ui/Button'
 import { fieldControl } from '../../components/ui/Field'
 import { Icon } from '../../components/ui/Icon'
+import { LoadingState } from '../../components/ui/LoadingState'
 import { RichText } from '../../components/ui/Markdown'
-import { StatusDot } from '../../components/ui/StatusBadge'
-import { Textarea } from '../../components/ui/Textarea'
+import { ProcessRow } from '../../components/ui/ProcessRow'
+import { ProcessTrace } from '../../components/ui/ProcessTrace'
+
 import { toast } from '../../components/ui/Toaster'
 import {
   type AgentRow,
@@ -14,18 +17,17 @@ import {
   chatApi,
   getToken,
 } from '../../shared/api'
-import { shortenId } from '../../shared/format'
 import type { Locale, Translator } from '../../shared/i18n'
 import { AgentPicker } from './AgentPicker'
 import { draft } from './draft'
 import {
+  forgetThread,
   readCachedThread,
   readPermissionMode,
   readUnsavedDraft,
   rememberThread,
   rememberWorkspace,
   writeCachedThread,
-  writePermissionMode,
   writeUnsavedDraft,
 } from './store'
 
@@ -40,10 +42,34 @@ export interface ChatViewProps {
 }
 
 /**
+ * 一个回合：同一次发言之后的全部落子。
+ *
+ * 旧模型按 stage 分轨，新模型只有 `turnSeq`：用户说一句算一回合，
+ * 期间的思考 / 工具 / 状态行都归到这里，最后一条 `text` 是回答。
+ */
+interface Turn {
+  key: string
+  user: ChatMessage[]
+  /** 过程区：thought / tool / notice，以及回答之前的 assistant 正文。 */
+  steps: ChatMessage[]
+  answer?: ChatMessage
+  /** 需要人答复的问题；不折叠，要你拍板的事不能藏起来。 */
+  asks: ChatMessage[]
+  errors: ChatMessage[]
+  startedAt: number
+  endedAt: number
+}
+
+/** 长回答默认折成预览：与旧版同一档阈值。 */
+const ANSWER_COLLAPSE_CHARS = 1_000
+const ANSWER_COLLAPSE_LINES = 18
+
+/**
  * 对话页（runs-first）。
  *
  * 每行是一条消息：`text` / `thought` / `tool` / `notice` / `ask_user` / `error`。
- * 派活、等待、失败换模型都由 Pi 通过工具完成，界面只如实渲染它落下的行。
+ * 界面按回合把它们排成「过程 + 回答」，派活与等待由 Pi 通过工具完成，
+ * 这里只如实渲染它落下的行。
  */
 export function ChatView(props: ChatViewProps) {
   const [thread, setThread] = createSignal<ChatThread>()
@@ -51,11 +77,15 @@ export function ChatView(props: ChatViewProps) {
   const [text, setText] = createSignal(readUnsavedDraft())
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal('')
-  const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
+  const [now, setNow] = createSignal(Date.now())
+  /** 过程区展开状态：没动过的回合走默认（最后一回合且在跑时展开）。 */
+  const [processOpen, setProcessOpen] = createSignal<Record<string, boolean>>({})
+  const [answerOpen, setAnswerOpen] = createSignal<Record<string, boolean>>({})
   const [agentPicker, setAgentPicker] = createSignal(false)
   const [handing, setHanding] = createSignal(false)
   let source: EventSource | undefined
   let listEl: HTMLDivElement | undefined
+  let composerEl: HTMLTextAreaElement | undefined
 
   const workspace = (): string => thread()?.worktree ?? draft.workspace() ?? ''
   const scoped = (): string[] => thread()?.runSettings?.agents ?? []
@@ -139,7 +169,18 @@ export function ChatView(props: ChatViewProps) {
       if (detail.thread.status === 'active') connectStream(id)
       scrollToBottom()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      const message = cause instanceof Error ? cause.message : String(cause)
+      /* 旧会话已不存在（库被重置 / 已删除）：清掉陈旧游标，回到草稿态，别报错。 */
+      if (/thread not found|not\s*found/i.test(message)) {
+        forgetThread(id)
+        setThread(undefined)
+        setMessages([])
+        setBusy(false)
+        setError('')
+        props.onClearThread()
+        return
+      }
+      setError(message)
     }
   }
 
@@ -159,9 +200,16 @@ export function ChatView(props: ChatViewProps) {
   )
 
   onCleanup(closeStream)
-  onSettled(() => {
-    if (props.threadId !== undefined) void loadThread(props.threadId)
-  })
+
+  /* 跑的时候每秒走一格：回合的用时与「处理中」都靠它，不假装后端有心跳。 */
+  createEffect(
+    () => busy(),
+    (active) => {
+      if (!active) return
+      const timer = window.setInterval(() => setNow(Date.now()), 1_000)
+      onCleanup(() => window.clearInterval(timer))
+    },
+  )
 
   /* 草稿期：没有线程时用 draft 里选的工作区；发送第一条时建线程。 */
   const pickWorkspace = async (): Promise<void> => {
@@ -171,6 +219,7 @@ export function ChatView(props: ChatViewProps) {
       draft.begin(result.path)
       rememberWorkspace(result.path)
       setThread(undefined)
+      composerEl?.focus()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
@@ -181,12 +230,13 @@ export function ChatView(props: ChatViewProps) {
     const next = current.includes(name)
       ? current.filter((item) => item !== name)
       : [...current, name]
-    if (thread() === undefined) {
+    const active = thread()
+    if (active === undefined) {
       draft.setAgents(next)
       return
     }
     void chatApi
-      .setRunSettings(thread()!.id, { agents: next })
+      .setRunSettings(active.id, { agents: next })
       .then((result) => setThread(result.thread))
       .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))
   }
@@ -274,36 +324,106 @@ export function ChatView(props: ChatViewProps) {
     if (id === undefined) return
     try {
       await chatApi.answer(id, messageId, value)
+      setBusy(true)
+      connectStream(id)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
   }
 
-  const toggleExpanded = (id: string): void => {
-    setExpanded((previous) => {
-      const next = new Set(previous)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
+  const toggleProcess = (key: string, fallback: boolean): void => {
+    setProcessOpen((previous) => ({ ...previous, [key]: !(previous[key] ?? fallback) }))
+  }
+
+  const toggleAnswer = (id: string): void => {
+    setAnswerOpen((previous) => ({ ...previous, [id]: !previous[id] }))
   }
 
   const selectedAgentScope = createMemo(() => (thread() === undefined ? draft.agents() : scoped()))
 
+  const turns = createMemo<Turn[]>(() => {
+    const groups = new Map<number, ChatMessage[]>()
+    const order: number[] = []
+    for (const message of messages()) {
+      const bucket = message.turnSeq ?? 0
+      const list = groups.get(bucket)
+      if (list === undefined) {
+        groups.set(bucket, [message])
+        order.push(bucket)
+      } else {
+        list.push(message)
+      }
+    }
+    return order.map((bucket) => {
+      const list = groups.get(bucket) ?? []
+      const lastText = list
+        .filter((message) => message.role === 'assistant' && message.kind === 'text')
+        .at(-1)
+      const turn: Turn = {
+        key: `turn-${bucket}`,
+        user: [],
+        steps: [],
+        asks: [],
+        errors: [],
+        startedAt: parseTime(list[0]?.createdAt) ?? Date.now(),
+        endedAt: Date.now(),
+      }
+      for (const message of list) {
+        if (message.role === 'user' && message.kind === 'text') {
+          turn.user.push(message)
+          continue
+        }
+        if (message.kind === 'ask_user') {
+          turn.asks.push(message)
+          continue
+        }
+        if (message.kind === 'error') {
+          turn.errors.push(message)
+          continue
+        }
+        if (message.id === lastText?.id) {
+          turn.answer = message
+          continue
+        }
+        turn.steps.push(message)
+      }
+      let ended = turn.startedAt
+      for (const message of list) {
+        const at =
+          parseTime(message.finalizedAt) ??
+          parseTime(message.updatedAt) ??
+          parseTime(message.createdAt)
+        if (at !== undefined && at > ended) ended = at
+      }
+      turn.endedAt = ended
+      return turn
+    })
+  })
+
+  const scopeLabel = (): string =>
+    selectedAgentScope().length === 0
+      ? props.t('agentScopeAllowAll')
+      : selectedAgentScope().join(' / ')
+
+  /* 没动过的回合走默认：只有最后一回合且在跑时展开，过程是记录不是现场。 */
+  const processIsOpen = (turn: Turn, last: boolean): boolean =>
+    processOpen()[turn.key] ?? (last && busy())
+
   return (
     <section class="flex min-h-0 flex-1 flex-col bg-surface">
-      <header class="flex h-12 flex-none items-center gap-2 px-4">
-        <span class="min-w-0 flex-1 truncate text-meta font-semibold text-ink">
+      <header class="flex h-[48px] flex-none items-center gap-2 px-4">
+        <h1 class="min-w-0 shrink truncate text-meta font-semibold text-ink">
           {thread()?.title ?? props.t('chatNewTitle')}
-        </span>
+        </h1>
         <Show when={workspace() !== ''}>
           <span
-            class="hidden max-w-[280px] truncate font-mono text-badge text-ink-3 sm:block"
+            class="min-w-0 truncate font-mono text-badge text-ink-3 max-[720px]:hidden"
             title={workspace()}
           >
             {workspace()}
           </span>
         </Show>
+        <span class="flex-1" />
         <Show when={props.threadId !== undefined && messages().length > 0}>
           <Button variant="secondary" size="sm" disabled={handing()} onClick={() => void handoff()}>
             <Icon name="play" size={13} />
@@ -313,21 +433,37 @@ export function ChatView(props: ChatViewProps) {
       </header>
 
       <Show when={error() !== ''}>
-        <div
-          class="mx-4 mb-2 rounded-panel bg-danger-soft px-3 py-2 text-meta text-danger"
-          role="alert"
-        >
+        <div class="flex-none bg-danger-soft px-5 py-2 text-badge text-danger" role="alert">
           {error()}
         </div>
       </Show>
 
-      <div ref={listEl} class="min-h-0 flex-1 overflow-y-auto px-4">
+      <div
+        ref={listEl}
+        class="hx-mask-chat flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pt-1 pb-7"
+        role="log"
+        aria-live="polite"
+      >
         <Show
           when={messages().length > 0}
           fallback={
-            <div class="flex min-h-[240px] flex-col items-center justify-center gap-3 text-center text-meta text-ink-2">
-              <span class="text-body text-ink">{props.t('chatEmptyTitle')}</span>
-              <Show when={workspace() === ''}>
+            <div class="flex min-h-[320px] flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+              <span class="grid size-12 place-items-center rounded-full bg-subtle text-ink-3">
+                <Icon name="message" size={20} />
+              </span>
+              <span class="text-section text-ink">{props.t('chatEmptyTitle')}</span>
+              <Show
+                when={workspace() === ''}
+                fallback={
+                  <span
+                    class="max-w-[520px] truncate font-mono text-badge text-ink-3"
+                    title={workspace()}
+                  >
+                    {workspace()}
+                  </span>
+                }
+              >
+                <span class="text-meta text-ink-2">{props.t('chatPickWorkspaceHint')}</span>
                 <Button variant="secondary" size="sm" onClick={() => void pickWorkspace()}>
                   <Icon name="folderOpen" size={14} />
                   {props.t('chatPickWorkspace')}
@@ -336,258 +472,504 @@ export function ChatView(props: ChatViewProps) {
             </div>
           }
         >
-          <div class="mx-auto flex w-full max-w-[760px] flex-col gap-2.5 py-4">
-            <For each={messages()}>
-              {(message) => (
-                <MessageRow
-                  message={message}
-                  expanded={expanded().has(message.id)}
+          <div class="mx-auto flex w-full max-w-[720px] flex-1 flex-col gap-[22px] py-3">
+            <For each={turns()}>
+              {(turn, index) => (
+                <TurnView
+                  turn={turn}
                   t={props.t}
-                  onToggle={() => toggleExpanded(message.id)}
-                  onAnswer={(value) => void answer(message.id, value)}
+                  locale={props.locale}
+                  running={busy()}
+                  streaming={
+                    busy() &&
+                    index() === turns().length - 1 &&
+                    turn.answer?.finalizedAt === undefined
+                  }
+                  nowMs={now()}
+                  processOpen={processIsOpen(turn, index() === turns().length - 1)}
+                  onToggleProcess={() =>
+                    toggleProcess(turn.key, index() === turns().length - 1 && busy())
+                  }
+                  answerOpen={(id) => answerOpen()[id] === true}
+                  onToggleAnswer={toggleAnswer}
+                  onAnswer={(id, value) => void answer(id, value)}
                   onRetry={() => void retry()}
                 />
               )}
             </For>
+            <Show
+              when={
+                busy() &&
+                (turns().at(-1)?.steps.length ?? 0) === 0 &&
+                turns().at(-1)?.answer === undefined
+              }
+            >
+              <LoadingState
+                label={props.t('chatWorking')}
+                elapsedMs={now() - (turns().at(-1)?.startedAt ?? now())}
+              />
+            </Show>
           </div>
         </Show>
       </div>
 
-      <div class="flex-none px-4 pb-4">
-        <div class="mx-auto w-full max-w-[760px]">
-          <div class="relative flex flex-col gap-2 rounded-panel border border-line bg-surface p-2 shadow-popover">
-            <div class="flex items-center gap-1.5 px-1">
-              <button
-                type="button"
-                class="inline-flex items-center gap-1.5 rounded-control px-1.5 py-1 text-badge text-ink-2 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                onClick={() => setAgentPicker((open) => !open)}
-              >
-                <Icon name="agents" size={12} />
-                {selectedAgentScope().length === 0
-                  ? props.t('agentScopeAllowAll')
-                  : selectedAgentScope().join(' / ')}
-              </button>
-              <span class="flex-1" />
-              <Show when={busy()}>
-                <Button variant="danger-ghost" size="sm" onClick={() => void stop()}>
-                  {props.t('chatStop')}
-                </Button>
-              </Show>
-            </div>
-            <Show when={agentPicker()}>
-              <AgentPicker
-                agents={props.agents}
-                selected={selectedAgentScope()}
-                t={props.t}
-                onToggle={toggleAgent}
-                onClear={() => {
-                  if (thread() === undefined) draft.setAgents([])
-                  else {
-                    void chatApi
-                      .setRunSettings(thread()!.id, { agents: [] })
-                      .then((result) => setThread(result.thread))
-                      .catch(() => undefined)
-                  }
-                }}
-                onClose={() => setAgentPicker(false)}
-              />
-            </Show>
-            <Textarea
-              value={text()}
-              onInput={(value) => {
-                setText(value)
-                writeUnsavedDraft(value)
+      <form
+        class="flex-none px-5 pb-[18px]"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void send()
+        }}
+      >
+        <div class="mx-auto flex w-full max-w-[720px] flex-col">
+          <Show when={agentPicker()}>
+            <AgentPicker
+              agents={props.agents}
+              selected={selectedAgentScope()}
+              t={props.t}
+              onToggle={toggleAgent}
+              onClear={() => {
+                const current = thread()
+                if (current === undefined) {
+                  draft.setAgents([])
+                  return
+                }
+                void chatApi
+                  .setRunSettings(current.id, { agents: [] })
+                  .then((result) => setThread(result.thread))
+                  .catch(() => undefined)
               }}
-              rows={2}
+              onClose={() => setAgentPicker(false)}
+            />
+          </Show>
+          <div class="rounded-panel bg-field px-3 pt-3 pb-[9px] shadow-field ring-1 ring-field-ring transition-shadow focus-within:ring-2 focus-within:ring-ring/35">
+            <textarea
+              rows="2"
+              ref={(el) => {
+                composerEl = el
+              }}
+              class="block max-h-[200px] min-h-12 w-full resize-none border-0 bg-transparent px-1 py-0.5 text-body leading-[1.5] text-ink placeholder:text-ink-3 focus-visible:outline-none"
+              value={text()}
+              disabled={busy()}
               placeholder={
                 workspace() === ''
                   ? props.t('chatPickWorkspaceHint')
                   : props.t('chatComposerPlaceholder')
               }
-              disabled={busy()}
-              class="border-0 bg-transparent shadow-none focus-visible:outline-none"
-              aria-label={props.t('chatComposerPlaceholder')}
+              onInput={(event) => {
+                const value = event.currentTarget.value
+                setText(value)
+                writeUnsavedDraft(value)
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' || event.shiftKey) return
+                event.preventDefault()
+                void send()
+              }}
             />
-            <div class="flex items-center justify-end gap-2">
-              <Show when={busy()}>
-                <span class="text-badge text-ink-3">{props.t('chatWorking')}</span>
-              </Show>
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={busy() || text().trim() === ''}
-                onClick={() => void send()}
+            <div class="mt-2 flex h-[22px] items-center gap-1">
+              <button
+                type="button"
+                class="inline-flex h-[22px] items-center gap-1 rounded-control px-1 text-badge font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                title={props.t('agentScope')}
+                aria-haspopup="dialog"
+                aria-expanded={agentPicker() ? 'true' : 'false'}
+                onClick={() => setAgentPicker((open) => !open)}
               >
-                {props.t('chatSend')}
-              </Button>
+                <Icon name="funnel" size={11} class="shrink-0" />
+                <span class="whitespace-nowrap">{scopeLabel()}</span>
+                <Icon name="chevronDown" size={10} class="shrink-0" />
+              </button>
+              <span class="flex-1" />
+              <Show
+                when={busy()}
+                fallback={
+                  <button
+                    type="submit"
+                    class="grid size-[30px] flex-none place-items-center rounded-full bg-ink text-canvas transition-transform duration-160 ease-[var(--ease-out)] hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:scale-[0.94] disabled:bg-line-strong disabled:text-ink-3 disabled:hover:opacity-100"
+                    aria-label={props.t('chatSend')}
+                    title={props.t('chatSend')}
+                    disabled={text().trim() === ''}
+                  >
+                    <Icon name="arrowUp" size={15} />
+                  </button>
+                }
+              >
+                <button
+                  type="button"
+                  class="grid size-[30px] flex-none place-items-center rounded-full bg-ink text-canvas transition-transform duration-160 ease-[var(--ease-out)] hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:scale-[0.94]"
+                  aria-label={props.t('chatStop')}
+                  title={props.t('chatStop')}
+                  onClick={() => void stop()}
+                >
+                  <span class="size-[9px] rounded-[2px] bg-canvas" aria-hidden="true" />
+                </button>
+              </Show>
             </div>
           </div>
         </div>
-      </div>
+      </form>
     </section>
   )
 }
 
-function MessageRow(props: {
-  message: ChatMessage
-  expanded: boolean
+/** 一个回合：用户气泡 → 过程流（可折叠）→ 回答 → 待答 / 错误。 */
+function TurnView(props: {
+  turn: Turn
   t: Translator
-  onToggle: () => void
-  onAnswer: (value: string) => void
+  locale: Locale
+  /** 线程还在跑。 */
+  running: boolean
+  /** 这一回合的回答还在流式追加。 */
+  streaming: boolean
+  nowMs: number
+  processOpen: boolean
+  onToggleProcess: () => void
+  answerOpen: (id: string) => boolean
+  onToggleAnswer: (id: string) => void
+  onAnswer: (messageId: string, value: string) => void
   onRetry: () => void
 }) {
-  const m = props.message
-  const detail = (): Record<string, unknown> => {
-    if (m.detail === undefined) return {}
-    try {
-      return JSON.parse(m.detail) as Record<string, unknown>
-    } catch {
-      return { text: m.detail }
+  const pendingAsk = (): boolean => props.turn.asks.some((message) => message.status !== 'ok')
+
+  const state = (): 'running' | 'waiting' | 'failed' | 'done' => {
+    if (props.running && props.turn.answer?.finalizedAt === undefined) return 'running'
+    if (pendingAsk()) return 'waiting'
+    if (props.turn.errors.length > 0) return 'failed'
+    return 'done'
+  }
+
+  const title = (): string => {
+    const current = state()
+    if (current === 'running') return props.t('chatTurnRunning')
+    if (current === 'waiting') return props.t('chatTurnWaiting')
+    if (current === 'failed') return props.t('chatTurnFailed')
+    return props.t('chatTurnDone')
+  }
+
+  const elapsedMs = (): number =>
+    Math.max(0, (state() === 'running' ? props.nowMs : props.turn.endedAt) - props.turn.startedAt)
+
+  const meta = (): string =>
+    `${props.turn.steps.length} ${props.t('chatSteps')} · ${props.t('chatTurnElapsed', {
+      duration: formatDuration(elapsedMs(), props.t),
+    })}`
+
+  /* 身份位：按出现顺序去重，状态跟着走——扫一眼就知道谁参与了这个回合。 */
+  const identities = createMemo(() => {
+    const seen = new Set<string>()
+    const list: { name: string; state: 'running' | 'done' | 'failed' | 'idle' }[] = []
+    const push = (message: ChatMessage): void => {
+      const name = message.agentName
+      if (name === undefined || name === '' || seen.has(name)) return
+      seen.add(name)
+      const failed = message.kind === 'error' || message.status === 'error'
+      const running = message.status === 'running' || message.status === 'pending'
+      list.push({
+        name,
+        state: failed ? 'failed' : running && props.running ? 'running' : 'done',
+      })
     }
-  }
+    for (const step of props.turn.steps) push(step)
+    if (props.turn.answer !== undefined) push(props.turn.answer)
+    return list
+  })
 
-  /* 用户消息：右对齐气泡 */
-  if (m.role === 'user' && m.kind === 'text') {
-    return (
-      <div class="flex justify-end">
-        <div class="max-w-[85%] whitespace-pre-wrap rounded-panel bg-ink px-3 py-2 text-meta text-canvas">
-          {m.content}
+  return (
+    <article class="flex flex-col">
+      <For each={props.turn.user}>
+        {(message) => (
+          <div class="flex justify-end">
+            <div class="max-w-[85%] whitespace-pre-wrap rounded-panel bg-ink px-3.5 py-2 text-meta text-canvas">
+              {message.content}
+            </div>
+          </div>
+        )}
+      </For>
+
+      <Show when={props.turn.steps.length > 0}>
+        <ProcessTrace
+          title={title()}
+          meta={meta()}
+          trailing={
+            <Show when={identities().length > 0}>
+              <span class="flex -space-x-1 pl-1">
+                <For each={identities()}>
+                  {(identity) => (
+                    <AgentAvatar name={identity.name} size={16} state={identity.state} stacked />
+                  )}
+                </For>
+              </span>
+            </Show>
+          }
+          open={props.processOpen}
+          onToggle={() => props.onToggleProcess()}
+        >
+          <ol class="flex list-none flex-col gap-1.5 p-0">
+            <For each={props.turn.steps}>
+              {(step, index) => (
+                <li>
+                  <StepRow
+                    step={step}
+                    t={props.t}
+                    live={props.streaming && index() === props.turn.steps.length - 1}
+                    running={props.running}
+                  />
+                </li>
+              )}
+            </For>
+          </ol>
+        </ProcessTrace>
+      </Show>
+
+      <Show when={props.turn.answer}>
+        {(message) => (
+          <TurnAnswer
+            class={props.turn.steps.length > 0 ? 'mt-2' : ''}
+            content={message().content}
+            streaming={props.streaming}
+            open={props.answerOpen(message().id)}
+            onToggle={() => props.onToggleAnswer(message().id)}
+            t={props.t}
+          />
+        )}
+      </Show>
+
+      <For each={props.turn.asks}>
+        {(message) => (
+          <AskCard
+            message={message}
+            t={props.t}
+            onAnswer={(value) => props.onAnswer(message.id, value)}
+          />
+        )}
+      </For>
+
+      <For each={props.turn.errors}>
+        {(message) => (
+          <div class="rounded-panel bg-danger-soft px-3.5 py-2.5">
+            <div class="flex items-center gap-2 text-meta font-medium text-danger">
+              <Icon name="alert" size={14} />
+              <span>{props.t('chatTurnFailed')}</span>
+            </div>
+            <p class="mt-1 break-words whitespace-pre-wrap text-meta text-danger">
+              {message.content}
+            </p>
+            <Button variant="secondary" size="sm" class="mt-2" onClick={() => props.onRetry()}>
+              <Icon name="refresh" size={13} />
+              {props.t('chatRetry')}
+            </Button>
+          </div>
+        )}
+      </For>
+    </article>
+  )
+}
+
+/** 过程区的一行：工具行给命令与输出，思考 / 输出行给正文。 */
+function StepRow(props: { step: ChatMessage; t: Translator; live: boolean; running: boolean }) {
+  const detail = (): Record<string, unknown> | undefined => parseDetail(props.step.detail)
+
+  if (props.step.kind === 'tool') {
+    const command = (): string | undefined => {
+      const value = detail()?.command
+      return typeof value === 'string' ? value : undefined
+    }
+    const path = (): string | undefined => {
+      const value = detail()?.path
+      return typeof value === 'string' ? value : undefined
+    }
+    const output = (): string | undefined => {
+      const value = detail()?.output
+      return typeof value === 'string' && value !== '' ? value : undefined
+    }
+    const head = (): string | undefined => {
+      if (command() !== undefined) return `$ ${command()}`
+      return path()
+    }
+    const card = (): JSX.Element | undefined => {
+      if (head() === undefined && output() === undefined) return undefined
+      return (
+        <div class="flex flex-col gap-1 rounded-control bg-subtle p-1.5">
+          <Show when={head()}>
+            {(line) => (
+              <p class="truncate font-mono text-badge text-ink-2" title={line()}>
+                {line()}
+              </p>
+            )}
+          </Show>
+          <Show when={output()}>
+            {(value) => (
+              <pre class="max-h-40 overflow-auto overscroll-contain rounded-control bg-canvas px-1.5 py-1 font-mono text-badge text-ink-2">
+                {value()}
+              </pre>
+            )}
+          </Show>
         </div>
+      )
+    }
+    return (
+      <ProcessRow
+        icon="tool"
+        summary={props.step.content}
+        mono
+        busy={props.step.status === 'running' && props.running}
+        live={props.live}
+        children={card()}
+      />
+    )
+  }
+
+  if (props.step.kind === 'thought') {
+    return (
+      <ProcessRow
+        icon="message"
+        label={props.t('modelThinking')}
+        summary={props.step.content}
+        live={props.live}
+        children={
+          <div class="whitespace-pre-wrap break-words text-meta text-ink-2">
+            {props.step.content}
+          </div>
+        }
+      />
+    )
+  }
+
+  if (props.step.kind === 'notice') {
+    return <ProcessRow icon="activity" summary={props.step.content} live={props.live} />
+  }
+
+  /* 回答之前的 assistant 正文：当作过程里的一段输出。 */
+  return (
+    <ProcessRow
+      icon="terminal"
+      label={props.t('taskOutput')}
+      summary={props.step.content}
+      live={props.live}
+      children={
+        <div class="whitespace-pre-wrap break-words text-meta text-ink-2">{props.step.content}</div>
+      }
+    />
+  )
+}
+
+/** 回答：长文默认折叠到预览，流式追加时不折。 */
+function TurnAnswer(props: {
+  content: string
+  streaming: boolean
+  open: boolean
+  onToggle: () => void
+  t: Translator
+  class?: string
+}) {
+  const long = (): boolean =>
+    props.content.length >= ANSWER_COLLAPSE_CHARS ||
+    props.content.split('\n').length > ANSWER_COLLAPSE_LINES
+  const collapsed = (): boolean => long() && !props.open && !props.streaming
+
+  return (
+    <div class={props.class ?? ''}>
+      <div class="relative">
+        <div class={collapsed() ? 'max-h-[min(70vh,560px)] overflow-hidden' : ''}>
+          <RichText text={props.content} copyLabel={props.t('copy')} streaming={props.streaming} />
+        </div>
+        <Show when={collapsed()}>
+          {/* 与正文同色的渐变收尾：提示“下面还有”，不另加一条横线。 */}
+          <div
+            class="pointer-events-none absolute inset-x-0 bottom-0 h-16"
+            style={{ background: 'linear-gradient(to top, var(--color-surface), transparent)' }}
+          />
+        </Show>
       </div>
-    )
-  }
-
-  if (m.kind === 'thought') {
-    return (
-      <button
-        type="button"
-        class="flex w-full items-start gap-2 rounded-panel bg-subtle px-3 py-2 text-left text-badge text-ink-3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-        aria-expanded={props.expanded ? 'true' : 'false'}
-        onClick={() => props.onToggle()}
-      >
-        <Icon
-          name={props.expanded ? 'chevronDown' : 'chevronRight'}
-          size={12}
-          class="mt-0.5 shrink-0"
-        />
-        <span class="min-w-0 flex-1 whitespace-pre-wrap">
-          {props.expanded ? m.content : props.t('chatThought')}
-        </span>
-      </button>
-    )
-  }
-
-  if (m.kind === 'tool') {
-    const d = detail()
-    const command = typeof d['command'] === 'string' ? d['command'] : undefined
-    const output = typeof d['output'] === 'string' ? d['output'] : undefined
-    const target = command ?? (typeof d['path'] === 'string' ? d['path'] : '')
-    return (
-      <div class="rounded-panel border border-line bg-surface px-3 py-2">
+      <Show when={long() && !props.streaming}>
         <button
           type="button"
-          class="flex w-full items-center gap-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          aria-expanded={props.expanded ? 'true' : 'false'}
+          class="mx-auto mt-1 grid size-[36px] place-items-center rounded-full text-ink-2 ring-1 ring-line transition-colors hover:bg-hover hover:text-ink hover:ring-line-strong focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          aria-expanded={props.open ? 'true' : 'false'}
+          aria-label={props.t(props.open ? 'collapseAnswer' : 'expandAnswer')}
           onClick={() => props.onToggle()}
         >
-          <StatusDot status={m.status ?? 'running'} />
-          <span class="min-w-0 flex-1 truncate font-mono text-badge text-ink" title={target}>
-            {m.content}
-          </span>
-          <Show when={m.agentName !== undefined}>
-            <span class="shrink-0 text-badge text-ink-3">{m.agentName}</span>
-          </Show>
-          <Show when={m.runId !== undefined}>
-            <span class="shrink-0 font-mono text-badge text-ink-3">{shortenId(m.runId ?? '')}</span>
-          </Show>
+          <Icon
+            name="chevronsDown"
+            size={20}
+            class={`transition-transform duration-150 ${props.open ? 'rotate-180' : ''}`}
+          />
         </button>
-        <Show when={props.expanded}>
-          <div class="mt-2 flex flex-col gap-1.5">
-            <Show when={command !== undefined}>
-              <pre class="overflow-auto rounded-control bg-subtle p-2 font-mono text-badge text-ink-2">
-                {command}
-              </pre>
-            </Show>
-            <Show when={output !== undefined}>
-              <pre class="max-h-[280px] overflow-auto rounded-control bg-subtle p-2 font-mono text-badge text-ink-2">
-                {output}
-              </pre>
-            </Show>
-            <Show when={m.detail !== undefined && command === undefined && output === undefined}>
-              <pre class="overflow-auto rounded-control bg-subtle p-2 font-mono text-badge text-ink-3">
-                {m.detail}
-              </pre>
-            </Show>
-          </div>
-        </Show>
-      </div>
-    )
-  }
-
-  if (m.kind === 'ask_user') {
-    const options = Array.isArray(detail()['options'])
-      ? (detail()['options'] as unknown[]).filter(
-          (item): item is string => typeof item === 'string',
-        )
-      : []
-    const answered = m.status === 'ok'
-    return (
-      <div class="rounded-panel border border-line bg-warning-soft px-3 py-2">
-        <p class="text-meta font-medium text-ink">{m.content}</p>
-        <Show
-          when={!answered}
-          fallback={<p class="mt-1 text-badge text-ink-3">{props.t('chatAnswered')}</p>}
-        >
-          <Show when={options.length > 0}>
-            <div class="mt-2 flex flex-wrap gap-1.5">
-              <For each={options}>
-                {(option) => (
-                  <Button variant="secondary" size="sm" onClick={() => props.onAnswer(option)}>
-                    {option}
-                  </Button>
-                )}
-              </For>
-            </div>
-          </Show>
-          <Show when={options.length === 0}>
-            <input
-              class={`${fieldControl} mt-2`}
-              placeholder={props.t('chatTypeAnswer')}
-              onKeyDown={(event) => {
-                if (event.key !== 'Enter') return
-                const value = event.currentTarget.value.trim()
-                if (value !== '') props.onAnswer(value)
-              }}
-            />
-          </Show>
-        </Show>
-      </div>
-    )
-  }
-
-  if (m.kind === 'error') {
-    return (
-      <div class="rounded-panel bg-danger-soft px-3 py-2">
-        <p class="whitespace-pre-wrap text-meta text-danger">{m.content}</p>
-        <Button variant="secondary" size="sm" class="mt-2" onClick={() => props.onRetry()}>
-          <Icon name="refresh" size={13} />
-          {props.t('chatRetry')}
-        </Button>
-      </div>
-    )
-  }
-
-  if (m.kind === 'notice') {
-    return <p class="px-1 text-badge text-ink-3">{m.content}</p>
-  }
-
-  /* text（助手） */
-  return (
-    <div class="rounded-panel px-1 py-1">
-      <Show when={m.agentName !== undefined}>
-        <span class="mb-1 block text-badge text-ink-3">{m.agentName}</span>
       </Show>
-      <RichText text={m.content} copyLabel={props.t('copy')} />
     </div>
   )
+}
+
+/** 需要人回答的问题：有选项就点，没有就输入。 */
+function AskCard(props: {
+  message: ChatMessage
+  t: Translator
+  onAnswer: (value: string) => void
+}) {
+  const options = (): string[] => {
+    const raw = parseDetail(props.message.detail)?.options
+    return Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : []
+  }
+  const answered = (): boolean => props.message.status === 'ok'
+
+  return (
+    <div class="mt-2 rounded-panel border border-line bg-warning-soft px-3 py-2">
+      <p class="text-meta font-medium text-ink">{props.message.content}</p>
+      <Show
+        when={!answered()}
+        fallback={<p class="mt-1 text-badge text-ink-3">{props.t('chatAnswered')}</p>}
+      >
+        <Show when={options().length > 0}>
+          <div class="mt-2 flex flex-wrap gap-1.5">
+            <For each={options()}>
+              {(option) => (
+                <Button variant="secondary" size="sm" onClick={() => props.onAnswer(option)}>
+                  {option}
+                </Button>
+              )}
+            </For>
+          </div>
+        </Show>
+        <Show when={options().length === 0}>
+          <input
+            class={`${fieldControl} mt-2`}
+            placeholder={props.t('chatTypeAnswer')}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter') return
+              const value = event.currentTarget.value.trim()
+              if (value !== '') props.onAnswer(value)
+            }}
+          />
+        </Show>
+      </Show>
+    </div>
+  )
+}
+
+function parseDetail(raw: string | undefined): Record<string, unknown> | undefined {
+  if (raw === undefined || raw === '') return undefined
+  try {
+    const value: unknown = JSON.parse(raw)
+    return typeof value === 'object' && value !== null
+      ? (value as Record<string, unknown>)
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function parseTime(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined
+  const ms = Date.parse(value)
+  return Number.isNaN(ms) ? undefined : ms
+}
+
+/** 时长文案必须跟着语言走：英文界面里出现“1 秒”是漏翻。 */
+function formatDuration(ms: number, t: Translator): string {
+  const total = Math.max(0, Math.round(ms / 1000))
+  const minutes = Math.floor(total / 60)
+  const seconds = total % 60
+  if (total < 60) return t('durationSeconds', { seconds: total })
+  if (minutes < 60) return t('durationMinutes', { minutes, seconds })
+  return t('durationHours', { hours: Math.floor(minutes / 60), minutes: minutes % 60 })
 }
