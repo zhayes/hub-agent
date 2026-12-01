@@ -8,7 +8,6 @@ import { LoadingState } from '../../components/ui/LoadingState'
 import { RichText } from '../../components/ui/Markdown'
 import { ProcessRow } from '../../components/ui/ProcessRow'
 import { ProcessTrace } from '../../components/ui/ProcessTrace'
-
 import { toast } from '../../components/ui/Toaster'
 import {
   type AgentRow,
@@ -16,6 +15,7 @@ import {
   type ChatThread,
   chatApi,
   getToken,
+  type PermissionMode,
 } from '../../shared/api'
 import type { Locale, Translator } from '../../shared/i18n'
 import { AgentPicker } from './AgentPicker'
@@ -28,6 +28,7 @@ import {
   rememberThread,
   rememberWorkspace,
   writeCachedThread,
+  writePermissionMode,
   writeUnsavedDraft,
 } from './store'
 
@@ -76,6 +77,7 @@ export function ChatView(props: ChatViewProps) {
   const [messages, setMessages] = createSignal<ChatMessage[]>([])
   const [text, setText] = createSignal(readUnsavedDraft())
   const [busy, setBusy] = createSignal(false)
+  const [permissionMode, setPermissionMode] = createSignal<PermissionMode>(readPermissionMode())
   const [error, setError] = createSignal('')
   const [now, setNow] = createSignal(Date.now())
   /** 过程区展开状态：没动过的回合走默认（最后一回合且在跑时展开）。 */
@@ -405,6 +407,25 @@ export function ChatView(props: ChatViewProps) {
       ? props.t('agentScopeAllowAll')
       : selectedAgentScope().join(' / ')
 
+  const permissionText = (): string => {
+    const mode = thread()?.permissionMode ?? permissionMode()
+    if (mode === 'read-only') return props.t('permissionReadOnly')
+    if (mode === 'full') return props.t('permissionFull')
+    return props.t('permissionWorkspaceWrite')
+  }
+
+  /* 权限是会话级偏好：选了就落库，没有「保存」。草稿期只记在本地。 */
+  const changePermission = (next: PermissionMode): void => {
+    setPermissionMode(next)
+    writePermissionMode(next)
+    const current = thread()
+    if (current === undefined) return
+    void chatApi
+      .setPermission(current.id, next)
+      .then((result) => setThread(result.thread))
+      .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))
+  }
+
   /* 没动过的回合走默认：只有最后一回合且在跑时展开，过程是记录不是现场。 */
   const processIsOpen = (turn: Turn, last: boolean): boolean =>
     processOpen()[turn.key] ?? (last && busy())
@@ -521,26 +542,6 @@ export function ChatView(props: ChatViewProps) {
         }}
       >
         <div class="mx-auto flex w-full max-w-[720px] flex-col">
-          <Show when={agentPicker()}>
-            <AgentPicker
-              agents={props.agents}
-              selected={selectedAgentScope()}
-              t={props.t}
-              onToggle={toggleAgent}
-              onClear={() => {
-                const current = thread()
-                if (current === undefined) {
-                  draft.setAgents([])
-                  return
-                }
-                void chatApi
-                  .setRunSettings(current.id, { agents: [] })
-                  .then((result) => setThread(result.thread))
-                  .catch(() => undefined)
-              }}
-              onClose={() => setAgentPicker(false)}
-            />
-          </Show>
           <div class="rounded-panel bg-field px-3 pt-3 pb-[9px] shadow-field ring-1 ring-field-ring transition-shadow focus-within:ring-2 focus-within:ring-ring/35">
             <textarea
               rows="2"
@@ -567,18 +568,65 @@ export function ChatView(props: ChatViewProps) {
               }}
             />
             <div class="mt-2 flex h-[22px] items-center gap-1">
-              <button
-                type="button"
-                class="inline-flex h-[22px] items-center gap-1 rounded-control px-1 text-badge font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-                title={props.t('agentScope')}
-                aria-haspopup="dialog"
-                aria-expanded={agentPicker() ? 'true' : 'false'}
-                onClick={() => setAgentPicker((open) => !open)}
+              {/* 权限：可点触发器（盾 11 + 文案 + chevron），原生 select 透明盖在上面。 */}
+              <label
+                class="relative inline-flex h-[22px] items-center gap-1 rounded-control px-1 text-badge font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-within:bg-hover focus-within:text-ink"
+                title={props.t('workspace')}
               >
-                <Icon name="funnel" size={11} class="shrink-0" />
-                <span class="whitespace-nowrap">{scopeLabel()}</span>
-                <Icon name="chevronDown" size={10} class="shrink-0" />
-              </button>
+                <Icon name="shield" size={11} class="shrink-0" />
+                <span class="pointer-events-none inline-flex items-center gap-1">
+                  <span class="whitespace-nowrap">{permissionText()}</span>
+                  <Icon name="chevronDown" size={10} class="shrink-0" />
+                </span>
+                <select
+                  class="absolute inset-0 size-full cursor-pointer appearance-none opacity-0"
+                  value={thread()?.permissionMode ?? permissionMode()}
+                  disabled={busy()}
+                  aria-label={props.t('workspace')}
+                  onChange={(event) =>
+                    changePermission(event.currentTarget.value as PermissionMode)
+                  }
+                >
+                  <option value="read-only">{props.t('permissionReadOnly')}</option>
+                  <option value="workspace-write">{props.t('permissionWorkspaceWrite')}</option>
+                  <option value="full">{props.t('permissionFull')}</option>
+                </select>
+              </label>
+              {/* 本次会话能派给谁：菜单必须贴着按钮（absolute 以最近的 relative 祖先定位）。 */}
+              <div class="relative">
+                <button
+                  type="button"
+                  class="inline-flex h-[22px] items-center gap-1 rounded-control px-1 text-badge font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                  title={props.t('agentScope')}
+                  aria-haspopup="dialog"
+                  aria-expanded={agentPicker() ? 'true' : 'false'}
+                  onClick={() => setAgentPicker((open) => !open)}
+                >
+                  <Icon name="funnel" size={11} class="shrink-0" />
+                  <span class="whitespace-nowrap">{scopeLabel()}</span>
+                  <Icon name="chevronDown" size={10} class="shrink-0" />
+                </button>
+                <Show when={agentPicker()}>
+                  <AgentPicker
+                    agents={props.agents}
+                    selected={selectedAgentScope()}
+                    t={props.t}
+                    onToggle={toggleAgent}
+                    onClear={() => {
+                      const current = thread()
+                      if (current === undefined) {
+                        draft.setAgents([])
+                        return
+                      }
+                      void chatApi
+                        .setRunSettings(current.id, { agents: [] })
+                        .then((result) => setThread(result.thread))
+                        .catch(() => undefined)
+                    }}
+                    onClose={() => setAgentPicker(false)}
+                  />
+                </Show>
+              </div>
               <span class="flex-1" />
               <Show
                 when={busy()}
