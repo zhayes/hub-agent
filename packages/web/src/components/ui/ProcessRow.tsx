@@ -31,6 +31,12 @@ export interface ProcessRowProps {
   /** 内容原文：折叠态取其中一行，展开态由 `children` 决定怎么画。 */
   summary: string
   /**
+   * 展开态隐藏摘要。正文类行（思考 / 输出）展开后正文已在 `children` 里完整展示，
+   * 头部再留摘要就是重复；工具行的展开内容是命令 / 输出明细，标题应保留，
+   * 所以只有正文类行设这一项。
+   */
+  dedupe?: boolean
+  /**
    * 这一行是"正在发生的那一行"。
    *
    * 折叠态改为显示**最后一行**内容——流式追加时它才跟得上最新一句话；
@@ -70,7 +76,7 @@ function lastLine(text: string): string {
 }
 
 const TONES = {
-  default: 'text-ink-3',
+  default: 'text-icon',
   danger: 'text-danger',
   success: 'text-success',
   warning: 'text-warning',
@@ -81,7 +87,6 @@ export function ProcessRow(props: ProcessRowProps) {
   const tone = (): string => TONES[props.tone ?? 'default']
   const first = (): string =>
     props.live === true ? lastLine(props.summary) : firstLine(props.summary)
-  const last = (): string => lastLine(props.summary)
 
   /* 图标槽里的内容：在跑时是转圈。 */
   const main = (): JSX.Element =>
@@ -115,15 +120,26 @@ export function ProcessRow(props: ProcessRowProps) {
 
   const text = (): JSX.Element => (
     <span class="min-w-0 flex-1 truncate" title={props.summary}>
-      <Show when={props.label}>{(label) => <span class="text-ink-3">{label()} · </span>}</Show>
-      <span class={props.mono === true ? 'font-mono text-badge text-ink' : 'text-ink'}>
-        {/*
-         * 折叠态显示第一行（保留主语）；**展开后改显示最后一行**：
-         * 正文已经把全文铺开，行首再看一遍开头只是重复，读者真正关心的是
-         * “这段落到底了没有”。纯 CSS 切换，不给每行加状态。
-         */}
-        <span class="group-open/row:hidden">{first()}</span>
-        <span class="hidden group-open/row:inline">{last()}</span>
+      <Show when={props.label}>
+        {(label) => (
+          <>
+            <span class="text-ink-3">{label()}</span>
+            <span class={`text-ink-3 ${props.dedupe === true ? 'group-open/row:hidden' : ''}`}>
+              {' · '}
+            </span>
+          </>
+        )}
+      </Show>
+      {/*
+       * 正文类行（`dedupe`）：展开后正文已在下面铺开，这一行再留摘要就是重复，
+       * 所以展开态藏起摘要；工具行不去重，展开后标题仍保留。
+       */}
+      <span
+        class={`${props.dedupe === true ? 'group-open/row:hidden' : ''} ${
+          props.mono === true ? 'font-mono text-badge text-ink' : 'text-ink'
+        }`}
+      >
+        {first()}
       </span>
     </span>
   )

@@ -8,7 +8,7 @@
  */
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 import type { TSchema } from 'typebox'
-import type { JobRecord } from '../jobs/types'
+import type { JobRecord, PlanItem } from '../jobs/types'
 import type { PermissionMode } from '../policy/permission-mode'
 import type { RunExecutor } from '../runs/executor'
 import type { RunError } from '../runs/types'
@@ -25,7 +25,11 @@ export interface ChatWriter {
     detail?: string
     status?: string
   }): string
-  update(id: string, patch: { content?: string; detail?: string; status?: string }): void
+  /** `runId` 只在 run 行已落库后才能补写（外键 `chat_messages.run_id → runs.id`）。 */
+  update(
+    id: string,
+    patch: { content?: string; detail?: string; status?: string; runId?: string },
+  ): void
   finalize(id: string, patch?: { content?: string; detail?: string; status?: string }): void
 }
 
@@ -53,8 +57,17 @@ export interface ToolContext {
   /** HubAgent 运行目录（验收日志落这里）。 */
   home: string
   writer: ChatWriter
-  /** 向用户提问并阻塞等待回答。 */
-  askUser(question: string, options?: string[]): Promise<string>
+  /**
+   * 向用户提问并阻塞等待回答。
+   *
+   * `extra` 会把结构化内容一并落到 `ask_user` 消息的 `detail` 里，供前端渲染成
+   * 富卡片（目前用于「计划确认」：`form:'plan'` + `plan` + `why`）。
+   */
+  askUser(
+    question: string,
+    options?: string[],
+    extra?: { form?: 'plan'; plan?: PlanItem[]; why?: string },
+  ): Promise<string>
   signal?: AbortSignal
   /** 批处理：所属 job；run 会挂到它上面，供预算/闸门统计。 */
   jobId?: string

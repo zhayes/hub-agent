@@ -1,12 +1,12 @@
 import type { JSX } from '@solidjs/web'
-import { For, Show } from 'solid-js'
+import { createMemo, For } from 'solid-js'
 import { CodeBlock } from './CodeBlock'
 import { type InlineToken, type MarkdownBlock, parseMarkdown } from './markdown-parse'
 
 export interface MarkdownProps {
   text: string
   copyLabel: string
-  /** 流式输出时，光标挂在最后一个段落的末尾。 */
+  /** 流式输出中（当前不再渲染光标，保留字段以兼容调用方）。 */
   streaming?: boolean
   /** 计划/结果类内容比用户正文安静一档。 */
   quiet?: boolean
@@ -84,19 +84,13 @@ function headingClass(level: number): string {
  * 不引入新的字号梯度，避免对话里出现「小页面」。
  */
 export function Markdown(props: MarkdownProps) {
-  const blocks = (): MarkdownBlock[] => parseMarkdown(props.text)
-  const lastParagraph = (): number => {
-    const list = blocks()
-    for (let index = list.length - 1; index >= 0; index -= 1) {
-      if (list[index]?.kind === 'paragraph') return index
-    }
-    return -1
-  }
+  /* 解析是纯函数且不便宜：用一个 memo 钉住，父级重算（例如每秒的计时器）不再重解析。 */
+  const blocks = createMemo<MarkdownBlock[]>(() => parseMarkdown(props.text))
 
   return (
     <div class={`flex max-w-[72ch] flex-col gap-2.5 ${tone(props.quiet === true)}`}>
       <For each={blocks()}>
-        {(block, index) => {
+        {(block) => {
           switch (block.kind) {
             case 'heading':
               return (
@@ -108,12 +102,6 @@ export function Markdown(props: MarkdownProps) {
               return (
                 <p class={bodyText}>
                   <Inline tokens={block.tokens} />
-                  <Show when={props.streaming === true && index() === lastParagraph()}>
-                    <span
-                      class="hx-caret ml-0.5 inline-block h-[1.05em] w-[2px] translate-y-[0.15em] bg-accent align-baseline"
-                      aria-hidden="true"
-                    />
-                  </Show>
                 </p>
               )
             case 'list':

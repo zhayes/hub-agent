@@ -1,6 +1,6 @@
 import { useLocation, useNavigate } from '@solidjs/router'
 import { dynamic, type JSX } from '@solidjs/web'
-import { createEffect, createSignal, onCleanup, onFlush, onSettled, Show } from 'solid-js'
+import { createEffect, createSignal, onFlush, onSettled, Show } from 'solid-js'
 import type { CommandPaletteProps, PaletteGroup } from '../components/ui/CommandPalette'
 import { Icon } from '../components/ui/Icon'
 import { IconButton } from '../components/ui/IconButton'
@@ -44,8 +44,9 @@ export function AppLayout(props: { children?: JSX.Element }) {
         if (event.key === 'Escape') setSidebarOpen(false)
       }
       window.addEventListener('keydown', onKey)
-      onCleanup(() => window.removeEventListener('keydown', onKey))
       queueMicrotask(() => drawerEl?.focus())
+      /* Solid 2 的 effect 用**返回的**函数做清理；onCleanup 在这里不生效。 */
+      return () => window.removeEventListener('keydown', onKey)
     },
   )
 

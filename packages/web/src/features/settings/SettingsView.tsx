@@ -14,6 +14,7 @@ import { type ModelConfigView, type ProviderSummary, settingsApi } from '../../s
 import type { Locale, MessageKey, Translator } from '../../shared/i18n'
 import type { ThemeController, ThemePreference } from '../../shared/theme'
 import { RegistryView } from '../registry/RegistryView'
+import { ConnectionsPanel } from './ConnectionsPanel'
 import {
   isCustomProvider,
   MODEL_PRESETS,
@@ -129,9 +130,7 @@ export function SettingsView(props: { section: SettingsSection }) {
               <RegistryView />
             </Show>
             <Show when={props.section === 'connections'}>
-              <p class="text-meta text-ink-3">
-                跨机连接（A2A）将在 Step 6 按 runs-first 重写；当前仅保留本地编排。
-              </p>
+              <ConnectionsPanel t={app.t} />
             </Show>
           </div>
         </div>

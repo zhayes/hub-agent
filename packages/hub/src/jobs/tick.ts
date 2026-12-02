@@ -33,7 +33,7 @@ import {
   listJobRunSummaries,
   renderRunSummary,
 } from './policy'
-import { activeJobs, claimJob, getJob, releaseJob, updateJob } from './store'
+import { activeJobs, claimJob, getJob, latestJobOfThread, releaseJob, updateJob } from './store'
 import type { JobRecord } from './types'
 
 const DEFAULT_INTERVAL_MS = 5_000
@@ -44,7 +44,7 @@ const HISTORY_CHARS = 6_000
 const BATCH_SYSTEM_EXTRA = [
   '## 批处理模式',
   '你正在为一个**后台 job** 工作，用户不在旁边。每一轮只推进一段时间：',
-  '- 开工前先用 update_plan 申报任务清单（3–8 项，一项一个可验收的动作）；中途发现拆得不对就再报一次；',
+  '- 任务清单已在用户确认计划时申报；如发现拆得不对，用 update_plan 修订整份清单；',
   '- 每次 agent_start 都用 planItem 指向清单里的那一项，用户靠它看进度；',
   '- 需要动手就用 agent_start 派活，agent_wait 等结果；',
   '- 如果所有工作都完成，直接用自然语言给出最终总结，**不要调用任何工具**（不调用即视为本 job 完成）；',
@@ -79,6 +79,8 @@ export class JobsRunner {
   private readonly now: () => number
   private readonly isThreadBusy: (threadId: string) => boolean
   private readonly inFlight = new Map<string, Promise<void>>()
+  /** 在跑的 tick 回合：用户取消时用来中止 runTurn（与交互回合同一套 signal）。 */
+  private readonly cancels = new Map<string, AbortController>()
   private timer: ReturnType<typeof setInterval> | undefined
   private stopped = false
 
@@ -154,6 +156,24 @@ export class JobsRunner {
     }
   }
 
+  /** 用户取消某个会话：中止在跑的 tick 回合，并把 job / 会话收敛到非 active。 */
+  cancelThread(threadId: string): boolean {
+    const job = latestJobOfThread(this.db, threadId)
+    if (job === undefined) return false
+    const active = job.status === 'queued' || job.status === 'running' || this.cancels.has(job.id)
+    if (!active) return false
+
+    this.cancels.get(job.id)?.abort()
+    const updated = updateJob(this.db, job.id, {
+      status: 'canceled',
+      blockedReason: null,
+      endedAt: new Date(this.now()).toISOString(),
+    })
+    updateChatThread(this.db, threadId, { status: 'completed' })
+    if (updated !== undefined) this.emit(updated)
+    return true
+  }
+
   private async runJob(job: JobRecord): Promise<void> {
     const now = new Date(this.now()).toISOString()
     const thread = getChatThread(this.db, job.threadId)
@@ -194,23 +214,32 @@ export class JobsRunner {
           '还有未完成的事就继续 agent_start；都完成就直接给出最终总结，不要调用工具。',
         ].join('\n')
 
-    const outcome = await runTurn(this.deps, {
-      thread,
-      message,
-      conversation,
-      turnSeq: nextTurnSeq(this.db, thread.id),
-      jobId: job.id,
-      batch: true,
-      budget: {
-        maxRuns: job.budget.maxRuns,
-        maxWallClockSec: job.budget.maxWallClockSec,
-        startedAt: job.startedAt ?? now,
-        currentRuns: before.runCount,
-      },
-      systemExtra: BATCH_SYSTEM_EXTRA,
-    })
+    const controller = new AbortController()
+    this.cancels.set(job.id, controller)
+    try {
+      const outcome = await runTurn(this.deps, {
+        thread,
+        message,
+        conversation,
+        turnSeq: nextTurnSeq(this.db, thread.id),
+        jobId: job.id,
+        batch: true,
+        signal: controller.signal,
+        budget: {
+          maxRuns: job.budget.maxRuns,
+          maxWallClockSec: job.budget.maxWallClockSec,
+          startedAt: job.startedAt ?? now,
+          currentRuns: before.runCount,
+        },
+        systemExtra: BATCH_SYSTEM_EXTRA,
+      })
 
-    this.evaluateCompletion(job, outcome, before.runCount)
+      /* 外部取消可能发生在回合中途：不要再用旧状态写回 completion/job。 */
+      if (getJob(this.db, job.id)?.status === 'canceled') return
+      this.evaluateCompletion(job, outcome, before.runCount)
+    } finally {
+      this.cancels.delete(job.id)
+    }
   }
 
   private evaluateCompletion(
@@ -280,6 +309,8 @@ export class JobsRunner {
       blockedReason: `${reason}: ${detail}`,
       endedAt: new Date(this.now()).toISOString(),
     })
+    /* 会话不再由这个 job 推动：不能把 thread 留在 active（否则刷新后一直 loading）。 */
+    updateChatThread(this.db, job.threadId, { status: 'completed' })
     if (updated !== undefined) this.emit(updated)
   }
 

@@ -10,13 +10,15 @@
 import { listAgents } from '../agent/registry'
 import { buildSystemPrompt, buildUserPrompt } from '../brain/pi/prompt'
 import type { BrainDelta, OrchestratorBrain } from '../brain/types'
-import type { JobRecord } from '../jobs/types'
+import type { JobRecord, PlanItem } from '../jobs/types'
+import type { PermissionMode } from '../policy/permission-mode'
 import type { RunExecutor } from '../runs/executor'
 import type { SandboxProvider } from '../sandbox/types'
 import type { Db } from '../storage/db'
 import {
   appendChatMessage,
   finalizeChatMessage,
+  getChatThread,
   updateChatMessage,
   updateChatThread,
 } from '../storage/queries/chat'
@@ -26,7 +28,15 @@ import { scopeAgents } from './run-settings'
 import type { ChatMessage, ChatThread } from './types'
 
 const TEXT_CHARS = 20_000
+/** 流式刷新时每次写库的思考长度：每 80ms 一次，必须小。 */
 const THOUGHT_CHARS = 2_000
+/**
+ * 收尾时落库的思考长度：一次写完，不需要节流。
+ *
+ * 流式阶段的 2k 只用于「先看到」，不能当成最终内容——一个跑了十几分钟的回合，
+ * 推理早就不止 2k，按流式上限收尾就等于把中间的思考静默删掉。
+ */
+const THOUGHT_FINAL_CHARS = 200_000
 
 export interface TurnDeps {
   db: Db
@@ -92,6 +102,8 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
   let text = ''
   let thoughtId: string | undefined
   let thought = ''
+  /** 上一次封口的正文；用于避免收尾时把同一段再落一遍。 */
+  let sealedText = ''
   let timer: ReturnType<typeof setTimeout> | undefined
   const clearTimer = (): void => {
     if (timer !== undefined) {
@@ -108,6 +120,27 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
   }
   const schedule = (): void => {
     if (timer === undefined) timer = setTimeout(flush, 80)
+  }
+  /**
+   * 封口「当前这一段」思考/正文。
+   *
+   * 与 agent 侧 `tools/fold.ts` 同一条规则（思考 → 工具 → 思考 → 工具）：
+   * 一段思考导向一次派活，下一段思考新开一行。否则整轮推理挤成一行，
+   * 时间线上读不出「哪段思考对应哪次派活」，也看不出中途改了主意。
+   */
+  const seal = (): void => {
+    clearTimer()
+    if (textId !== undefined) {
+      finalizeChatMessage(db, textId, { content: text.slice(0, TEXT_CHARS) })
+      sealedText = text.slice(0, TEXT_CHARS)
+      textId = undefined
+      text = ''
+    }
+    if (thoughtId !== undefined) {
+      finalizeChatMessage(db, thoughtId, { content: thought.slice(0, THOUGHT_FINAL_CHARS) })
+      thoughtId = undefined
+      thought = ''
+    }
   }
   const sink = (delta: BrainDelta): void => {
     try {
@@ -144,8 +177,15 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
   }
 
   const writer: ChatWriter = {
-    open: (message) =>
-      appendChatMessage(db, {
+    open: (message) => {
+      /*
+       * 只有编排者自己的卡（派活 / 继续 / 提示）才切段。
+       * agent 侧的行（带 `runId`，由 `tools/fold.ts` 写入）不切段：
+       * 一个早先派出的 agent 可能在 Pi 正在想下一歩时冒出工具行，
+       * 那会把正在流式的一段思考从中间截开。
+       */
+      if (message.runId === undefined) seal()
+      return appendChatMessage(db, {
         threadId,
         role: 'assistant',
         kind: message.kind,
@@ -157,12 +197,14 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
         ...(message.status === undefined
           ? {}
           : { status: message.status as ChatMessage['status'] }),
-      }).id,
+      }).id
+    },
     update: (id, patch) => {
       updateChatMessage(db, id, {
         ...(patch.content === undefined ? {} : { content: patch.content }),
         ...(patch.detail === undefined ? {} : { detail: patch.detail }),
         ...(patch.status === undefined ? {} : { status: patch.status as ChatMessage['status'] }),
+        ...(patch.runId === undefined ? {} : { runId: patch.runId }),
       })
     },
     finalize: (id, patch) => {
@@ -174,7 +216,19 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
     },
   }
 
-  const askUser = (question: string, options?: string[]): Promise<string> => {
+  const askUser = (
+    question: string,
+    options?: string[],
+    extra?: { form?: 'plan'; plan?: PlanItem[]; why?: string },
+  ): Promise<string> => {
+    /* 问题卡也是「一段」：先封口前面的思考，卡片才不会被归到下一段里。 */
+    seal()
+    const detail = {
+      ...(options === undefined ? {} : { options }),
+      ...(extra?.form === undefined ? {} : { form: extra.form }),
+      ...(extra?.plan === undefined ? {} : { plan: extra.plan }),
+      ...(extra?.why === undefined ? {} : { why: extra.why }),
+    }
     const messageId = appendChatMessage(db, {
       threadId,
       role: 'assistant',
@@ -182,7 +236,7 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
       content: question,
       turnSeq: input.turnSeq,
       status: 'pending',
-      ...(options === undefined ? {} : { detail: JSON.stringify({ options }) }),
+      ...(Object.keys(detail).length === 0 ? {} : { detail: JSON.stringify(detail) }),
     }).id
     finalizeChatMessage(db, messageId, { status: 'pending' })
     if (input.onQuestion === undefined) {
@@ -199,7 +253,15 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
     threadId,
     turnSeq: input.turnSeq,
     worktree,
-    permissionMode: input.thread.permissionMode,
+    /*
+     * 按需读库，而不是在回合开始时拍快照：会话中途改权限档要立刻对
+     * **后续**的工具调用生效（已经跑起来的 agent 进程不受影响，
+     * 沙箱档位在 spawn 时定死）。直接写死 `input.thread.permissionMode`
+     * 会让“改成完全权限”在下一轮之前完全无效。
+     */
+    get permissionMode(): PermissionMode {
+      return getChatThread(db, threadId)?.permissionMode ?? input.thread.permissionMode
+    },
     allowedAgents: allowed.map((agent) => agent.name),
     clientVersion: deps.clientVersion,
     home: deps.home,
@@ -228,14 +290,19 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
         userPrompt: buildUserPrompt({ conversation: input.conversation, message: input.message }),
         tools,
         cwd: worktree,
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
       },
       sink,
     )
     const finalText = (result.text.trim() === '' ? text : result.text).trim()
-    clearTimer()
     if (textId !== undefined) {
+      /* 收尾用 brain 的最终文本覆盖这一段正文：流式可能少了结尾。 */
+      clearTimer()
       finalizeChatMessage(db, textId, { content: finalText.slice(0, TEXT_CHARS) })
-    } else if (finalText !== '') {
+      textId = undefined
+      text = ''
+    } else if (finalText !== '' && finalText !== sealedText) {
+      /* 本轮没有在流的正文（最后一句话在派活之前就收口了）：补一条主回答。 */
       appendChatMessage(db, {
         threadId,
         role: 'assistant',
@@ -245,18 +312,39 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
         finalize: true,
       })
     }
-    if (thoughtId !== undefined) {
-      finalizeChatMessage(db, thoughtId, { content: thought.slice(0, THOUGHT_CHARS) })
+    /* 思考段收口（正文已经单独处理过）。 */
+    seal()
+    /* 用户取消：收尾但不算错误（不落 failed 行）。 */
+    if (input.signal?.aborted === true) {
+      appendChatMessage(db, {
+        threadId,
+        role: 'assistant',
+        kind: 'notice',
+        content: '已取消',
+        turnSeq: input.turnSeq,
+        finalize: true,
+      })
+      updateChatThread(db, threadId, { status: 'completed' })
+      return { ok: false, text: finalText, needsHuman }
     }
     updateChatThread(db, threadId, { status: 'completed' })
     return { ok: true, text: finalText, needsHuman }
   } catch (cause) {
-    clearTimer()
-    if (textId !== undefined) {
-      finalizeChatMessage(db, textId, { content: text.slice(0, TEXT_CHARS) })
-    }
-    if (thoughtId !== undefined) {
-      finalizeChatMessage(db, thoughtId, { content: thought.slice(0, THOUGHT_CHARS) })
+    /* 封口前留住部分文本：取消/失败要把「已经说出口的」带回去。 */
+    const partial = text
+    seal()
+    /* 取消不是失败：写一条 notice，不写 error 卡，也不把会话标成 failed。 */
+    if (input.signal?.aborted === true) {
+      appendChatMessage(db, {
+        threadId,
+        role: 'assistant',
+        kind: 'notice',
+        content: '已取消',
+        turnSeq: input.turnSeq,
+        finalize: true,
+      })
+      updateChatThread(db, threadId, { status: 'completed' })
+      return { ok: false, text: partial, needsHuman }
     }
     const message = cause instanceof Error ? cause.message : String(cause)
     appendChatMessage(db, {
@@ -268,6 +356,6 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
       finalize: true,
     })
     updateChatThread(db, threadId, { status: 'failed' })
-    return { ok: false, text, needsHuman }
+    return { ok: false, text: partial, needsHuman }
   }
 }

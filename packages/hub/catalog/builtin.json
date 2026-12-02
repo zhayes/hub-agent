@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "generatedAt": "2026-11-26",
+  "version": 2,
+  "generatedAt": "2026-12-02",
   "entries": [
     {
       "id": "dsh",
@@ -133,19 +133,13 @@
             "darwin"
           ],
           "detect": {
-            "kind": "bundle",
-            "paths": [
-              "/Applications/ChatGPT.app"
-            ],
-            "entry": "Contents/Resources/codex-cli/bin/codex"
+            "kind": "which",
+            "name": "codex-acp"
           },
-          "requires": [
-            {
-              "kind": "which",
-              "name": "codex-acp"
-            }
-          ],
-          "command": "codex-acp"
+          "command": "codex-acp",
+          "allowedWrite": [
+            "~/.codex"
+          ]
         }
       ]
     }

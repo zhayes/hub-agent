@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { type Catalog, parseCatalog } from '../../src/agent/discovery/catalog'
+import { type Catalog, loadBuiltinCatalog, parseCatalog } from '../../src/agent/discovery/catalog'
 import { evaluateDetect } from '../../src/agent/discovery/detect'
 import { scanAgents } from '../../src/agent/discovery/scan'
 import { addAgent } from '../../src/agent/registry'
@@ -39,6 +39,20 @@ function executable(dir: string, name: string): string {
   chmodSync(path, 0o755)
   return path
 }
+
+describe('catalog：内置目录数据', () => {
+  it('Codex 靠 codex-acp 检测，并声明自身状态目录', () => {
+    const { catalog, problems } = loadBuiltinCatalog()
+    expect(problems).toEqual([])
+
+    const variant = catalog.entries
+      .flatMap((entry) => entry.variants)
+      .find((item) => item.command === 'codex-acp')
+    expect(variant?.detect).toEqual({ kind: 'which', name: 'codex-acp' })
+    // 漏写状态目录 => srt 写授权为空 => codex app-server 启动即 EPERM 退出。
+    expect(variant?.allowedWrite).toEqual(['~/.codex'])
+  })
+})
 
 describe('catalog：目录解析', () => {
   it('解析合法条目', () => {

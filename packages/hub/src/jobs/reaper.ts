@@ -14,15 +14,22 @@ export interface RecoveryReport {
   interruptedRuns: number
   sweptMessages: number
   releasedClaims: number
+  /** 启动时把残留 `active` 会话收敛为 completed（进程内的回合并未存活）。 */
+  resetThreads: number
 }
 
 export function recoverJobs(db: Db, now: string = new Date().toISOString()): RecoveryReport {
   const interrupted = markInterrupted(db, now)
   const swept = sweepUnfinalizedMessages(db, now)
   const claims = db.prepare('UPDATE jobs SET tick_owner = NULL WHERE tick_owner IS NOT NULL').run()
+  /* 上个进程里正在跑的回合已经不存在：不能把会话留在 active（否则刷新后一直 loading）。 */
+  const threads = db
+    .prepare("UPDATE chat_threads SET status = 'completed', updated_at = ? WHERE status = 'active'")
+    .run(now)
   return {
     interruptedRuns: interrupted.length,
     sweptMessages: swept,
     releasedClaims: Number(claims.changes),
+    resetThreads: Number(threads.changes),
   }
 }

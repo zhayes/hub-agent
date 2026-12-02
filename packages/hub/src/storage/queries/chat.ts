@@ -175,6 +175,14 @@ export function getChatThread(db: Db, id: ChatThreadId): ChatThread | undefined 
   return row === undefined ? undefined : toThread(row)
 }
 
+/** 单条消息（回答 ask_user 时用来保留原有 detail，例如计划卡片）。 */
+export function getChatMessage(db: Db, id: ChatMessageId): ChatMessage | undefined {
+  const row = db.prepare('SELECT * FROM chat_messages WHERE id = ?').get(id) as
+    | MessageRow
+    | undefined
+  return row === undefined ? undefined : toMessage(row)
+}
+
 export function listChatThreads(db: Db, limit = 50): ChatThreadSummary[] {
   const rows = db
     .prepare(
@@ -284,6 +292,8 @@ export interface UpdateMessagePatch {
   detail?: string
   status?: ChatMessage['status']
   kind?: ChatMessageKind
+  /** 关联的 run；run 行必须先存在（外键 `chat_messages.run_id → runs.id`）。 */
+  runId?: string
   /** 传 null 显式清空 detail。 */
   clearDetail?: boolean
 }
@@ -303,11 +313,12 @@ export function updateChatMessage(
   const detail = patch.clearDetail === true ? null : (patch.detail ?? row.detail)
   const status = patch.status ?? row.status
   const kind = patch.kind ?? row.kind
+  const runId = patch.runId ?? row.run_id
   db.prepare(
-    'UPDATE chat_messages SET content = ?, detail = ?, status = ?, kind = ?, updated_at = ? WHERE id = ?',
-  ).run(content, detail, status, kind, now, id)
+    'UPDATE chat_messages SET content = ?, detail = ?, status = ?, kind = ?, run_id = ?, updated_at = ? WHERE id = ?',
+  ).run(content, detail, status, kind, runId, now, id)
   db.prepare('UPDATE chat_threads SET updated_at = ? WHERE id = ?').run(now, row.thread_id)
-  return toMessage({ ...row, content, detail, status, kind, updated_at: now })
+  return toMessage({ ...row, content, detail, status, kind, run_id: runId, updated_at: now })
 }
 
 /** 定稿：写 finalized_at，并顺带补最后一片内容。 */
@@ -375,6 +386,36 @@ export function listChatMessages(
             .all(threadId, limit)
   ) as MessageRow[]
   return rows.reverse().map(toMessage)
+}
+
+/**
+ * 同一回合内、`seq` 早于游标的消息（升序）。
+ *
+ * 分页按行截断会把一个回合切成两半：回看时顶部出现「没有提问的回答」。
+ * 这里用来把最老那一回合的开头补回来。
+ */
+export function listChatMessagesInTurnBefore(
+  db: Db,
+  threadId: ChatThreadId,
+  turnSeq: number,
+  beforeSeq: number,
+  limit = 500,
+): ChatMessage[] {
+  const rows = db
+    .prepare(
+      'SELECT * FROM chat_messages WHERE thread_id = ? AND turn_seq = ? AND seq < ? ORDER BY seq ASC LIMIT ?',
+    )
+    .all(threadId, turnSeq, beforeSeq, limit) as MessageRow[]
+  return rows.map(toMessage)
+}
+
+/** 是否还有比 `seq` 更早的消息（给「加载更早」判 hasMore）。 */
+export function hasChatMessagesBefore(db: Db, threadId: ChatThreadId, seq: number): boolean {
+  return (
+    db
+      .prepare('SELECT 1 AS one FROM chat_messages WHERE thread_id = ? AND seq < ? LIMIT 1')
+      .get(threadId, seq) !== undefined
+  )
 }
 
 /** SSE 增量：seq 严格大于游标，升序。 */

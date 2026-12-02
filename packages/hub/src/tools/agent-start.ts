@@ -109,11 +109,12 @@ export function createAgentStartTool(ctx: ToolContext): ModernTool {
               ...(raw.effort === undefined ? {} : { reasoningEffort: raw.effort }),
             }
 
+      /* 卡片先出，但 run 行还没落库：此时不能写 run_id（外键 chat_messages.run_id → runs.id），
+         等 executor.start 建好 run 再补关联。runId 先放在 detail 里供 UI 用。 */
       const cardId = ctx.writer.open({
-        runId,
         agentName: agent.name,
         kind: 'tool',
-        content: `派活给 ${agent.name}`,
+        content: `交给 ${agent.name}`,
         detail: JSON.stringify({
           runId,
           cwd,
@@ -140,6 +141,8 @@ export function createAgentStartTool(ctx: ToolContext): ModernTool {
           ...(raw.executor === undefined ? {} : { executor: raw.executor }),
           onEvent: folding.onEvent,
         })
+        /* run 已落库：补上卡片与 run 的关联。 */
+        ctx.writer.update(cardId, { runId })
 
         void ctx.executor
           .wait(runId)

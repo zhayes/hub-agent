@@ -11,6 +11,8 @@ export interface CachedThread {
   thread?: ChatThread
   messages: ChatMessage[]
   hasMore: boolean
+  /** 已加载的最早一条的 seq：「加载更早」的游标。 */
+  oldestSeq?: number
   /** SSE 的 rowid 游标，重连时从这里续传。 */
   seq?: number
   scrollTop?: number

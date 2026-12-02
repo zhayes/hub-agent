@@ -31,6 +31,12 @@ export class PiBrain implements OrchestratorBrain {
       ...(this.agentDir === undefined ? {} : { agentDir: this.agentDir }),
     })
     const unsubscribe = sink === undefined ? undefined : session.subscribe?.(sink)
+    /* 用户取消：signal 一响就中止 Pi 回合，避免它继续调模型/工具。 */
+    const onAbort = (): void => {
+      void session.abort().catch(() => undefined)
+    }
+    if (input.signal?.aborted === true) onAbort()
+    else input.signal?.addEventListener('abort', onAbort, { once: true })
     try {
       try {
         await session.prompt(input.userPrompt)
@@ -41,6 +47,7 @@ export class PiBrain implements OrchestratorBrain {
       }
       return { text: session.getLastAssistantText() ?? '' }
     } finally {
+      input.signal?.removeEventListener('abort', onAbort)
       unsubscribe?.()
       session.dispose()
     }

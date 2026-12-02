@@ -260,6 +260,14 @@ export function recordAgentProbe(
   })
 }
 
+/** 刷新写授权（验证前按目录绑定重新解析，见 `agent/adopt.ts`）。 */
+export function setAgentAllowedWrite(db: Db, id: AgentId, allowedWrite: readonly string[]): void {
+  db.prepare('UPDATE agents SET allowed_write = @allowedWrite WHERE id = @id').run({
+    id,
+    allowedWrite: JSON.stringify([...allowedWrite]),
+  })
+}
+
 /**
  * 远端 peer 的占位 agent 行：只为满足 `runs.agent_id` 外键，不参与本地派活。
  *

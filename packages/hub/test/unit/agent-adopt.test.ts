@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { adoptAgent, loginAgent, verifyAgent } from '../../src/agent/adopt'
 import type { Catalog } from '../../src/agent/discovery/catalog'
-import { findAgentByName } from '../../src/agent/registry'
+import { addAgent, findAgentByName } from '../../src/agent/registry'
 import type {
   SandboxDescription,
   SandboxedCommand,
@@ -84,6 +84,20 @@ function catalogFor(command: string): Catalog {
   }
 }
 
+function catalogWithoutStateDir(command: string): Catalog {
+  return {
+    version: 7,
+    entries: [
+      {
+        id: 'demo',
+        label: 'Demo',
+        name: 'demo',
+        variants: [{ id: 'default', detect: { kind: 'path', paths: [mockAgent] }, command }],
+      },
+    ],
+  }
+}
+
 describe('adopt：接入与状态记录', () => {
   it('接入成功后 status=online，记录 capabilities 与目录绑定', async () => {
     const db = tempDb()
@@ -155,6 +169,49 @@ describe('adopt：接入与状态记录', () => {
     expect(verified.agent.status).toBe('needs_auth')
     expect(verified.agent.lastProbeAt).toBe('2026-11-26T01:00:00.000Z')
     expect(verified.agent.catalogId).toBe('demo')
+  })
+
+  it('验证会按目录绑定刷新 allowedWrite（目录补上状态目录后不必删了重接）', async () => {
+    const db = tempDb()
+    const home = tempDir('hubagent-verify-refresh-')
+    const adopted = await adoptAgent({
+      db,
+      provider: new MockProvider(),
+      home,
+      userHome: home,
+      catalogId: 'demo',
+      catalog: catalogWithoutStateDir('ok-acp'),
+    })
+    expect(adopted.agent.allowedWrite).toEqual([])
+
+    const verified = await verifyAgent({
+      db,
+      provider: new MockProvider(),
+      home,
+      userHome: home,
+      name: 'demo',
+      catalog: catalogFor('ok-acp'),
+    })
+    expect(verified.probe.ok).toBe(true)
+    expect(verified.agent.allowedWrite).toEqual([join(home, '.demo')])
+    expect(findAgentByName(db, 'demo')?.allowedWrite).toEqual([join(home, '.demo')])
+  })
+
+  it('没有目录绑定的 Agent 验证时不动 allowedWrite', async () => {
+    const db = tempDb()
+    const home = tempDir('hubagent-verify-manual-')
+    addAgent(db, { name: 'manual', command: 'ok-acp', allowedWrite: ['/tmp/manual-state'] })
+
+    const verified = await verifyAgent({
+      db,
+      provider: new MockProvider(),
+      home,
+      userHome: home,
+      name: 'manual',
+      catalog: catalogFor('ok-acp'),
+    })
+    expect(verified.probe.ok).toBe(true)
+    expect(verified.agent.allowedWrite).toEqual(['/tmp/manual-state'])
   })
 
   it('login 走 agent 类型的登录方式；terminal 类型被拒绝', async () => {

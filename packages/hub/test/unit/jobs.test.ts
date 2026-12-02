@@ -24,7 +24,7 @@ import { createRun, finishRun, markRunRunning } from '../../src/runs/ledger'
 import type { SandboxProvider } from '../../src/sandbox/types'
 import { type Db, openDatabase } from '../../src/storage/db'
 import { migrate } from '../../src/storage/migrate'
-import { createChatThread } from '../../src/storage/queries/chat'
+import { createChatThread, getChatThread, updateChatThread } from '../../src/storage/queries/chat'
 import { ensureProject } from '../../src/workspace/project'
 
 const dbs: Db[] = []
@@ -302,12 +302,61 @@ describe('jobs tick', () => {
   })
 })
 
+describe('jobs 取消与线程状态', () => {
+  it('cancelThread：job 置 canceled，会话不再 active', () => {
+    const db = database()
+    const seeded = seed(db)
+    const jobId = makeJob(db, seeded)
+    const job = getJob(db, jobId)
+    if (job === undefined) throw new Error('job missing')
+    updateChatThread(db, job.threadId, { status: 'active' })
+
+    const runner = new JobsRunner({ db, provider, clientVersion: 'test', intervalMs: 0 })
+    expect(runner.cancelThread(job.threadId)).toBe(true)
+
+    expect(getJob(db, jobId)?.status).toBe('canceled')
+    expect(getChatThread(db, job.threadId)?.status).toBe('completed')
+  })
+
+  it('blocked 后会话不会留在 active（否则刷新后一直 loading）', async () => {
+    const db = database()
+    const seeded = seed(db)
+    const jobId = makeJob(db, seeded)
+    const job = getJob(db, jobId)
+    if (job === undefined) throw new Error('job missing')
+
+    const brain: OrchestratorBrain = {
+      async run(input) {
+        const ask = input.tools.find((tool) => tool.name === 'ask_user')
+        if (ask !== undefined) {
+          const execute = ask.execute as unknown as (
+            id: string,
+            params: unknown,
+          ) => Promise<unknown>
+          await execute('call-1', { question: '需要人工确认' })
+        }
+        return { text: '' }
+      },
+    }
+    const runner = new JobsRunner({ db, provider, clientVersion: 'test', brain, intervalMs: 0 })
+    await runner.tickOnce()
+    await runner.waitIdle()
+
+    expect(getJob(db, jobId)?.status).toBe('blocked')
+    expect(getChatThread(db, job.threadId)?.status).toBe('completed')
+  })
+})
+
 describe('jobs reaper', () => {
   it('遗留运行中 run → interrupted，清 job 占位', () => {
     const db = database()
     const seeded = seed(db)
     const id = makeJob(db, seeded)
     const runId = addTerminalRun(db, seeded, id, 'failed')
+    // 模拟进程被杀时会话还在跑
+    const jobThread = getJob(db, id)?.threadId
+    if (jobThread === undefined) throw new Error('job missing')
+    updateChatThread(db, jobThread, { status: 'active' })
     // 回到运行中，模拟进程被杀
     db.prepare("UPDATE runs SET status = 'running', ended_at = NULL WHERE id = ?").run(runId)
     claimJob(db, id, 'dead-owner', new Date().toISOString(), 1000)
@@ -318,5 +367,7 @@ describe('jobs reaper', () => {
     expect(getJob(db, id)?.tickOwner).toBeUndefined()
     const row = db.prepare('SELECT status FROM runs WHERE id = ?').get(runId) as { status: string }
     expect(row.status).toBe('interrupted')
+    expect(report.resetThreads).toBe(1)
+    expect(getChatThread(db, jobThread)?.status).toBe('completed')
   })
 })

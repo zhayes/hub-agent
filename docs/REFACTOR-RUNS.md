@@ -556,10 +556,15 @@ runtime/verify/runner.ts → verify/runner.ts
 
 **UI**
 
-- 没有独立的「后台任务」页/菜单：job 就是会话的属性。会话里有 job 时，输入框上方固定一条任务条（状态、清单、绿勾/转圈/灰点、用时）。
-- 入口只有一条：**Pi 自主**。`run_in_background` 让模型自己判断「还得跑很久」就转后台；没有手动按钮，也没有独立页面。
+- 没有独立的「后台任务」页/菜单：job 就是会话的属性。**job 只在用户确认计划后才创建**，之后输入框上方固定一条可折叠的任务条（状态、清单、绿勾/转圈/灰点、用时）。
+- 入口只有一条：**Pi 自主**。`run_in_background` 让模型自己判断「还得跑很久」就转后台；必须携带 3–8 项拆解计划。工具先把计划作为一张「等待你处理」卡片落到会话里并阻塞，用户点「同意」才建 job（清单预置）、任务条此时才出现；点「拒绝」则不建 job、计划取消。没有手动按钮，也没有独立页面。
 - 任务条只读：暂停/加预算/重试都不暴露；`blocked` 时用户在该会话里说一句话即恢复（服务端在 `POST /chat/threads/:id/messages` 里重新入队）。
-- 侧栏会话行按 job 状态显示转圈（跑）或「需要你」点（`blocked`），优先于线程自己的 `active`。
+- 对话过程区按 `runId` 聚成**可折叠 lane**：头部显示「<agent> 运行中 / 已完成 / 失败」（状态只由**该 lane 自己的消息**推导——`agent_start` 立即返回，run 可能晚于回合结束；回合状态同样看「还有没有步骤在跑」，不看最终正文有没有定稿）+ 步数，该 run 的思考 / 工具 / 输出缩进其下。**过程区与 lane 都默认收起**（运行中也不自动展开）：折叠头已经给出状态 / 步数 / 用时，要看细节再点。**编排者自己的思考/正文同样按卡切段**（`chat/turn.ts` 的 `seal`）：无 `runId` 的卡（派活/继续/提示/提问）落下时封口当前段，下一段新开一行，时间线读作「思考 → 派活 → 思考」；带 `runId` 的 agent 行不切段，避免 agent 的进度把正在流式的一段思考截断。折叠的 lane 在头部下方仍显示该次运行的**结果摘要**（最后一段输出，两行截断）。
+- **回答澄清卡不产生回声消息**：`POST /chat/threads/:id/answers` 只把 `answer` 写回问题卡的 `detail`（`status: ok`），不再追加一条 `role:user` 的 text 消息，也不新开 turnSeq。下一轮上下文由 `conversationOfMessages` 从 `detail.answer` 还原成一条用户发言。
+- **job 在跑就留住会话流**：后台 job 的回合每 tick 都会收尾（`runTurn` 写 `completed`），但 run 的思考/工具是在两次 tick 之间由 `execute` 写进消息表的。`createThreadStream` 的关流条件因此是「线程不是 active **且** `isJobRunningForThread` 为假」；前端在 `status: completed` 帧上也不主动关（除非本会话没有在跑的 job）。界面用 `working() = busy() || jobActive()` 表示「会话在忙」，输框/停止按钮据此切换，避免 tick 之间闪烁。
+- **滚动是「跟底意图」而不是「新消息就贴底」**：只有视口贴底（阈值 24px）时内容增长才跟随；往上翻历史后不再被后台更新拽回底部。实现见 `features/chat/scroll-follow.ts`（rAF 合并 + scroll 事件采样）。
+- **回合对象按需复用**：`turns()` 只在某回合的消息列表真的变了才重建该回合对象，避免每帧 SSE 让所有回合的子 memo（含 Markdown 解析）重跑；消息合并走尾部命中 + 二分插入，不再每帧整表排序。
+- 侧栏会话行按 job 状态显示转圈（跑）或「需要你」点（`blocked`），优先于线程自己的 `active`。回合终态的 `status` 帧到达时前端会重拉一次会话摘要，避免侧栏停在加载中。
 
 **HTTP / CLI**
 
@@ -636,6 +641,8 @@ runtime/verify/runner.ts → verify/runner.ts
 - **store** `app/store.tsx`：去掉 tasks/approvals/decisions/events 与 `/events/stream`，改为 `jobs` + `/api/v1/jobs/stream`（snapshot + job）；`jobBadge` 计 blocked，写 `document.title` 前缀；blocked 首次出现时发 Web Notification（需授权，拒绝则降级为 badge）。侧栏会话行按 job 状态显示转圈/需要你。
 - **导航**：`AppLayout` 标题/命令面板、`Sidebar` 导航改为 会话 / 任务(Jobs) / Agent / 设置；侧栏 Jobs 行带 blocked 计数。
 - **API**：`ChatMessage` 改为新 kind + `status/runId/seq/turnSeq/finalizedAt`；新增 `jobsApi` / `runsApi`；`chatApi.answer` 改走 `/answers`。
+- **权限档中途可改**：输入框左侧的权限选择不再因 `busy()` 禁用（服务端 `ChatService.setPermissionMode` 本来就没有 idle 守卫）。`chat/turn.ts` 的 `ToolContext.permissionMode` 改成**按需读库**的属性，所以回合进行中改档位对**后续**工具调用立刻生效；已经跑起来的 agent 进程不受影响——沙箱档位在 spawn 时定死（见 ADR 0036）。
+- **求助卡选项**：`ask_user` 的 options 不再用定高居中的小胶囊，改为整行、左对齐、可换行的按钮——选项经常是一整句中文，定高会溢出边框。
 - **i18n**：新增 jobs/chat 文案（en + zh）；zh 文案遵守自带字体子集（`cjk-chars.txt`），未重新生成字体。
 
 **与计划的偏差**：
@@ -708,7 +715,8 @@ runtime/verify/runner.ts → verify/runner.ts
 
 - `pnpm verify` 恢复 `arch`（Step 1 曾暂时摘掉）。
 - 集成测试：`test/integration/run-lifecycle.test.ts`（真 ACP mock agent + 假 provider，成功 / 取消 / 失败三类终态，含 transcript 与改动文件证据）与 `job-restart.test.ts`（文件库重开模拟崩溃恢复：run → interrupted、消息定稿、占位清空、可重新 claim；同一幂等键不产生第二条 run）。
-- E2E 重写：`console.spec.ts` 对齐当前形态（历史 / 流式追加 / 输入框 / 设置 / 受阻任务标题计数）；新增 `job-dispatch.spec.ts`（任务条清单与进度）与 `model-fallback.spec.ts`（失败行 Retry = resume）。删除 `transcript-scroll` / `transcript-window`（它们断言的客户端窗口化与 `data-turn` 已随 ChatView 重写移除，历史改由服务端 `limit=200` 分页）；`run-settings` 删掉「验收通过 / 导出补丁」用例（功能已移除）。
+- E2E 重写：`console.spec.ts` 对齐当前形态（历史 / 流式追加 / 输入框 / 设置 / 受阻任务标题计数）；新增 `job-dispatch.spec.ts`（任务条清单与进度）与 `model-fallback.spec.ts`（失败行 Retry = resume）。删除 `transcript-scroll` / `transcript-window`（它们断言的客户端窗口化与 `data-turn` 已随 ChatView 重写移除）；`run-settings` 删掉「验收通过 / 导出补丁」用例（功能已移除）。
+- 历史分页：一次回看丢内容的原因是**按行截断**——一个回合常有一两百行（每个 agent 的思考/工具/输出各一行），`limit=200` 会把开头切掉，表现为「没有提问的回答」。现在 `getThread` 按**回合边界**分页（窗口切到回合中间时向前补齐该回合，`TURN_HEAD_PAGE=500` 分块回查），返回 `hasMore` + `oldestSeq`；前端「加载更早」用 `beforeSeq` 游标，插入后保持视口位置。回归用例：`packages/hub/test/unit/chat.test.ts`「分页不切断回合」。
 - 视觉：`tests/visual/console.spec.ts` 改为当前页面（chat / settings / registry / agents），删除 tasks / approvals / connections；本地基线用 `VISUAL_SNAPSHOTS=1 pnpm test:visual:update` 重生成（基线不入库）。
 - 文档：`ARCHITECTURE.md` 的模块树、§4.1 职责表、启动序列、§11.3 表清单、§11.4/§11.5 已按 runs-first 对齐。
 

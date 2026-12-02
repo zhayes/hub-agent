@@ -112,10 +112,22 @@ export interface Mocks {
   agents?: readonly Record<string, unknown>[]
   /** 会话流：`status` 帧用于结束连接，避免无限重连。 */
   chatStream?: readonly Frame[]
+  /** 跨机连接页的数据。 */
+  a2a?: {
+    status?: Record<string, unknown>
+    peers?: readonly Record<string, unknown>[]
+    connections?: readonly Record<string, unknown>[]
+  }
+  /** 历史分页：是否还有更早的消息（服务端 `hasMore`）。 */
+  hasMore?: boolean
+  /** 本页最早一条的 seq（服务端 `oldestSeq`）。 */
+  oldestSeq?: number
 }
 
 export interface OpenOptions extends Mocks {
   path?: string
+  /** 让会话 SSE 一直挂着（不返回），用来模拟「回合还在跑、连接未断」。 */
+  holdStream?: boolean
 }
 
 /**
@@ -143,6 +155,7 @@ export async function openApp(page: Page, options: OpenOptions = {}): Promise<vo
       return sse(route, [{ event: 'snapshot', data: { jobs } }])
     }
     if (path === `/api/v1/chat/threads/${threadId}/stream`) {
+      if (options.holdStream === true) return new Promise<void>(() => {})
       return sse(route, options.chatStream ?? [{ event: 'status', data: { status: 'completed' } }])
     }
     if (path === '/api/v1/agents' && method === 'GET') {
@@ -169,18 +182,114 @@ export async function openApp(page: Page, options: OpenOptions = {}): Promise<vo
         ? route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } })
         : route.fulfill({ json: { ok: true, job: found } })
     }
+    if (path === `/api/v1/chat/threads/${threadId}/cancel` && method === 'POST') {
+      return route.fulfill({ json: { ok: true, cancelled: true } })
+    }
     if (path === `/api/v1/chat/threads/${threadId}/resume` && method === 'POST') {
       return route.fulfill({
         json: { ok: true, thread: currentThread, messages: options.messages ?? [] },
       })
     }
-    if (path === `/api/v1/chat/threads/${threadId}` && method === 'GET') {
+    if (path === `/api/v1/chat/threads/${threadId}/answers` && method === 'POST') {
+      /* 回答只会回填空的问题卡：mock 里把对应行改成 answered，其余原样返回。 */
+      const body = request.postDataJSON() as { messageId?: string; answer?: string } | undefined
+      const answered = (options.messages ?? []).map((message) =>
+        message.id !== body?.messageId
+          ? message
+          : {
+              ...message,
+              status: 'ok',
+              detail: JSON.stringify({
+                ...(JSON.parse(String(message.detail ?? '{}')) as Record<string, unknown>),
+                answer: body?.answer,
+              }),
+            },
+      )
+      return route.fulfill({
+        json: { ok: true, thread: currentThread, messages: answered },
+      })
+    }
+    if (path === `/api/v1/chat/threads/${threadId}/messages` && method === 'POST') {
       return route.fulfill({
         json: { ok: true, thread: currentThread, messages: options.messages ?? [] },
       })
     }
+    if (path === `/api/v1/chat/threads/${threadId}` && method === 'PATCH') {
+      return route.fulfill({ json: { ok: true, thread: currentThread } })
+    }
+    if (path === `/api/v1/chat/threads/${threadId}` && method === 'GET') {
+      return route.fulfill({
+        json: {
+          ok: true,
+          thread: currentThread,
+          messages: options.messages ?? [],
+          ...(options.hasMore === undefined ? {} : { hasMore: options.hasMore }),
+          ...(options.oldestSeq === undefined ? {} : { oldestSeq: options.oldestSeq }),
+        },
+      })
+    }
     if (path === '/api/v1/settings/model') {
       return route.fulfill({ json: { ok: true, providers: [] } })
+    }
+    if (path === '/api/v1/a2a/status') {
+      return route.fulfill({
+        json: {
+          ok: true,
+          status: options.a2a?.status ?? {
+            running: true,
+            enabled: true,
+            displayName: 'e2e',
+            url: 'http://127.0.0.1:7789/a2a',
+            host: '127.0.0.1',
+            port: 7789,
+            tls: { configured: false, requireClientCert: false },
+            peers: 0,
+          },
+        },
+      })
+    }
+    if (path === '/api/v1/a2a/peers' && method === 'GET') {
+      return route.fulfill({ json: { ok: true, peers: options.a2a?.peers ?? [] } })
+    }
+    if (path === '/api/v1/a2a/peers' && method === 'POST') {
+      return route.fulfill({
+        json: {
+          ok: true,
+          peer: {
+            id: 'peer-new',
+            displayName: 'New peer',
+            status: 'trusted',
+            certFingerprints: [],
+          },
+          token: 'peer-token-once',
+        },
+      })
+    }
+    if (path.startsWith('/api/v1/a2a/peers/') && method === 'DELETE') {
+      return route.fulfill({ json: { ok: true, peers: [] } })
+    }
+    if (path === '/api/v1/a2a/connections' && method === 'GET') {
+      return route.fulfill({ json: { ok: true, connections: options.a2a?.connections ?? [] } })
+    }
+    if (path === '/api/v1/a2a/connections' && method === 'POST') {
+      return route.fulfill({
+        json: {
+          ok: true,
+          connection: {
+            id: 'conn-new',
+            displayName: 'B',
+            url: 'http://127.0.0.1:7789',
+            enabled: true,
+            hasToken: true,
+          },
+        },
+      })
+    }
+    if (path.startsWith('/api/v1/a2a/connections/') && method === 'PATCH') {
+      return route.fulfill({ json: { ok: true, connection: {} } })
+    }
+    if (path.startsWith('/api/v1/a2a/connections/') && method === 'DELETE') {
+      return route.fulfill({ json: { ok: true, connections: [] } })
     }
     return route.fulfill({ status: 404, json: { ok: false, code: 'NOT_FOUND' } })
   })

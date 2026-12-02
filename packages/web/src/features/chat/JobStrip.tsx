@@ -1,4 +1,6 @@
 import { createMemo, For, Show } from 'solid-js'
+import type { AgentAvatarState } from '../../components/ui/AgentAvatar'
+import { AgentAvatar } from '../../components/ui/AgentAvatar'
 import { Icon } from '../../components/ui/Icon'
 import type { JobRow, RunRow } from '../../shared/api'
 import type { MessageKey, Translator } from '../../shared/i18n'
@@ -6,11 +8,13 @@ import type { MessageKey, Translator } from '../../shared/i18n'
 /**
  * 输入框上方的任务条（后台任务的进度清单）。
  *
+ * 视觉对齐设计稿 `v9.html` 的 dock：白底 + 1px 边线的卡片，头部是「状态 + 右侧元信息」，
+ * 每行是「Agent 身份位 + `agent · 标题` + 行内状态」，左侧缩进与头部状态文字对齐。
+ *
  * 只读：状态、进度、用时。暂停/加预算/重试这些机制不在这里暴露——
  * 用户要知道的是「还剩什么没做完」，不是调度细节。
  *
- * 清单来源是 `job.plan`（Pi 用 `update_plan` 申报）；某项的状态由**绑定到它的
- * run** 推导，不额外存状态，避免双写不一致。没申报计划时退化成「已派出的 run 列表」。
+ * 清单来源是 `job.plan`；某项的状态由**绑定到它的 run** 推导，不额外存状态。
  */
 
 type ItemState = 'pending' | 'running' | 'done' | 'failed'
@@ -99,60 +103,119 @@ export function JobStrip(props: JobStripProps) {
 
   const alert = (): boolean => props.job.status === 'blocked'
 
+  /* 状态配色对齐 v9：在跑=前景色，等你/排队=预警色，完成=成功色，其余弱化。 */
+  const statusTone = (): string => {
+    if (props.job.status === 'done') return 'text-success'
+    if (alert()) return 'text-warning'
+    if (props.job.status === 'queued' || props.job.status === 'paused') return 'text-warning'
+    if (props.job.status === 'running') return 'text-ink'
+    return 'text-ink-3'
+  }
+
+  /* 头部右侧元信息：进度 + 用时，等宽字体（v9 `.dock-head .meta`）。 */
+  const metaText = (): string => {
+    const elapsed = formatElapsed(elapsedMs())
+    if (rows().length === 0) return elapsed
+    return `${doneCount()}/${rows().length} · ${elapsed}`
+  }
+
   return (
     <section
-      class={`rounded-panel border bg-surface shadow-card ${
-        alert() ? 'border-danger/40' : 'border-line'
+      class={`rounded-panel border bg-surface px-3 pt-2 pb-2.5 ${
+        alert() ? 'border-danger' : 'border-line'
       }`}
       aria-label={props.t('jobsTitle')}
     >
       <button
         type="button"
-        class="group/strip flex w-full items-center gap-2 rounded-panel px-3 py-1.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        class="flex w-full items-center gap-2 rounded-control py-1 text-left text-[12px] text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         aria-expanded={props.open ? 'true' : 'false'}
         onClick={() => props.onToggle()}
       >
-        <Icon
-          name="chevronRight"
-          size={11}
-          class={`shrink-0 text-ink-3 transition-transform duration-150 ${
-            props.open ? 'rotate-90' : ''
-          }`}
-        />
-        <span class={`text-badge font-semibold ${alert() ? 'text-danger' : 'text-ink-2'}`}>
-          {statusWord()}
+        <span class="grid size-[18px] shrink-0 place-items-center">
+          <Icon
+            name="chevronRight"
+            size={10}
+            class={`text-ink-3 transition-transform duration-150 ${props.open ? 'rotate-90' : ''}`}
+          />
         </span>
-        <Show when={rows().length > 0}>
-          <span class="text-badge tabular-nums text-ink-3">
-            {doneCount()}/{rows().length}
-          </span>
-        </Show>
+        <span class={`font-medium ${statusTone()}`}>{statusWord()}</span>
         <Show when={alert() && props.job.blockedReason !== undefined}>
-          <span class="min-w-0 truncate text-badge text-danger">{props.job.blockedReason}</span>
+          <span class="min-w-0 truncate text-[11px] text-danger">{props.job.blockedReason}</span>
         </Show>
         <span class="flex-1" />
-        <span class="shrink-0 text-badge tabular-nums text-ink-3">
-          {formatElapsed(elapsedMs())}
-        </span>
+        <span class="shrink-0 font-mono text-[11px] tabular-nums text-ink-3">{metaText()}</span>
       </button>
 
       <Show when={props.open && rows().length > 0}>
-        <ul class="flex list-none flex-col gap-0.5 px-3 pt-0.5 pb-1.5 pl-3">
+        <ul class="flex list-none flex-col pb-1 pl-[26px]">
           <For each={rows()}>
             {(row) => (
-              <li class="flex items-center gap-2">
-                <span class="grid size-[14px] shrink-0 place-items-center">
-                  <StateGlyph state={row.state} />
+              <li class="grid grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-x-2.5 py-[5px]">
+                <span class="grid size-[18px] place-items-center">
+                  <Show
+                    when={row.agent}
+                    fallback={
+                      <span
+                        class="size-[8px] rounded-full border-[1.5px] border-line-strong"
+                        aria-hidden="true"
+                      />
+                    }
+                  >
+                    {(name) => (
+                      <AgentAvatar
+                        name={name()}
+                        size={18}
+                        state={avatarState(row.state)}
+                        pulse={row.state === 'running'}
+                      />
+                    )}
+                  </Show>
                 </span>
-                <span class="min-w-0 flex-1 truncate text-meta text-ink" title={row.title}>
-                  {row.title}
+
+                <span class="flex min-w-0 items-center gap-1.5 text-[13px] leading-[1.5]">
+                  <Show when={row.agent}>
+                    {(name) => (
+                      <>
+                        <span
+                          class={`shrink-0 ${row.state === 'running' ? 'text-ink' : 'text-ink-2'}`}
+                        >
+                          {name()}
+                        </span>
+                        <span class="shrink-0 text-ink-3">·</span>
+                      </>
+                    )}
+                  </Show>
+                  <span
+                    class={`min-w-0 truncate ${
+                      row.state === 'running' ? 'text-ink' : 'text-ink-2'
+                    }`}
+                    title={row.title}
+                  >
+                    {row.title}
+                  </span>
                 </span>
-                <Show when={row.agent !== undefined}>
-                  <span class="shrink-0 text-badge text-ink-3">{row.agent}</span>
-                </Show>
-                <Show when={row.state === 'done' && row.files > 0}>
-                  <span class="shrink-0 text-badge tabular-nums text-ink-3">{row.files}</span>
-                </Show>
+
+                <span class="flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums">
+                  <Show when={row.state !== 'pending'}>
+                    <span class="text-line-strong">·</span>
+                  </Show>
+                  <Show when={row.state === 'running'}>
+                    <span
+                      class="size-[5px] animate-pulse rounded-full bg-ink-2"
+                      aria-hidden="true"
+                    />
+                  </Show>
+                  <Show when={row.state === 'done'}>
+                    <span class="text-success">{props.t('statusCompleted')}</span>
+                    <Show when={row.files > 0}>
+                      <span class="text-ink-3">{row.files}</span>
+                    </Show>
+                  </Show>
+                  <Show when={row.state === 'failed'}>
+                    <span class="text-danger">{props.t('statusFailed')}</span>
+                  </Show>
+                </span>
               </li>
             )}
           </For>
@@ -162,23 +225,11 @@ export function JobStrip(props: JobStripProps) {
   )
 }
 
-/** 已完成给绿勾（不是点）——扫一眼就知道哪些落地了；其余用点区分「没开始」与「在跑」。 */
-function StateGlyph(props: { state: ItemState }) {
-  if (props.state === 'done') {
-    return <Icon name="check" size={12} class="text-success" />
-  }
-  if (props.state === 'running') {
-    return (
-      <span
-        class="size-[10px] animate-spin rounded-full border-[1.5px] border-line-strong border-t-ink-3"
-        aria-hidden="true"
-      />
-    )
-  }
-  if (props.state === 'failed') {
-    return <span class="size-[6px] rounded-full bg-danger" aria-hidden="true" />
-  }
-  return <span class="size-[6px] rounded-full bg-line-strong" aria-hidden="true" />
+function avatarState(state: ItemState): AgentAvatarState {
+  if (state === 'running') return 'running'
+  if (state === 'done') return 'done'
+  if (state === 'failed') return 'failed'
+  return 'idle'
 }
 
 /** `mm:ss`，超过一小时给 `h:mm:ss`；纯数字，不随语言变。 */

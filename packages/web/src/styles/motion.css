@@ -54,21 +54,6 @@
   animation-delay: 0.8s;
 }
 
-@keyframes hx-caret {
-  0%,
-  45% {
-    opacity: 1;
-  }
-  50%,
-  100% {
-    opacity: 0;
-  }
-}
-
-.hx-caret {
-  animation: hx-caret 1s steps(1, end) infinite;
-}
-
 /* 10k-row fallback probe: no virtualizer in the SDK, so long lists paint lazily. */
 .hx-virtual-row {
   content-visibility: auto;
@@ -176,10 +161,6 @@ dialog[open] {
   .hx-loading-grid i {
     animation: none;
     opacity: 0.6;
-  }
-
-  .hx-caret {
-    animation: none;
   }
 }
 

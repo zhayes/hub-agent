@@ -4,6 +4,8 @@ import { HubError } from '../../shared/errors'
 
 export interface PiSession {
   prompt(text: string): Promise<void>
+  /** 中止当前回合（用户点「停止」）。未在跑时应为无害。 */
+  abort(): Promise<void>
   getLastAssistantText(): string | undefined
   /** 订阅 assistant 的 text/thinking 增量；返回取消函数。 */
   subscribe?(listener: (delta: { kind: 'text' | 'thinking'; text: string }) => void): () => void
@@ -63,6 +65,7 @@ export function createPiSessionFactory(options: { agentDir?: string } = {}): PiS
         })
         return {
           prompt: (text) => session.prompt(text),
+          abort: () => session.abort(),
           getLastAssistantText: () => session.getLastAssistantText(),
           subscribe: (listener) =>
             session.subscribe((event) => {

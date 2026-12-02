@@ -20,6 +20,8 @@ export interface BrainTurnInput {
   tools: ToolDefinition<TSchema, unknown>[]
   /** 工作目录（决定 Pi 能看到哪些上下文文件；默认进程 cwd）。 */
   cwd?: string
+  /** 用户取消：中止 Pi 回合，不再继续调模型/工具。 */
+  signal?: AbortSignal
 }
 
 export interface BrainTurnResult {

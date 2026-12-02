@@ -13,7 +13,9 @@ import {
   createChatThread,
   deleteChatThread,
   getChatThread,
+  hasChatMessagesBefore,
   listChatMessages,
+  listChatMessagesInTurnBefore,
   listChatThreads,
   updateChatThread,
 } from '../storage/queries/chat'
@@ -70,24 +72,61 @@ export function requireThread(db: Db, id: string): ChatThread {
 
 export interface ThreadPage {
   limit?: number
+  /** 只取 `seq` 严格小于该值的消息（「加载更早」的游标）。 */
+  beforeSeq?: number
+  /** 兼容旧前端：按 `created_at` 翻页。 */
   before?: string
 }
+
+/** 补齐回合开头时每次回看的行数。 */
+const TURN_HEAD_PAGE = 500
 
 export function getThread(
   db: Db,
   id: string,
   page: ThreadPage = {},
-): { thread: ChatThread; messages: ChatMessage[]; hasMore: boolean } | undefined {
+):
+  | { thread: ChatThread; messages: ChatMessage[]; hasMore: boolean; oldestSeq?: number }
+  | undefined {
   const thread = getChatThread(db, id)
   if (thread === undefined) return undefined
-  const limit = page.limit ?? 100
-  /* 多取一条判断是否还有更早的，避免「刚好一页」被当成「还有」。 */
-  const rows = listChatMessages(db, thread.id, {
-    limit: limit + 1,
-    ...(page.before === undefined ? {} : { before: page.before }),
+  const limit = Math.min(Math.max(page.limit ?? 100, 1), 1_000)
+  let messages = listChatMessages(db, thread.id, {
+    limit,
+    ...(page.beforeSeq === undefined ? {} : { beforeSeq: page.beforeSeq }),
+    ...(page.beforeSeq === undefined && page.before !== undefined ? { before: page.before } : {}),
   })
-  const hasMore = rows.length > limit
-  return { thread, messages: hasMore ? rows.slice(1) : rows, hasMore }
+  /*
+   * 按行截断会切在回合中间：一个回合有几十上百行（每个 agent 的思考/工具/输出各一行），
+   * 于是回看时顶部只有「后续步骤」而没有提问，看起来像历史丢了一段。
+   * 这里把最老那一回合的开头补齐，游标仍然指向更早的回合。
+   */
+  const oldest = messages[0]
+  if (oldest !== undefined) {
+    const head: ChatMessage[] = []
+    let cursor = oldest.seq
+    for (;;) {
+      const batch = listChatMessagesInTurnBefore(
+        db,
+        thread.id,
+        oldest.turnSeq,
+        cursor,
+        TURN_HEAD_PAGE,
+      )
+      if (batch.length === 0) break
+      head.unshift(...batch)
+      cursor = batch[0]?.seq ?? cursor
+      if (batch.length < TURN_HEAD_PAGE) break
+    }
+    if (head.length > 0) messages = [...head, ...messages]
+  }
+  const first = messages[0]
+  return {
+    thread,
+    messages,
+    hasMore: first !== undefined && hasChatMessagesBefore(db, thread.id, first.seq),
+    ...(first === undefined ? {} : { oldestSeq: first.seq }),
+  }
 }
 
 export function renameThread(db: Db, id: string, title: string): ChatThread {

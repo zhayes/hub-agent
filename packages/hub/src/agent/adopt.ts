@@ -10,6 +10,7 @@ import {
   addAgent,
   findAgentByName,
   recordAgentProbe,
+  setAgentAllowedWrite,
   setAgentCatalog,
   setAgentModelOptions,
 } from './registry'
@@ -146,14 +147,56 @@ export async function adoptAgent(options: AdoptOptions): Promise<AdoptResult> {
   return withProbeLock(agent.name, () => probeAndRecord(options.db, agent, options))
 }
 
-export async function verifyAgent(options: ProbeContext & { name: string }): Promise<AdoptResult> {
+export type VerifyOptions = ProbeContext &
+  Pick<AdoptOptions, 'catalog' | 'userHome' | 'platform'> & { name: string }
+
+/**
+ * 验证前按目录绑定重新解析 `allowedWrite`。
+ *
+ * 目录是「Agent 自身状态目录」的权威来源（ARCHITECTURE §12）：写授权是
+ * fail-closed 的，条目漏写一个目录，Agent 启动就会 EPERM 退出。目录修正后
+ * 已接入的记录不能要求用户删掉重接，所以验证时按绑定的 variant 重算一次。
+ *
+ * 只刷新 `allowedWrite`：命令换路径属于 ADR 0021 的「命令已失效」提示，
+ * 不在这里静默改写。
+ */
+function refreshAllowedWrite(
+  db: Db,
+  agent: AgentRecord,
+  options: Pick<AdoptOptions, 'catalog' | 'userHome' | 'platform'>,
+): AgentRecord {
+  if (agent.catalogId === undefined) return agent
+  const catalog = options.catalog ?? loadBuiltinCatalog().catalog
+  const entry = catalog.entries.find((item) => item.id === agent.catalogId)
+  if (entry === undefined) return agent
+
+  const platform = options.platform ?? process.platform
+  const variant =
+    entry.variants.find((item) => item.id === agent.variantId) ??
+    entry.variants.find((item) => item.os === undefined || item.os.includes(platform))
+  if (variant?.allowedWrite === undefined) return agent
+
+  const home = options.userHome ?? homedir()
+  const allowedWrite = [...new Set(variant.allowedWrite.map((path) => expandHome(path, home)))]
+  const unchanged =
+    allowedWrite.length === agent.allowedWrite.length &&
+    allowedWrite.every((path) => agent.allowedWrite.includes(path))
+  if (unchanged) return agent
+
+  setAgentAllowedWrite(db, agent.id, allowedWrite)
+  return { ...agent, allowedWrite }
+}
+
+export async function verifyAgent(options: VerifyOptions): Promise<AdoptResult> {
   const agent = findAgentByName(options.db, options.name)
   if (agent === undefined) {
     throw new HubError('NO_AGENT_AVAILABLE', `没有名为 ${options.name} 的 Agent`, {
       name: options.name,
     })
   }
-  return withProbeLock(agent.name, () => probeAndRecord(options.db, agent, options))
+  return withProbeLock(agent.name, () =>
+    probeAndRecord(options.db, refreshAllowedWrite(options.db, agent, options), options),
+  )
 }
 
 /** 触发一次登录流程；成功后状态仍由下一次验证决定（不假装已在线）。 */

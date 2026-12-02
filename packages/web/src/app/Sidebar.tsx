@@ -15,6 +15,7 @@ import {
 import { type ChatThreadSummary, chatApi } from '../shared/api'
 import { relativeTime } from '../shared/format'
 import type { Locale, Translator } from '../shared/i18n'
+import { isImeComposing } from '../shared/keyboard'
 import { RAIL_WIDTH, SIDEBAR_WIDTH, shell } from './shell'
 import { useApp } from './store'
 
@@ -584,6 +585,7 @@ export function Sidebar(props: SidebarProps) {
                               onInput={(event) => setRenameDraft(event.currentTarget.value)}
                               onKeyDown={(event) => {
                                 if (event.key === 'Enter') {
+                                  if (isImeComposing(event)) return
                                   event.preventDefault()
                                   void commitRename(item.id)
                                 } else if (event.key === 'Escape') {

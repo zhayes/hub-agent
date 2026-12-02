@@ -17,6 +17,7 @@ import { hubDir } from '../shared/paths'
 import type { Db } from '../storage/db'
 import {
   appendChatMessage,
+  getChatMessage,
   listChatMessages,
   nextTurnSeq,
   updateChatMessage,
@@ -205,17 +206,22 @@ export class ChatService {
       throw new HubError('NOT_FOUND', `没有等待回答的问题：${messageId}`, { messageId })
     }
     this.pending.delete(messageId)
-    const turnSeq = nextTurnSeq(this.db, thread.id)
-    appendChatMessage(this.db, {
-      threadId: thread.id,
-      role: 'user',
-      kind: 'text',
-      content: answer,
-      turnSeq,
-      finalize: true,
-    })
+    /*
+     * 回答属于**当前回合**，不再另起一条用户消息。
+     *
+     * 以前这里会 `nextTurnSeq` + 追加一行 user text，于是：
+     *   1. 消息流里凭空多出一条「我的提问」（问题卡上已经显示了回答）；
+     *   2. 新 turnSeq 让后续流式输出仍落在旧回合，UI 却开了一个空回合，
+     *      表现为「刚回复完就出现一次初始化会话的动画」；
+     *   3. 刷新后同一句话既在问题卡里又在正文里。
+     * 模型上下文由 `conversationOfMessages` 从问题卡的 `detail.answer` 还原，
+     * 所以不需要那条回声消息。
+     */
     try {
-      updateChatMessage(this.db, messageId, { status: 'ok', detail: JSON.stringify({ answer }) })
+      updateChatMessage(this.db, messageId, {
+        status: 'ok',
+        detail: this.mergeAnswerDetail(messageId, answer),
+      })
     } catch {
       // 问题行更新失败不影响回答
     }
@@ -223,18 +229,58 @@ export class ChatService {
     return requireThread(this.db, thread.id)
   }
 
+  /**
+   * 回答只追加 `answer`，**保留**原有 detail（计划确认卡片依赖 detail 里的 plan/why）。
+   */
+  private mergeAnswerDetail(messageId: string, answer: string): string {
+    const existing = getChatMessage(this.db, messageId)
+    if (existing?.detail !== undefined) {
+      try {
+        const parsed: unknown = JSON.parse(existing.detail)
+        if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return JSON.stringify({ ...(parsed as Record<string, unknown>), answer })
+        }
+      } catch {
+        // 坏 detail：退回只存 answer
+      }
+    }
+    return JSON.stringify({ answer })
+  }
+
   cancel(id: string): boolean {
     const controller = this.cancels.get(id)
     if (controller !== undefined) controller.abort()
     void this.deps.executor.cancelThread(id)
-    this.releasePending(id, '')
+    /* 待答问题也是回合的一部分：取消时一并收尾，否则刷新后仍会“等待你处理”。 */
+    this.releasePending(id, '', 'cancelled')
+    if (controller !== undefined) {
+      try {
+        updateChatThread(this.db, id, { status: 'completed' })
+      } catch {
+        // 线程已不存在：取消无需失败
+      }
+    }
     return controller !== undefined
   }
 
-  private releasePending(threadId: string, answer: string): void {
+  private releasePending(
+    threadId: string,
+    answer: string,
+    outcome: 'answered' | 'cancelled' = 'answered',
+  ): void {
     for (const [messageId, pending] of this.pending) {
       if (pending.threadId !== threadId) continue
       this.pending.delete(messageId)
+      if (outcome === 'cancelled') {
+        try {
+          updateChatMessage(this.db, messageId, {
+            status: 'error',
+            detail: JSON.stringify({ cancelled: true }),
+          })
+        } catch {
+          // 问题行更新失败不影响取消
+        }
+      }
       pending.resolve(answer)
     }
   }
@@ -263,7 +309,7 @@ export class ChatService {
     }).finally(() => {
       this.active.delete(threadId)
       this.cancels.delete(threadId)
-      this.releasePending(threadId, '')
+      this.releasePending(threadId, '', 'cancelled')
     })
   }
 
@@ -281,6 +327,14 @@ export class ChatService {
     const turns: Array<{ role: 'user' | 'assistant'; content: string }> = []
     for (const message of messages) {
       if (message.role === 'system') continue
+      /* 问题的回答存在 `detail.answer` 里（不再单独落一行 user 消息）。
+         还原成一条 user 发言，顺序仍跟随问题卡在时间线上的位置。 */
+      if (message.kind === 'ask_user') {
+        const answer = readAnswerDetail(message.detail)
+        const content = answer.trim()
+        if (content !== '') turns.push({ role: 'user', content: content.slice(0, 4_000) })
+        continue
+      }
       if (message.kind !== 'text') continue
       const content = message.content.trim()
       if (content === '') continue
@@ -303,4 +357,17 @@ export class ChatService {
 
 export function createChatService(options: ChatServiceOptions): ChatService {
   return new ChatService(options)
+}
+
+/** 读问题卡里的回答（`detail.answer`）；坏了/没有就返回空串。 */
+function readAnswerDetail(detail: string | undefined): string {
+  if (detail === undefined || detail === '') return ''
+  try {
+    const parsed: unknown = JSON.parse(detail)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return ''
+    const answer = (parsed as Record<string, unknown>)['answer']
+    return typeof answer === 'string' ? answer : ''
+  } catch {
+    return ''
+  }
 }

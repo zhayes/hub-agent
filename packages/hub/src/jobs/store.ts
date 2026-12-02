@@ -232,6 +232,17 @@ export function latestJobOfThread(db: Db, threadId: string): JobRecord | undefin
   return row === undefined ? undefined : toRecord(row)
 }
 
+/**
+ * 这条会话是否还被一个**会继续产出**的 job 推动（queued / running）。
+ *
+ * 会话 SSE 用它决定「回合写完了要不要留住流」：job 在跑时，agent 的思考 / 工具
+ * 是在两次 tick 之间由 run 写进消息表的，流一断就看不到。
+ */
+export function isJobRunningForThread(db: Db, threadId: string): boolean {
+  const job = latestJobOfThread(db, threadId)
+  return job !== undefined && ACTIVE_JOB_STATUSES.includes(job.status)
+}
+
 /** 写任务清单（`update_plan`）：整份替换，不做增量。 */
 export function setJobPlan(db: Db, id: string, items: readonly PlanItem[]): JobRecord | undefined {
   const job = getJob(db, id)

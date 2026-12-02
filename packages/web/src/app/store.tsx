@@ -2,6 +2,7 @@ import type { JSX } from '@solidjs/web'
 import {
   type Accessor,
   createContext,
+  createEffect,
   createSignal,
   onCleanup,
   onSettled,
@@ -83,7 +84,6 @@ export function AppProvider(props: { children: JSX.Element }) {
   const [lastSyncedAt, setLastSyncedAt] = createSignal<string>()
   const theme = createTheme()
   let source: EventSource | undefined
-  let refreshTimer: number | undefined
   let refreshing: Promise<void> | undefined
   let refreshAgain = false
 
@@ -160,14 +160,6 @@ export function AppProvider(props: { children: JSX.Element }) {
     }
   }
 
-  const scheduleRefresh = (): void => {
-    if (refreshTimer !== undefined) return
-    refreshTimer = window.setTimeout(() => {
-      refreshTimer = undefined
-      void refresh()
-    }, 350)
-  }
-
   /* job 流：快照一次 + 增量 job.update；blocked 首次出现时发通知。 */
   const connectJobs = (): void => {
     source?.close()
@@ -210,6 +202,31 @@ export function AppProvider(props: { children: JSX.Element }) {
     source.addEventListener('error', () => setConnection('connecting'))
   }
 
+  /** 有会话或任务在跑：会话摘要会变，但离开对话页后就没人再拉。 */
+  const anythingRunning = (): boolean =>
+    threads().some((item) => item.status === 'active') ||
+    jobs().some(
+      (job) => job.status === 'queued' || job.status === 'running' || job.status === 'paused',
+    )
+
+  /*
+   * 有东西在跑时每 3s 重拉一次会话摘要。
+   *
+   * 终态只落在库里：不在对话页（没有 SSE）时，侧栏靠自己的旧快照就会一直转圈——
+   * 「会话已经结束了，历史列表还在 loading」正是这个。只在真的有时才轮询。
+   */
+  createEffect(
+    () => anythingRunning(),
+    (running) => {
+      if (!running) return
+      const timer = window.setInterval(() => {
+        void refreshThreads()
+      }, 3_000)
+      /* Solid 2 的 effect 用**返回的**函数做清理；onCleanup 在这里不生效。 */
+      return () => window.clearInterval(timer)
+    },
+  )
+
   onSettled(() => {
     document.documentElement.lang = locale()
     applyTitle(0)
@@ -224,7 +241,6 @@ export function AppProvider(props: { children: JSX.Element }) {
   })
   onCleanup(() => {
     source?.close()
-    if (refreshTimer !== undefined) window.clearTimeout(refreshTimer)
   })
 
   const value: AppStore = {

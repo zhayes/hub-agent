@@ -31,6 +31,7 @@ import {
   addJobBudget,
   createJob,
   getJob,
+  isJobRunningForThread,
   latestJobOfThread,
   listJobs,
   updateJob,
@@ -208,9 +209,11 @@ export function createHttpApp(options: HttpAppOptions): Hono {
     if (options.chat === undefined) return context.json({ code: 'NOT_IMPLEMENTED' }, 501)
     const limit = Number.parseInt(context.req.query('limit') ?? '100', 10)
     const before = context.req.query('before')
+    const beforeSeq = Number.parseInt(context.req.query('beforeSeq') ?? '', 10)
     const value = options.chat.getThread(context.req.param('id'), {
       ...(Number.isFinite(limit) ? { limit } : {}),
       ...(before === undefined ? {} : { before }),
+      ...(Number.isFinite(beforeSeq) ? { beforeSeq } : {}),
     })
     return value === undefined
       ? context.json({ code: 'NOT_FOUND', message: 'thread not found' }, 404)
@@ -283,9 +286,12 @@ export function createHttpApp(options: HttpAppOptions): Hono {
 
   app.post('/api/v1/chat/threads/:id/cancel', (context) => {
     if (options.chat === undefined) return context.json({ code: 'NOT_IMPLEMENTED' }, 501)
+    const id = context.req.param('id')
     try {
-      const cancelled = options.chat.cancel(context.req.param('id'))
-      return context.json({ ok: true, cancelled })
+      /* 后台 job 推动的回合不在 ChatService 的控制器里，要先让 JobsRunner 中止它。 */
+      const cancelledJob = options.jobs?.cancelThread(id) ?? false
+      const cancelledTurn = options.chat.cancel(id)
+      return context.json({ ok: true, cancelled: cancelledTurn || cancelledJob })
     } catch (error) {
       return context.json(
         { code: 'CHAT_REJECTED', message: error instanceof Error ? error.message : String(error) },
@@ -303,7 +309,10 @@ export function createHttpApp(options: HttpAppOptions): Hono {
     const raw = context.req.header('last-event-id') ?? context.req.query('after') ?? ''
     const parsed = Number.parseInt(raw, 10)
     const cursor = Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined
-    const stream = createThreadStream(db, threadId, cursor)
+    /* 回合收尾但 job 还在跑：把流留住， agent 的后续输出（两次 tick 之间落库）才看得到。 */
+    const stream = createThreadStream(db, threadId, cursor, () =>
+      isJobRunningForThread(db, threadId),
+    )
     return new Response(stream, {
       headers: {
         'content-type': 'text/event-stream; charset=utf-8',
@@ -691,7 +700,10 @@ export function createHttpApp(options: HttpAppOptions): Hono {
       if (job === undefined) {
         return context.json({ code: 'NOT_FOUND', message: 'job not found' }, 404)
       }
-      if (status === 'canceled') void options.chat?.cancel(job.threadId)
+      if (status === 'canceled') {
+        options.jobs?.cancelThread(job.threadId)
+        void options.chat?.cancel(job.threadId)
+      }
       const updated = updateJob(db, job.id, {
         status: status as JobStatus,
         ...(status === 'queued' ? { blockedReason: null } : {}),

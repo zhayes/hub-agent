@@ -33,6 +33,8 @@
   --hx-fg-default: light-dark(#12151a, #e6e8eb);
   --hx-fg-muted: light-dark(#545b65, #a8aeb6);
   --hx-fg-subtle: light-dark(#636b78, #7c848e);
+  /* 过程流步骤图标：亮色保持低调，暗色提亮到近白，避免灰图标糊在暗底上。 */
+  --hx-fg-icon: light-dark(#636b78, #e6e8eb);
 
   --hx-line-subtle: light-dark(#e4e7eb, #22262b);
   --hx-line-default: light-dark(#cfd5dc, #2e343b);

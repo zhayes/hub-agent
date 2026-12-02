@@ -66,8 +66,9 @@ export function createAgentSendTool(ctx: ToolContext): ModernTool {
           : undefined
 
       const runId = newId()
+      /* 卡片先出，run 行还没落库：此时不写 run_id（外键 chat_messages.run_id → runs.id），
+         等 executor.start 建好 run 再补关联。 */
       const cardId = ctx.writer.open({
-        runId,
         agentName: agent.name,
         kind: 'tool',
         content: `继续 ${agent.name}`,
@@ -87,6 +88,8 @@ export function createAgentSendTool(ctx: ToolContext): ModernTool {
           ...(model === undefined ? {} : { model }),
           onEvent: folding.onEvent,
         })
+        /* run 已落库：补上卡片与 run 的关联。 */
+        ctx.writer.update(cardId, { runId })
         void ctx.executor
           .wait(runId)
           .then((result) => {

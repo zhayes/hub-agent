@@ -94,6 +94,7 @@ packages/web/src/
 | S4 | 把 `createEffect` 当 `useEffect` | 它是响应式副作用；数据获取用 query，不要放这里 |
 | S5 | 在组件外读取 signal | 读取必须在追踪作用域内（effect / memo / JSX） |
 | S6 | 自研小工具 | 优先 `@solid-primitives/*` |
+| S7 | 在 `createEffect(compute, effect)` / `onSettled(...)` 的回调里用 `onCleanup`（Solid 2 里是**空操作**：定时器、监听器永不清理，每重跑一次多一份） | **返回**清理函数：`createEffect(src, v => { const t = setInterval(…) ; return () => clearInterval(t) })`；组件作用域的 `onCleanup` 仍可用。守卫：`packages/web/test/effect-cleanup.test.ts` |
 
 ---
 

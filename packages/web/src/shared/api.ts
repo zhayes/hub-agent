@@ -149,7 +149,7 @@ export function saveToken(token: string): void {
   localStorage.setItem('hubagent_token', token)
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken()
   const response = await fetch(path, {
     ...init,
@@ -364,6 +364,8 @@ export interface ChatThreadDetail {
   messages: ChatMessage[]
   /** 服务端多取一条判定：是否还有更早的消息。老 daemon 没有这个字段，当 false。 */
   hasMore?: boolean
+  /** 本页最早一条的 `seq`：「加载更早」拿它当游标。老 daemon 没有，当 undefined。 */
+  oldestSeq?: number
 }
 
 export interface ClarificationView {
@@ -422,10 +424,11 @@ export const chatApi = {
       method: 'POST',
       body: '{}',
     }),
-  thread: (id: string, options: { limit?: number; before?: string } = {}) => {
+  thread: (id: string, options: { limit?: number; before?: string; beforeSeq?: number } = {}) => {
     const params = new URLSearchParams()
     if (options.limit !== undefined) params.set('limit', String(options.limit))
     if (options.before !== undefined) params.set('before', options.before)
+    if (options.beforeSeq !== undefined) params.set('beforeSeq', String(options.beforeSeq))
     const query = params.toString()
     return request<ChatThreadDetail & { ok: boolean }>(
       `/api/v1/chat/threads/${id}${query === '' ? '' : `?${query}`}`,
@@ -498,182 +501,6 @@ export interface AgentActivityResponse {
   asOf: string
   agents: ActivityAgent[]
   runs: ActivityRun[]
-}
-
-/* --- Cross-machine connections (PLAN-A2A-CONNECTIONS §5.3) ------------------ */
-
-export type A2aRemoteStatus =
-  | 'unknown'
-  | 'ok'
-  | 'auth_required'
-  | 'untrusted'
-  | 'version'
-  | 'unreachable'
-  | 'disabled'
-
-/** 与后端 `A2aRemoteView` 同构；**没有 token 字段**。 */
-export interface A2aRemote {
-  id: string
-  displayName: string
-  url: string
-  source: 'ui' | 'config'
-  enabled: boolean
-  /** 出站工作区模式：`snapshot` 时把我的工作区随任务发过去（ADR 0040）。 */
-  workspaceMode: 'repo' | 'snapshot'
-  trustMode: 'system' | 'pinned'
-  certFingerprint: string
-  status: A2aRemoteStatus
-  lastCheckedAt?: string
-  lastOkAt?: string
-  lastError?: string
-  cardName?: string
-  cardVersion?: string
-}
-
-export interface A2aProbeTls {
-  systemTrusted: boolean
-  fingerprint: string
-  subject: string
-  issuer: string
-  validTo?: string
-  chainPem?: string
-}
-
-export interface A2aProbeCard {
-  name: string
-  description?: string
-  version?: string
-  streaming: boolean
-  protocolVersion: string
-  protocolBinding: string
-  skillCount: number
-}
-
-export interface A2aProbeResult {
-  ok: boolean
-  address: string
-  url: string
-  tls?: A2aProbeTls
-  card?: A2aProbeCard
-  error?: { code: string; message: string }
-}
-
-export interface A2aCertificate {
-  subject?: string
-  validTo?: string
-  fingerprint: string
-}
-
-export interface A2aListenerStatus {
-  running: boolean
-  enabled: boolean
-  url?: string
-  host?: string
-  port?: number
-  tls: { configured: boolean; requireClientCert: boolean; certificate?: A2aCertificate }
-  authorizedPeers: number
-  lastError?: string
-}
-
-export interface A2aPeer {
-  id: string
-  displayName: string
-  status: 'trusted' | 'revoked'
-  createdAt: string
-  revokedAt?: string
-  certFingerprint?: string
-  lastSeenAt?: string
-}
-
-export interface A2aInboundSettings {
-  agentName: string
-  repoRoot: string
-  commands: string[]
-  workspaceMode: 'repo' | 'snapshot'
-  /** 保留字段：入站 agent 的网络不额外限制（ADR 0040 §6），控制台不再编辑。 */
-  networkMode: 'deny' | 'allowlist' | 'agent-managed'
-  allowedDomains: string[]
-  secretsMode: 'deny' | 'allow'
-  maxWorkspaceBytes: number
-}
-
-/** 控制台实际可编辑的子集；server 对缺省字段保留旧值。 */
-export interface A2aInboundSettingsUpdate {
-  agentName: string
-  repoRoot: string
-  commands: string[]
-  workspaceMode: 'repo' | 'snapshot'
-  maxWorkspaceBytes: number
-}
-
-export interface A2aCheckResult {
-  ok: boolean
-  status: A2aRemoteStatus
-  error?: { code: string; message: string }
-  durationMs: number
-}
-
-export const a2aApi = {
-  status: () => request<{ ok: boolean; status: A2aListenerStatus }>('/api/v1/a2a/status'),
-  startListener: () =>
-    request<{ ok: boolean; status: A2aListenerStatus }>('/api/v1/a2a/listener/start', {
-      method: 'POST',
-    }),
-  stopListener: () =>
-    request<{ ok: boolean; status: A2aListenerStatus }>('/api/v1/a2a/listener/stop', {
-      method: 'POST',
-    }),
-  remotes: () => request<{ ok: boolean; remotes: A2aRemote[] }>('/api/v1/a2a/remotes'),
-  probe: (address: string) =>
-    request<{ ok: boolean; probe: A2aProbeResult }>('/api/v1/a2a/remotes/probe', {
-      method: 'POST',
-      body: JSON.stringify({ address }),
-    }),
-  addRemote: (input: {
-    displayName?: string
-    address: string
-    token: string
-    fingerprint?: string
-    workspaceMode?: 'repo' | 'snapshot'
-  }) =>
-    request<{ ok: boolean; remote: A2aRemote }>('/api/v1/a2a/remotes', {
-      method: 'POST',
-      body: JSON.stringify(input),
-    }),
-  patchRemote: (
-    id: string,
-    patch: { displayName?: string; enabled?: boolean; workspaceMode?: 'repo' | 'snapshot' },
-  ) =>
-    request<{ ok: boolean; remote: A2aRemote }>(`/api/v1/a2a/remotes/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
-  removeRemote: (id: string) =>
-    request<{ ok: boolean; remotes: A2aRemote[] }>(`/api/v1/a2a/remotes/${id}`, {
-      method: 'DELETE',
-    }),
-  checkRemote: (id: string) =>
-    request<{ ok: boolean; result: A2aCheckResult; remotes: A2aRemote[] }>(
-      `/api/v1/a2a/remotes/${id}/check`,
-      { method: 'POST' },
-    ),
-  peers: () => request<{ ok: boolean; peers: A2aPeer[] }>('/api/v1/a2a/peers'),
-  createPeer: (displayName: string) =>
-    request<{ ok: boolean; peer: A2aPeer; token: string }>('/api/v1/a2a/peers', {
-      method: 'POST',
-      body: JSON.stringify({ displayName }),
-    }),
-  revokePeer: (id: string) =>
-    request<{ ok: boolean; peers: A2aPeer[] }>(`/api/v1/a2a/peers/${id}`, {
-      method: 'DELETE',
-    }),
-  inboundSettings: () =>
-    request<{ ok: boolean; settings: A2aInboundSettings }>('/api/v1/a2a/inbound-settings'),
-  saveInboundSettings: (input: A2aInboundSettingsUpdate) =>
-    request<{ ok: boolean; settings: A2aInboundSettings }>('/api/v1/a2a/inbound-settings', {
-      method: 'PUT',
-      body: JSON.stringify(input),
-    }),
 }
 
 /* --- Jobs (批处理) --------------------------------------------------------- */

@@ -82,6 +82,9 @@ const TEXT_PAIRS = [
   ['fg-subtle', 'bg-surface'],
   ['fg-subtle', 'bg-raised'],
   ['fg-subtle', 'bg-subtle'],
+  /* 过程流步骤图标（非文本，3:1 即可；这里仍按文本口径把关）。 */
+  ['fg-icon', 'bg-canvas'],
+  ['fg-icon', 'bg-surface'],
   /* UI-SPEC §12.1：zone（左右栏 / 设置导航）与 desk（纸外 8px）现在都有文字跑在上面。 */
   ['fg-default', 'bg-zone'],
   ['fg-muted', 'bg-zone'],

@@ -4,6 +4,7 @@ import Archive from '@lucide/solid/icons/archive'
 import ArrowLeft from '@lucide/solid/icons/arrow-left'
 import ArrowUp from '@lucide/solid/icons/arrow-up'
 import Bot from '@lucide/solid/icons/bot'
+import Brain from '@lucide/solid/icons/brain'
 import Check from '@lucide/solid/icons/check'
 import ChevronDown from '@lucide/solid/icons/chevron-down'
 import ChevronLeft from '@lucide/solid/icons/chevron-left'
@@ -64,6 +65,7 @@ export type IconName =
   | 'archive'
   | 'arrowLeft'
   | 'arrowUp'
+  | 'brain'
   | 'check'
   | 'chevronDown'
   | 'chevronLeft'
@@ -112,6 +114,7 @@ const icons: Record<IconName, LucideIcon> = {
   archive: Archive,
   arrowLeft: ArrowLeft,
   arrowUp: ArrowUp,
+  brain: Brain,
   check: Check,
   chevronDown: ChevronDown,
   chevronLeft: ChevronLeft,

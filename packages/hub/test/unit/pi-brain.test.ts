@@ -25,10 +25,20 @@ function turn(): BrainTurnInput {
   }
 }
 
+async function waitFor(check: () => boolean, timeoutMs = 1_000): Promise<void> {
+  const started = Date.now()
+  while (!check()) {
+    if (Date.now() - started > timeoutMs) throw new Error('waitFor 超时')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
 class FakeFactory implements PiSessionFactory {
   inputs: CreatePiSessionInput[] = []
   prompts: string[] = []
   disposed = 0
+  aborts = 0
+  hang = false
   text = '好的，已派活'
   fail: Error | undefined
   deltas: Array<{ kind: 'text' | 'thinking'; text: string }> = []
@@ -36,13 +46,25 @@ class FakeFactory implements PiSessionFactory {
   async create(input: CreatePiSessionInput): Promise<PiSession> {
     this.inputs.push(input)
     let listener: ((delta: { kind: 'text' | 'thinking'; text: string }) => void) | undefined
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
     return {
       prompt: async (value) => {
         this.prompts.push(value)
         for (const delta of this.deltas) listener?.(delta)
+        if (this.hang) {
+          await gate
+          throw new Error('aborted')
+        }
         if (this.fail !== undefined) throw this.fail
       },
       getLastAssistantText: () => this.text,
+      abort: async () => {
+        this.aborts += 1
+        release?.()
+      },
       subscribe: (next) => {
         listener = next
         return () => {
@@ -94,6 +116,20 @@ describe('PiBrain：带真工具跑一轮', () => {
     await expect(new PiBrain({ factory }).run(turn())).rejects.toMatchObject({
       code: 'BRAIN_UNAVAILABLE',
     })
+    expect(factory.disposed).toBe(1)
+  })
+
+  it('signal 取消 → 调 session.abort，回合中止并 dispose', async () => {
+    const factory = new FakeFactory()
+    factory.hang = true
+    const controller = new AbortController()
+    const running = new PiBrain({ factory }).run({ ...turn(), signal: controller.signal })
+
+    await waitFor(() => factory.prompts.length === 1)
+    controller.abort()
+
+    await expect(running).rejects.toMatchObject({ code: 'BRAIN_UNAVAILABLE' })
+    expect(factory.aborts).toBe(1)
     expect(factory.disposed).toBe(1)
   })
 })

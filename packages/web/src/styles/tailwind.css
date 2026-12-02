@@ -63,6 +63,8 @@
   --color-ink: var(--hx-fg-default);
   --color-ink-2: var(--hx-fg-muted);
   --color-ink-3: var(--hx-fg-subtle);
+  /* 过程流步骤图标：暗色下提亮到近白，保证清晰。 */
+  --color-icon: var(--hx-fg-icon);
 
   --color-line: var(--hx-line-subtle);
   --color-line-strong: var(--hx-line-default);
