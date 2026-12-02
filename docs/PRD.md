@@ -1748,8 +1748,22 @@ A2A 负责双方的任务通信，内部 Task Graph 不要求暴露给远程 Age
 
 ## 7.6 A2A 状态映射与对账（A0 契约）
 
-本地状态机枚举以 `domain/status.ts` 为准。A2A 的 `TaskState` 与本地状态**不是一一对应**，
-必须按下面两张表显式转换；未列出的远端状态一律按“未知”处理，不做猜测。
+> **已被 runs-first 取代（`REFACTOR-RUNS.md` Step 6）**：这两端不再映射 Goal/Task/Execution，而是「一条 `runs`（`executor_kind='peer'`）↔ 对端一个 A2A Task」。`domain/status.ts` 已删除；当前映射以 `packages/hub/src/a2a/state.ts` 为准。下面 7.6.1–7.6.4 的 Execution/Task 口径仅作历史记录，**不再作为实现依据**（尤其：`COMPLETED` 不再触发本地验收；`INPUT_REQUIRED` 不再生成 clarification，而是 `agent_wait` 返回 `needsHuman`）。
+
+### 7.6.0 当前映射（runs ↔ A2A）
+
+| 远端 `TaskState` | 本地 `runs.status` / 行为 |
+|---|---|
+| `SUBMITTED` / `WORKING` | `running`；只更新 `remote_state` |
+| `INPUT_REQUIRED` / `AUTH_REQUIRED` | 保持 `running`，`agent_wait` 返回 `needsHuman`（不判失败） |
+| `COMPLETED` | `succeeded`（仅代表对端执行完成；验收在委托方） |
+| `FAILED` / `REJECTED` | `failed`（`error_code` 归一，可重试性由码表决定） |
+| `CANCELED` | `canceled` |
+| 未知 | 不猜：继续对账，超时后 `agent_offline` / `timeout` |
+
+出站不可达（发送前就失败）**不建 run**，返回 `agent_offline`（可重试）；入站任务在本机就是一条 `executor_kind='local'` 的普通 run，`a2a_tasks.run_id` 指回。
+
+以下为历史口径。
 
 ### 7.6.1 出站：本机把任务委托给远端
 
@@ -1822,6 +1836,8 @@ A2A 负责双方的任务通信，内部 Task Graph 不要求暴露给远程 Age
 - 调用方声明的 `capabilities` 之外的操作返回 `UnsupportedOperationError`，不得静默降级。
 
 ## 7.7 远程交付物与本地验收
+
+> **当前实现（runs-first）**：入站任务只把执行结果文本回报给委托方（`AgentEvent.statusUpdate` 的 message）；工作区快照往返、patch 应用、远程验收器**未恢复**（见 `REFACTOR-RUNS.md` Step 6 偏差）。下面的交付物 manifest 与「应用后验收」是目标形态，不是现状。
 
 远程执行状态（`remoteTaskRef`）与远程交付物是两个模型，不得合并成“一个结果”。交付物至少记录：
 

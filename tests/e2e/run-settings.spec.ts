@@ -55,6 +55,8 @@ test('the composer scopes which agents this conversation may dispatch to', async
     if (path === '/api/v1/events/stream') return route.abort()
     if (path === '/api/v1/tasks') return route.fulfill({ json: { ok: true, tasks: [] } })
     if (path === '/api/v1/approvals') return route.fulfill({ json: { ok: true, approvals: [] } })
+    if (path === '/api/v1/jobs') return route.fulfill({ json: { ok: true, jobs: [] } })
+    if (path === '/api/v1/jobs/stream') return route.abort()
     if (path === '/api/v1/agents') return route.fulfill({ json: { ok: true, agents } })
     if (path === '/api/v1/chat/threads')
       return route.fulfill({ json: { ok: true, threads: [{ ...thread, messageCount: 1 }] } })
@@ -84,92 +86,14 @@ test('the composer scopes which agents this conversation may dispatch to', async
   await picker.getByRole('button', { name: /Codex/ }).click()
   await expect.poll(() => patches).toEqual([{ runSettings: { agents: ['Codex'] } }])
 
-  /* 选中的 Agent 变成叠在按钮上的徽标（字母徽标），而不是漏斗。 */
-  await expect(page.getByRole('button', { name: 'Dispatch to' }).getByText('CO')).toBeVisible()
+  /* 选中后用 aria-pressed 回显（Codex 有官方图形，不再回退首字母徽标）。 */
+  await expect(picker.getByRole('button', { name: /Codex/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
 
-  /* 「恢复全部」把范围清空。 */
-  await picker.getByRole('button', { name: 'Allow every agent' }).click()
+  /* 「允许全部」把范围清空。 */
+  await picker.getByRole('button', { name: 'Allow all agents' }).click()
   await expect.poll(() => patches.length).toBe(2)
   expect(patches[1]).toEqual({ runSettings: { agents: [] } })
-})
-
-test('a passing run can export its patch', async ({ page }) => {
-  const iso = new Date().toISOString()
-  const task = {
-    id: 'task1',
-    goalId: 'g1',
-    title: 'Fix login redirect loop',
-    status: 'completed',
-    description: '',
-    createdAt: iso,
-  }
-  const detail = {
-    ok: true,
-    task,
-    subtasks: [],
-    executions: [
-      {
-        id: 'exe1',
-        taskId: 'task1',
-        status: 'completed',
-        attempt: 1,
-        agentId: 'a1',
-        evidence: {
-          branch: 'hubagent/exe1',
-          diffstat: ' src/a.ts | 3 +-\n 1 file changed, 2 insertions(+), 1 deletion(-)',
-          changedFiles: ['src/a.ts'],
-          diff: 'diff --git a/src/a.ts b/src/a.ts\n@@ -1 +1,2 @@\n-old\n+new\n',
-        },
-      },
-    ],
-    verifications: [
-      {
-        id: 'v1',
-        executionId: 'exe1',
-        verdict: 'pass',
-        checks: [
-          { checkId: 'c1', kind: 'command', passed: true, command: 'pnpm test:unit', exitCode: 0 },
-        ],
-      },
-    ],
-    approvals: [],
-  }
-  let delivered: unknown
-  await page.route('**/api/v1/**', async (route) => {
-    const request = route.request()
-    const path = new URL(request.url()).pathname
-    if (path === '/api/v1/events/stream') return route.abort()
-    if (path === '/api/v1/tasks') return route.fulfill({ json: { ok: true, tasks: [task] } })
-    if (path === '/api/v1/agents') return route.fulfill({ json: { ok: true, agents } })
-    if (path === '/api/v1/approvals') return route.fulfill({ json: { ok: true, approvals: [] } })
-    if (path === '/api/v1/tasks/task1/deliver') {
-      const body = request.postDataJSON() as { mode: string }
-      delivered = body.mode
-      return route.fulfill({
-        json: {
-          ok: true,
-          delivery: {
-            mode: 'patch-export',
-            branch: 'hubagent/exe1',
-            patchRef: '/home/u/.hubagent/artifacts/task1.patch',
-            files: 1,
-            added: 2,
-            removed: 1,
-          },
-        },
-      })
-    }
-    if (path === '/api/v1/tasks/task1') return route.fulfill({ json: detail })
-    if (path === '/api/v1/tasks/task1/decisions')
-      return route.fulfill({ json: { ok: true, decisions: [] } })
-    if (path === '/api/v1/chat/threads') return route.fulfill({ json: { ok: true, threads: [] } })
-    return route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } })
-  })
-
-  await page.goto('/tasks/task1')
-  await expect(page.getByText('Verification passed', { exact: true })).toBeVisible()
-
-  await page.getByRole('button', { name: 'Export patch' }).click()
-  await expect(page.getByText(/Saved to .*task1\.patch/)).toBeVisible()
-  expect(delivered).toBe('patch-export')
 })

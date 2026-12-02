@@ -1,15 +1,15 @@
 /**
- * 故意违规的 fixture 用配置：domain 反向依赖 runtime。
- * 只用于证明 R1 规则真的会让 CI 失败，不参与真实构建。
+ * 有意违规的 fixture：runs 反向依赖 tools（真实规则里的 R10）。
+ * 只用于证明依赖规则真的会让检查失败，不参与构建。
  */
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
   forbidden: [
     {
-      name: 'R1-domain-isolation',
+      name: 'R10-runs-no-upper',
       severity: 'error',
-      from: { path: '^src/domain/' },
-      to: { pathNot: '^(src/domain/|node_modules/)' },
+      from: { path: '^src/runs/' },
+      to: { path: '^src/tools/' },
     },
   ],
   options: {

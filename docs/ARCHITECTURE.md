@@ -354,52 +354,53 @@ hub-agent/
 ├─ docs/
 │   ├─ PRD.md
 │   ├─ ARCHITECTURE.md
-│   └─ adr/                       决策记录（D1…D14 逐条展开）
+│   ├─ REFACTOR-RUNS.md            runs-first 重构计划（当前口径）
+│   └─ adr/                       决策记录
 ├─ packages/
 │   ├─ hub/                        后端（单个 npm 包，内部按层分目录）
 │   │   ├─ src/
-│   │   │   ├─ domain/             纯模型与不变量（零 IO）
-│   │   │   │   ├─ goal/ plan/ task/ subtask/ execution/
-│   │   │   │   ├─ contract/       DelegationContract、TaskBrief
-│   │   │   │   ├─ verification/   检查类型、结论、证据
-│   │   │   │   └─ event/          事件枚举、投影类型
-│   │   │   ├─ brain/              决策层
-│   │   │   │   ├─ orchestrator-brain.ts   接口（唯一对外契约）
-│   │   │   │   ├─ pi/             唯一允许 import Pi 的目录
-│   │   │   │   ├─ prompt/
-│   │   │   │   └─ action/         结构化动作 + 校验
-│   │   │   ├─ runtime/            执行管理层
-│   │   │   │   ├─ state-machine/  迁移表 + 不变量断言
-│   │   │   │   ├─ scheduler/
-│   │   │   │   ├─ selection/      确定性打分
-│   │   │   │   ├─ verify/         确定性验证执行
-│   │   │   │   ├─ event/          写入、reducer、投影
-│   │   │   │   ├─ workspace/      租约、worktree、合并、回滚
-│   │   │   │   ├─ recovery/
-│   │   │   │   └─ budget/
-│   │   │   ├─ adapters/
-│   │   │   │   ├─ acp/
-│   │   │   │   ├─ a2a/            V1.1
-│   │   │   │   └─ relay/          V1.2
-│   │   │   ├─ agent-host/         AgentHost 接口与子进程实现
+│   │   │   ├─ agent/              进程与协议
+│   │   │   │   ├─ host/           AgentHost 与子进程（唯一允许 child_process）
+│   │   │   │   ├─ acp/            ACP 客户端/传输/事件/git 证据
+│   │   │   │   ├─ discovery/      目录扫描与探测
+│   │   │   │   └─ registry.ts / probe.ts / adopt.ts / errors.ts / ids.ts
+│   │   │   ├─ runs/               执行事实
+│   │   │   │   ├─ ledger.ts       runs 唯一写入口（终态不可回退）
+│   │   │   │   ├─ store.ts / transcript.ts / slim-event.ts / types.ts
+│   │   │   │   ├─ executor.ts     RunExecutor 接口 + ExecutorRouter
+│   │   │   │   ├─ executor-local.ts  本地 ACP 实现
+│   │   │   │   └─ executor-peer.ts   远端 A2A 实现（注入 PeerTransport）
+│   │   │   ├─ tools/              Pi 原生工具（唯一副作用入口）
+│   │   │   ├─ policy/             权限档与工具权限判定
+│   │   │   ├─ chat/               会话与消息、一轮 Pi 回合、SSE
+│   │   │   ├─ jobs/               批处理：store / tick / policy / reaper / notify
+│   │   │   ├─ a2a/                A2A wire
+│   │   │   │   ├─ card / client / mtls / fingerprint
+│   │   │   │   ├─ peers / connections / transport
+│   │   │   │   ├─ task-store / state / ingest
+│   │   │   │   └─ server / runtime（监听面与生命周期）
+│   │   │   ├─ brain/              决策层（orchestrator-brain.ts 唯一契约；pi/ 唯一 import Pi）
+│   │   │   ├─ verify/             确定性验收执行
+│   │   │   ├─ workspace/          租约、项目、worktree
 │   │   │   ├─ sandbox/            SandboxProvider：srt 实现 + 依赖检测（fail-closed）
-│   │   │   ├─ storage/            schema、迁移、仓储、投影查询
+│   │   │   ├─ storage/            schema、迁移、查询（db / schema / migrate / queries）
 │   │   │   ├─ interfaces/
-│   │   │   │   ├─ http/           Hono 应用、SSE、鉴权、静态资源
+│   │   │   │   ├─ http/           Hono 应用、SSE、鉴权、静态资源、A2A 管理面
 │   │   │   │   └─ cli/            commander 命令
-│   │   │   ├─ shared/             错误码、时间、ULID、日志（叶子层）
-│   │   │   └─ bin/                hubagentd.ts、hubagent.ts
-│   │   └─ test/
+│   │   │   ├─ seed/               内置 agent 种子
+│   │   │   ├─ shared/             错误码、id、锁、路径、配置、secret-box（叶子层）
+│   │   │   └─ bin/                ha.ts、hubagentd.ts、hubagent.ts
+│   │   └─ test/                   unit / integration / arch / fixtures
 │   └─ web/
 │       ├─ src/
-│       │   ├─ routes/             与 §8.2 页面一一对应
-│       │   ├─ features/           tasks / agents / approvals / network / settings
-│       │   ├─ components/         graph/、charts/、ui/
-│       │   └─ shared/             api 客户端、SSE 原语、格式化
-│       └─ e2e/
-└─ fixtures/
-    ├─ regression-tasks/           §17.2 回归基线任务
-    └─ acp-traces/                 适配器录制回放样本
+│       │   ├─ routes/             Chat / Agents / Registry / Settings / NotFound
+│       │   ├─ features/           chat / jobs / agents / registry / settings
+│       │   ├─ components/ui/      设计系统门面（禁止 features 直连 SDK）
+│       │   ├─ shared/             api 客户端、i18n、格式化
+│       │   ├─ styles/             令牌与 Tailwind 入口
+│       │   └─ dev/                组件画廊（仅 DEV）
+│       └─ test/
+└─ tests/e2e/                      Playwright
 ```
 
 ### 3.1 依赖方向（由 `dependency-cruiser` 强制）
@@ -440,11 +441,16 @@ interfaces  →  runtime  →  domain
 
 | 模块 | 负责 | 禁止 |
 |---|---|---|
-| `interfaces/http` | 鉴权、路由、SSE、参数校验、静态资源 | 业务判断、直接写业务表 |
-| `runtime` | 状态迁移、调度（决策队列 + 派发队列，见 PLAN-A2A §5.4）、租约、事件写入、验证执行、恢复 | 调用 LLM |
-| `brain` | 读快照 → 产出结构化动作 | 直接改库、直接起 Session、直接写文件 |
-| `adapters/acp` | 协议分帧、会话、事件翻译、进程监管 | 业务决策、重试策略 |
-| `storage` | SQL、迁移、投影维护 | 业务规则 |
+| `interfaces/http` · `interfaces/cli` | 鉴权、路由、SSE、参数校验、静态资源；CLI 命令 | 业务判断、直接写业务表 |
+| `chat` | 会话与消息、一轮 Pi 回合、SSE | 直接起进程、直接改 run 终态 |
+| `tools` | Pi 原生工具（唯一副作用入口） | 直接 import `storage`（经 `runs`/`jobs`） |
+| `runs` | run 事实：ledger / store / transcript / 执行器路由 | import `tools`/`chat`/`jobs`/A2A 传输 |
+| `jobs` | 批处理：queue、tick、policy、reaper、notify | 调用 LLM |
+| `agent` | 进程与协议：host、acp、registry、probe、discovery | 业务决策、重试策略 |
+| `a2a` | A2A wire：card/client/mtls/peers/task-store/server/ingest | import `tools`/`chat`/`jobs`/`brain` |
+| `brain` | 产出结构化工具调用 | 直接改库、直接起进程、直接写文件 |
+| `storage` | schema、迁移、查询 | import `runs`/`agent`/`tools` |
+| `shared` | 错误码、id、锁、路径、配置、secret-box | import 任何业务层 |
 
 ### 4.2 启动序列
 
@@ -453,16 +459,15 @@ interfaces  →  runtime  →  domain
 2. 获取单实例锁（~/.hubagent/hubagent.lock），失败则提示已在运行
 3. 打开 SQLite，设置 WAL / busy_timeout / foreign_keys=ON
 4. 执行迁移，失败即退出（不做半迁移运行）
-5. 扫描未完成 Execution，把中断的执行标记为 unknown 并生成恢复决策点（见 6.7；不自动重跑；扫描异常记录为启动恢复错误，不阻止服务启动）
-6. 创建 SandboxProvider 与 ChatService
-7. 创建 Hono API（Bearer token；默认只监听 `127.0.0.1`）并托管可用的 Web 构建产物
+5. 启动恢复（reaper）：`runs` 里的 `starting`/`running` → `interrupted`；未定稿消息收敛；清 job tick 占位（异常只记不阻塞启动）
+6. 创建 SandboxProvider、执行器（local + peer）、Brain、ChatService、JobsRunner
+7. 创建 Hono API（Bearer token；默认只监听 `127.0.0.1`）并托管可用的 Web 构建产物；按配置装配 A2A 监听面
 8. 绑定端口（默认 7788，遇占用尝试后续端口），进入就绪
-9. 启动常驻调度 tick（默认 5s）：先回收过期 claim，再消费派发意图；单次失败只记不抛
+9. 启动批处理 tick（默认 5s；`jobsIntervalMs=0` 可关）：claim → 跑一轮 Pi → 释放；单次失败只记不抛
 ```
 
-> **实现对齐说明：** `startHub` 中**没有**常驻的 Agent Registry 健康巡检；恢复扫描在监听前同步执行。
-> 调度循环已于 2026-11-26 引入（`runtime/scheduler/tick.ts`），但只消费**派发**一侧；
-> 决策点仍需 Brain 回合，tick 只把它们作为 `pendingDecisionGoals` 上报，不代为决策（ADR 0027）。
+> **实现对齐说明：** `startHub` 中没有常驻的 Agent 健康巡检；恢复扫描在监听前同步执行。
+> 批处理 tick 由 `jobs/tick.ts` 驱动，每 job 每 tick 只跑一轮；交互回合在跑时让路。
 
 ### 4.3 关闭序列
 
@@ -743,46 +748,17 @@ COMMIT
 - 所有协议超时/解析失败归因 `ADAPTER_INCOMPATIBLE`，不污染 Agent 可靠性统计。
 - 固定脚本闭环：先 `initialize` + `session/new`，成功后才写 Goal/Task/Execution；prompt 后采集 git 证据，先写 `execution.evidence` 再置 succeeded（I3），Subtask/Task 留给 M5 验收。
 
-### 7.2 A2A（V1.1）
+### 7.2 A2A（runs-first 重写后）
 
-- Server：Hono 路由 + A2A 语义；只暴露 Agent Card 允许公开的能力。
-- Client：`fetch`/undici，SSE 接收状态更新。
-- **状态映射表**（必须有，且要有测试）：
+- **入站**：独立端口、独立 Peer 鉴权（`a2a/peers.ts`：token 只存 sha256，证书指纹落 `a2a_peer_certs`）；mTLS 模式下只认客户端证书，绝不回退 token；非回环监听必须 TLS。监听生命周期见 `a2a/runtime.ts`，HTTP 面在 `a2a/server.ts`。
+- **入站执行**：`a2a/ingest.ts` 把对端 Task 落成本机一条普通 run（`executor_kind='local'`，挂在自动创建的会话上），`a2a_tasks.run_id` 指回它。接收方只保证「执行完成 + 交付物完整」，验收在委托方。
+- **出站**：`runs/executor-peer.ts` 通过注入的 `PeerTransport`（实现：`a2a/transport.ts` + `a2a/client.ts`）发送。**发送成功才落 run**；对端不可达时不建 run，返回可重试的 `agent_offline`。
+- **状态映射**：`a2a/state.ts`。`input-required` / `auth-required` 不是终态——本地 run 保持 `running`，只标记 `needsHuman` 并通知。
+- **数据**：`a2a_peers` / `a2a_peer_certs` / `a2a_connections` / `a2a_tasks`（含 `run_id`）；出站目标的 token 由 `shared/secret-box.ts` 加密（AES-256-GCM，AAD=行 id）。
+- **HTTP**：`interfaces/http/a2a.ts`（`/api/v1/a2a/*`，沿用本机 Bearer，只回环）。
+- **当前不做**：push notification、Relay、工作区快照往返、远程验收器（见 `REFACTOR-RUNS.md` §1.3 与 Step 6 偏差）。
 
-| A2A | 内部 |
-|---|---|
-| submitted | `Subtask.assigned`（远端 `Task.draft`） |
-| working | `Subtask.running` |
-| input-required | `waiting_input` |
-| completed | `succeeded`（**仍需本地重验**） |
-| failed | `failed` |
-| canceled | `canceled` |
-
-- 幂等：A2A 任务 ID ↔ 内部 `remote_task_ref`，重复投递不重复执行。
-- **禁用 push notification 回调**（无公网入口），只用请求/响应 + 流。
-
-**跨机连接（控制台可管理，ADR 0034 / ADR 0035）**
-
-| 关注点 | 落点 |
-|---|---|
-| 出站对端（数据库为准） | `runtime/a2a-connections.ts`（`createRemoteRegistry` 每次读库；config 只补库里没有的 id）、`storage/{queries,write}/a2a-remotes.ts` |
-| 凭据 | `shared/secret-box.ts`（AES-256-GCM，AAD=行 id，key 0600） |
-| 探测与固定证书 | `adapters/a2a/probe.ts`，`adapters/a2a/mtls.ts` 的 `createPinnedFetch` |
-| 入站执行 | `runtime/a2a-runner.ts`（每任务 worktree、默认 `diffScope`、`A2A_BUSY`；准入闸门在选 Agent 前） |
-| 入站准入 | `runtime/a2a-workspace-admission.ts`（纯函数：工作区模式 / 体积，ADR 0040；不做敏感字段准入） |
-| 工作区快照 | `runtime/workspace/{bundle,snapshot,materialize,allowlist,redact,secret-path}.ts`（采集/严格解包/base commit/diff 控噪/密钥脱敏；先校验后落盘，终态销毁） |
-| 出站快照 | `runtime/remote-dispatch.ts`（对端 `workspace='snapshot'` 时采集并发送 raw part；baseSha 存 outbox）+ `runtime/remote-verify.ts`（apply 前漂移检测） |
-| 发送前确认 | `runtime/remote-dispatch.ts` 的 `remote.send` 审批 + `dispatch/queue.ts` 的 `waiting_approval`/`resumeWaitingDispatches`；调度 tick 先恢复已决意图 |
-| 恢复与截止 | `runtime/a2a-recovery.ts`、`remote-reconcile.ts` 的 `deadline_at` |
-| 监听生命周期 | `runtime/a2a-listener.ts`（证书/端口来自配置，开关可来自库） |
-| HTTP | `interfaces/http/a2a.ts`（沿用 `/api/v1` Bearer，只回环） |
-
-迁移 `027-a2a-connections` 为加法：`a2a_remotes` / `a2a_inbound_settings` / `a2a_listener_settings`，并给 `a2a_peers`、`remote_task_refs`、`workspace_leases` 补列。
-
-迁移 `028-inbound-workspace` 给 `a2a_inbound_settings` 追加 `workspace_mode`（默认 `repo`）、`network_mode`（默认 `deny`）、`allowed_domains_json`、`secrets_mode`（默认 `deny`）、`max_workspace_bytes`（默认 64 MiB）。P0 只做准入判定，不改 A2A 传输；快照往返见 `PLAN-CROSS-MACHINE-WORKSPACE.md`。
-
-迁移 `029-remote-workspace` 给 `a2a_remotes` 加 `workspace_mode`（默认 `repo`）：控制台可按对端选择是否发送快照。迁移 `030-dispatch-approval` 给 `dispatch_queue` 加 `approval_id`：远程派发在发送前停入 `waiting_approval`，等人工确认。
-
+> 下面 `7.3 Relay` 与 §11 的 `dispatch_queue` / `decision_*` / `executions` 等表属于 runs-first 之前的目标形态，当前代码中不存在；以 `REFACTOR-RUNS.md` 与 `storage/schema.ts` 为准。
 ### 7.3 Relay（V1.2）
 
 - 出站 WSS 长连接，TLS + 短期凭证 + 可撤销。
@@ -1019,37 +995,38 @@ PRAGMA foreign_keys = ON;
 
 ### 11.3 表清单
 
+表结构以 `storage/schema.ts` 为准（`SCHEMA_VERSION='004-a2a'`，共 11 张）。
+
 | 表 | 说明 | 关键索引 |
 |---|---|---|
-| `goals` | 目标与预算 | `status` |
-| `tasks` | 任务（含 `goal_id`, `workspace_id`） | `(goal_id, status)` |
-| `subtasks` | 子任务、依赖、验收 | `(task_id, status)`, `(status, priority)` |
-| `executions` | 执行尝试 | `(subtask_id, attempt)`, `(status)` |
-| `delegation_contracts` | 契约快照 | `subtask_id`, `idempotency_key UNIQUE` |
-| `plan_revisions` | 计划版本 | `(goal_id, revision)` |
-| `verification_runs` | 验收结论（`checks` 以 JSON 存储，不单开子表） | `execution_id` |
-| `events` | 追加事件（`seq` 自增） | `(aggregate_type, aggregate_id, seq)`, `seq` |
-| `approvals` | 审批 | `(status, expires_at)` |
-| `permission_policies` | 长期授权 | `(scope, scope_id)` |
-| `agents` / `agent_health` | 注册与健康 | `status` |
-| `projects` / `workspace_leases` | 项目与租约 | `(project_id, status)`, `expires_at` |
-| `usage_records` | 成本 | `(goal_id)`, `(created_at)` |
-| `decision_records` | 决策理由 | `goal_id` |
-| `decision_queue` | 待处理决策点 | `(status, dedupe_key UNIQUE)` |
-| `dispatch_queue` | 待执行的派发意图（Dispatcher，见 PLAN-A2A §5.4） | `(status, created_at)`, `(status, claimed_at)`, `idempotency_key UNIQUE` |
+| `agents` | 本地 agent 注册；远端 peer 只有 `peer:<id>` 占位行（`status='remote'`） | `name UNIQUE`, `status` |
+| `projects` | 项目与仓库根 | `root_path UNIQUE` |
+| `chat_threads` | 会话；`job_id` 非空表示被批处理接管 | `(updated_at DESC)` |
+| `chat_messages` | 一行一段可渲染内容，`finalized_at` 为 NULL 表示还在流 | `(thread_id, seq) UNIQUE` |
+| `runs` | **一次尝试**的不可改写事实；重试 = 新 run | `idempotency_key UNIQUE`, `(job_id, step_seq)`, `(status, started_at)`, `(thread_id, step_seq) UNIQUE` |
+| `jobs` | 批处理外壳（自然语言 + 预算 + `plan_json`） | `(status, created_at)` |
+| `workspace_leases` | worktree 写租约（同目录同时最多 1 个写） | `(status, acquired_at)`, `(project_id, status)`, 部分唯一索引 |
+| `a2a_peers` | 入站 Peer 身份（token 只存 sha256） | `token_hash UNIQUE`, `(status, last_seen_at)` |
+| `a2a_peer_certs` | Peer 的客户端证书指纹（一个 peer 可多张） | `fingerprint PK`, `peer_id` |
+| `a2a_connections` | 出站目标（token 只存密文） | `(enabled, updated_at)` |
+| `a2a_tasks` | A2A Task 投影；`run_id` 指回本机 run | `(owner, updated_at)`, `context_id`, `run_id` |
 
-### 11.4 投影表
+### 11.4 无投影、无事件重放
 
-`goals`、`tasks`、`subtasks`、`executions`、`verifications`、`approvals` 本身就是投影：读路径直接查它们，事件与投影在同一事务内更新，崩溃后通过 `rebuild-projections` 从 `events` 重建。
+runs-first 之后**没有** event store、projection 或 `rebuild-projections`：读写都直接落在上面的 11 张表。
 
-> **实现状态（M2）**：`plan_revisions`、`agent_view`、`usage_rollup` 尚未建表，分别在 M6（计划版本）与 M5/M9（成本与 Agent 视图）落地。本文保留它们作为目标形态，不代表已存在。
+- `chat_messages` 是会话的读模型，但它是**唯一直写**的（不靠事件重建）；启动时只把 `finalized_at IS NULL` 的行收敛成完成态。
+- 任务的「进度」不单独建表：`jobs.plan_json` 只用于展示，状态由绑定到该项的 `runs.plan_item` 推导。
+- transcript 是每个 run 一份 append-only JSONL（文件，不在 SQLite），用于分页回放大对象。
 
 ### 11.5 并发与写纪律
 
 - 只有 daemon 进程写库。
 - 事务短：**禁止在事务内做 I/O**（起进程、跑命令、调模型）。
-- 事件写入与其他投影更新必须同事务，避免"事件有了、状态没变"。
-- 长耗时操作（索引扫描、diff 统计、日志解析）放 `worker_threads`，避免阻塞事件循环。
+- `runs` 只有 `runs/ledger.ts` 一个写入口：`starting → running → 终态`；终态不可回退，重试一律新建 run。
+- `runs.idempotency_key` 唯一：daemon 重启重放不产生重复副作用。
+- 同一 worktree 同时最多 1 个写租约（数据库部分唯一索引兜底）。
+- 长耗时操作（索引扫描、diff 统计、日志解析）放到子进程/异步路径，避免阻塞事件循环。
 
 ---
 

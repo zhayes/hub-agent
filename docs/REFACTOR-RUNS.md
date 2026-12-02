@@ -700,9 +700,19 @@ runtime/verify/runner.ts → verify/runner.ts
 4. `a2a_peers` 的证书指纹改由 `a2a_peer_certs` 承载（一个 peer 可多张），不再用单列 + 部分唯一索引。
 5. 出站连接令牌加密复用 `shared/secret-box.ts`（`~/.hubagent/a2a-secret.key`），与旧版同口径。
 
-**验收（自动化）**：`pnpm typecheck / lint（0 error）/ arch / test:unit（374 passed）` 全绿。新增单测：`a2a-state`、`a2a-peers`、`a2a-connections`、`a2a-task-recovery`、`a2a-http`、`runs-executor-peer`（成功 / 离线不落 run / input-required / 取消）、`runs-executor-router`。
+**验收（自动化）**：`pnpm verify`（typecheck / lint / arch / contrast / build:web / test:unit = 377 passed）全绿；`pnpm test:e2e` 12 passed；`pnpm test:visual`（axe）35 passed。新增单测：`a2a-state`、`a2a-peers`、`a2a-connections`、`a2a-task-recovery`、`a2a-http`、`runs-executor-peer`（成功 / 离线不落 run / input-required / 取消）、`runs-executor-router`。
 
 **待手工联调**（DoD §Step 6）：两台机器互加 peer / connection 后跑「同一 job 两个 run 分属不同机器」；对端离线返回 `agent_offline`；对端要人时本机看到通知；真实 mTLS 证书链。
+
+**收尾（本次）**：
+
+- `pnpm verify` 恢复 `arch`（Step 1 曾暂时摘掉）。
+- 集成测试：`test/integration/run-lifecycle.test.ts`（真 ACP mock agent + 假 provider，成功 / 取消 / 失败三类终态，含 transcript 与改动文件证据）与 `job-restart.test.ts`（文件库重开模拟崩溃恢复：run → interrupted、消息定稿、占位清空、可重新 claim；同一幂等键不产生第二条 run）。
+- E2E 重写：`console.spec.ts` 对齐当前形态（历史 / 流式追加 / 输入框 / 设置 / 受阻任务标题计数）；新增 `job-dispatch.spec.ts`（任务条清单与进度）与 `model-fallback.spec.ts`（失败行 Retry = resume）。删除 `transcript-scroll` / `transcript-window`（它们断言的客户端窗口化与 `data-turn` 已随 ChatView 重写移除，历史改由服务端 `limit=200` 分页）；`run-settings` 删掉「验收通过 / 导出补丁」用例（功能已移除）。
+- 视觉：`tests/visual/console.spec.ts` 改为当前页面（chat / settings / registry / agents），删除 tasks / approvals / connections；本地基线用 `VISUAL_SNAPSHOTS=1 pnpm test:visual:update` 重生成（基线不入库）。
+- 文档：`ARCHITECTURE.md` 的模块树、§4.1 职责表、启动序列、§11.3 表清单、§11.4/§11.5 已按 runs-first 对齐。
+
+**仍属手工**：真 provider 的「通宵 job」、跨机真机联调、macOS kill -9 + 真 daemon 的端到端。
 
 ---
 

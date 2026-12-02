@@ -276,8 +276,11 @@
   animation: hx-stage-tread var(--treadDur, 1s) linear infinite;
 }
 @keyframes hx-stage-tread {
-  to {
+  from {
     transform: translateX(-27px);
+  }
+  to {
+    transform: translateX(0);
   }
 }
 

@@ -27,9 +27,10 @@ const approval = {
 const thread = {
   id: 't1',
   title: 'Fix login redirect loop',
-  goalId: 'g1',
-  taskId: 'task1',
   status: 'completed',
+  worktree: '/Users/me/project',
+  permissionMode: 'workspace-write',
+  runSettings: { agents: [] },
   createdAt: '2026-01-01T11:50:00Z',
   updatedAt: '2026-01-01T11:58:00Z',
 }
@@ -38,8 +39,9 @@ const conversations = [
   {
     id: 't2',
     title: 'Rotate the staging bearer token',
-    goalId: 'g2',
     status: 'completed',
+    worktree: '/Users/me/project',
+    permissionMode: 'workspace-write',
     createdAt: '2026-01-01T09:00:00Z',
     updatedAt: '2026-01-01T10:00:00Z',
     messageCount: 4,
@@ -50,54 +52,61 @@ const messages = [
   {
     id: 'm1',
     threadId: 't1',
+    seq: 1,
+    turnSeq: 1,
     role: 'user',
     kind: 'text',
     content: 'Fix the login redirect loop',
     createdAt: '2026-01-01T11:51:00Z',
+    finalizedAt: '2026-01-01T11:51:00Z',
   },
   {
     id: 'm2',
     threadId: 't1',
+    seq: 2,
+    turnSeq: 1,
     role: 'assistant',
-    kind: 'plan',
-    content: 'Three steps: reproduce, patch the cookie read order, verify /dashboard.',
+    kind: 'thought',
+    content: 'Cookie is read before the jar sync; move the read after sync.',
     createdAt: '2026-01-01T11:52:00Z',
+    finalizedAt: '2026-01-01T11:52:00Z',
   },
   {
     id: 'm3',
     threadId: 't1',
+    runId: 'r1',
+    seq: 3,
+    turnSeq: 1,
     role: 'assistant',
-    kind: 'task',
-    content: 'Delegated to Claude Code',
-    taskId: 'task1',
+    kind: 'tool',
+    content: 'agent_start',
+    agentName: 'dsh',
+    status: 'ok',
+    detail: JSON.stringify({ runId: 'r1', status: 'succeeded' }),
     createdAt: '2026-01-01T11:53:00Z',
+    finalizedAt: '2026-01-01T11:54:00Z',
   },
   {
     id: 'm4',
     threadId: 't1',
+    seq: 4,
+    turnSeq: 1,
     role: 'assistant',
-    kind: 'approval',
-    content: 'Push the fix to origin',
-    approvalId: 'ap1',
+    kind: 'notice',
+    content: '已派给 dsh，改动 2 个文件。',
     createdAt: '2026-01-01T11:55:00Z',
+    finalizedAt: '2026-01-01T11:55:00Z',
   },
   {
     id: 'm5',
     threadId: 't1',
+    seq: 5,
+    turnSeq: 1,
     role: 'assistant',
-    kind: 'clarification',
-    content: 'Should the fix also cover the legacy /auth/login path?',
-    clarificationId: 'cl1',
-    createdAt: '2026-01-01T11:57:00Z',
-  },
-  {
-    id: 'm6',
-    threadId: 't1',
-    role: 'assistant',
-    kind: 'result',
-    content: 'Task completed: task1',
-    taskId: 'task1',
+    kind: 'text',
+    content: 'Fixed the cookie read order; /dashboard now redirects correctly.',
     createdAt: '2026-01-01T11:58:00Z',
+    finalizedAt: '2026-01-01T11:58:00Z',
   },
 ]
 
@@ -153,6 +162,8 @@ async function mockApi(page: Page): Promise<void> {
       })
     if (path === '/api/v1/chat/threads')
       return route.fulfill({ json: { ok: true, threads: conversations } })
+    if (path === '/api/v1/jobs') return route.fulfill({ json: { ok: true, jobs: [] } })
+    if (path === '/api/v1/jobs/stream') return route.abort()
     if (path === '/api/v1/chat/threads/t1')
       return route.fulfill({ json: { ok: true, thread, messages } })
     if (path === '/api/v1/tasks') return route.fulfill({ json: { ok: true, tasks: [task] } })
@@ -395,11 +406,7 @@ const cases = [
 
 const pages = [
   { name: 'chat', path: '/chat/t1' },
-  { name: 'tasks', path: '/tasks/task1' },
-  { name: 'task-list', path: '/tasks' },
-  { name: 'approvals', path: '/approvals' },
   { name: 'settings', path: '/settings' },
-  { name: 'settings-connections', path: '/settings/connections' },
   { name: 'registry', path: '/registry' },
   /* 调度台是 DOM + CSS，位置由固定时钟推出，像素比对是确定的。 */
   { name: 'agents', path: '/agents' },

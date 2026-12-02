@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
  *   1. 真实 src 必须通过（规则不是摆设）；
  *   2. 故意违规的 fixture 必须失败（规则真的会咬）。
  *
- * 第 2 条是 M0 的验收项："故意违反 R1 能让 CI 失败"。
+ * 第 2 条是 M0 的验收项："故意违反 R10 能让 CI 失败"。
  */
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url))
 const binName = process.platform === 'win32' ? 'depcruise.cmd' : 'depcruise'
@@ -28,7 +28,7 @@ describe('architecture rules', () => {
     expect(existsSync(depcruiseBin)).toBe(true)
   })
 
-  it('真实 src 满足 R1–R6、R8、R9', () => {
+  it('真实 src 满足 .dependency-cruiser.cjs 的全部规则', () => {
     const result = runDepcruise(
       ['packages/hub/src', '--config', '.dependency-cruiser.cjs'],
       repoRoot,
@@ -44,11 +44,11 @@ describe('architecture rules', () => {
     expect(result.status).toBe(0)
   })
 
-  it('R1 违规会被拦截（fixture 必须失败）', () => {
+  it('R10 违规会被拦截（fixture 必须失败）', () => {
     const fixtureDir = join(repoRoot, 'packages/hub/test/arch/fixtures/violation')
     const result = runDepcruise(['src', '--config', 'depcruise.cjs'], fixtureDir)
 
     expect(result.status).not.toBe(0)
-    expect(result.output).toContain('R1')
+    expect(result.output).toContain('R10')
   })
 })

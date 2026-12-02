@@ -308,7 +308,8 @@ export function createStageController(parts: StageParts, labels: StageLabels): S
     if (foot !== null) foot.style.top = `${m.beltTop + m.fasciaH - 6}px`
 
     const pxPerSec = Math.max(m.ppm / 60, 0.01)
-    stage.style.setProperty('--treadDur', `${Math.max(0.08, 27 / pxPerSec).toFixed(2)}s`)
+    /* 只有最上层皮带在滑（固定可读速度，见 stage.css 的 --treadDur）；
+       侧面纹路与滑轮仍按真实带速，保持静止观感，其他一律不动。 */
     stage.style.setProperty('--skinDur', `${Math.max(0.24, 96 / pxPerSec).toFixed(2)}s`)
     stage.style.setProperty('--spinDur', `${Math.max(0.4, 160 / pxPerSec).toFixed(2)}s`)
   }
