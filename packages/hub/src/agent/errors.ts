@@ -11,6 +11,7 @@ export type AgentErrorCode =
   | 'provider_quota'
   | 'provider_rate_limit'
   | 'provider_auth'
+  | 'provider_unreachable'
   | 'model_not_found'
   | 'agent_offline'
   | 'agent_crash'
@@ -50,10 +51,18 @@ const RULES: readonly Rule[] = [
       /\b401\b|\b403\b|unauthor|forbidden|sign\s*in\s*required|authentication\s*required|not\s*authenticated|login\s*required|需要登录/i,
   },
   {
+    code: 'provider_unreachable',
+    retryable: true,
+    hint: '连不上 Agent 的服务端（网络/代理/防火墙）；先确认出网与代理配置再重试',
+    pattern:
+      /can'?t\s*reach|cannot\s+reach|unable\s+to\s+reach|could\s+not\s+connect|connection\s+(?:timed\s*out|refused|reset|closed)|network\s+(?:is\s+)?unreachable|check\s+your\s+network\s+connection|workspace\s+routing\s+discovery|\b(?:ENOTFOUND|ECONNREFUSED|ETIMEDOUT|ENETUNREACH|EAI_AGAIN)\b|无法连接|网络不可达/i,
+  },
+  {
     code: 'model_not_found',
     retryable: true,
     hint: '该模型路由不可用，换模型或换 provider',
-    pattern: /model\s*not\s*found|model_not_found|no\s*adapter|unknown\s*model|模型不存在/i,
+    pattern:
+      /model\s*not\s*found|model_not_found|no\s*adapter|unknown\s*model|模型不存在|not\s+supported\s+when\s+using/i,
   },
   {
     code: 'sandbox_denied',
@@ -134,4 +143,56 @@ export function classifyAgentError(input: ClassifyInput): RunError {
     hint: '未识别的失败；先看 transcript 与 stderr',
     ...base,
   }
+}
+
+/**
+ * Agent 自报失败的最大长度：真报错很短，长文多半是正文。
+ */
+const SELF_REPORT_MAX_CHARS = 600
+/** 关键词必须在开头这一段里，避免正文引用了错误字样被误判。 */
+const SELF_REPORT_HEAD_CHARS = 240
+
+/**
+ * 强信号：宁可漏判（当普通回答），不可误判（把真结果当失败）。
+ *
+ * 注意**不能**把 `workspace routing discovery` 当信号：codex 在 WebSocket 失败、
+ * 回落到 HTTPS 时也会先发一条 `Warning: Falling back … workspace routing discovery failed`，
+ * 而 HTTPS 随后可能成功。真正的失败一定会带 `can't reach` 这类断言。
+ */
+const SELF_REPORT_SIGNAL =
+  /can'?t\s*reach|cannot\s+reach|unable\s+to\s+reach|could\s+not\s+connect|connection\s+(?:timed\s*out|refused|reset|closed)|network\s+(?:is\s+)?unreachable|check\s+your\s+network\s+connection|not\s+supported\s+when\s+using|failed\s+to\s+authenticate|authentication\s+failed|invalid\s+api\s+key|unauthori[sz]ed|forbidden|login\s+required|not\s+authenticated|\b(?:ENOTFOUND|ECONNREFUSED|ETIMEDOUT|ENETUNREACH|EAI_AGAIN)\b|无法连接|网络不可达|连接超时|需要登录/i
+
+/**
+ * 识别「Agent 用 `end_turn` 把失败当正文交回来」的情况。
+ *
+ * 实测：codex 连不上服务端时不会报 ACP 错误，而是回一段
+ * `Codex can't reach chatgpt.com … (workspace routing discovery timed out)`，
+ * `stopReason` 仍是 `end_turn`。若直接当成功，run 会记成 `succeeded`，
+ * 用户看到的是「跑完了但没结果」。
+ *
+ * 边界（与 PRD「验收不得自证」一致）：
+ *   - 只在 `end_turn` 的最终文本上判定，**从不**因为 Agent 自称成功而放行任何验收；
+ *   - 宁漏不误：先剔除 `Warning:` 开头的提示段（codex 的 websocket 回落、AGENTS.md
+ *     超预算都走这个前缀，删掉它们才看得到真正的结论），再要求文本短、不含代码块、
+ *     且**开头就命中**强信号；
+ *   - 返回的错误码仍走 `classifyAgentError` 的同一套归一。
+ */
+export function classifyAgentSelfReport(text: string): RunError | undefined {
+  const substance = stripWarnings(text.trim())
+  if (substance === '' || substance.length > SELF_REPORT_MAX_CHARS) return undefined
+  if (substance.includes('```')) return undefined
+
+  const head = substance.slice(0, SELF_REPORT_HEAD_CHARS)
+  if (!SELF_REPORT_SIGNAL.test(head)) return undefined
+  return classifyAgentError({ message: head })
+}
+
+/** 掉以 `Warning:` 开头的提示段（按空行分段），其余原样保留。 */
+function stripWarnings(text: string): string {
+  if (!/^warning:/im.test(text)) return text
+  return text
+    .split(/\n{2,}/)
+    .filter((part) => !/^warning:/i.test(part.trim()))
+    .join('\n\n')
+    .trim()
 }

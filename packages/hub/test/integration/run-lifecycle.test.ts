@@ -188,4 +188,37 @@ describe('run 生命周期（真 ACP + 假沙箱）', () => {
     expect(result.error?.code).toBeDefined()
     expect(getRun(db, started.runId)?.status).toBe('failed')
   })
+
+  it('Agent 用 end_turn 交回错误文本：run 落 failed，不记成成功', async () => {
+    const worktree = repo()
+    const db = database(worktree)
+    const provider = new FakeProvider({
+      MOCK_ACP_DELAY_MS: '0',
+      MOCK_ACP_FINAL_TEXT:
+        "Codex can't reach chatgpt.com to look up your ChatGPT workspace. Check your network " +
+        'connection and any proxy, VPN, or firewall that blocks chatgpt.com, then try again. ' +
+        '(workspace routing discovery timed out)',
+    })
+    const runner = executor(db, provider, join(worktree, '.transcripts'))
+
+    const started = await runner.start({
+      threadId: 'th1',
+      agent: agent(),
+      prompt: 'inspect the page',
+      cwd: worktree,
+      permissionMode: 'read-only',
+    })
+    const result = await runner.wait(started.runId)
+
+    expect(result.ok).toBe(false)
+    expect(result.status).toBe('failed')
+    expect(result.error?.code).toBe('provider_unreachable')
+
+    const run = getRun(db, started.runId)
+    expect(run?.status).toBe('failed')
+    expect(run?.stopReason).toBe('end_turn')
+    expect(run?.errorCode).toBe('provider_unreachable')
+    /* 原文仍保留：用户要能看到 Agent 到底说了什么。 */
+    expect(run?.resultText).toContain("can't reach chatgpt.com")
+  })
 })

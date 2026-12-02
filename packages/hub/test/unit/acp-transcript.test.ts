@@ -104,6 +104,34 @@ describe('transcript 瘦身：只丢协议重复，保留语义', () => {
     expect((slim.raw as unknown as Record<string, unknown>)['_meta']).toBeUndefined()
   })
 
+  it('session.commands：只留计数，raw 整块丢掉', () => {
+    const event: AcpExecutionEvent = {
+      kind: 'session.commands',
+      count: 6,
+      raw: rawWith({
+        sessionUpdate: 'available_commands_update',
+        availableCommands: [{ name: 'plan' }, { name: 'status' }],
+        _meta: meta,
+      }),
+    }
+
+    const slim = slimTranscriptEvent(event)
+    expect(slim.kind).toBe('session.commands')
+    expect('raw' in slim).toBe(false)
+    if (slim.kind === 'session.commands') expect(slim.count).toBe(6)
+  })
+
+  it('session.info：保留心跳但丢掉 _meta', () => {
+    const event: AcpExecutionEvent = {
+      kind: 'session.info',
+      raw: rawWith({ sessionUpdate: 'session_info_update', _meta: meta }),
+    }
+
+    const slim = slimTranscriptEvent(event)
+    if (slim.kind !== 'session.info') throw new Error('kind 变了')
+    expect((slim.raw as unknown as Record<string, unknown>)['_meta']).toBeUndefined()
+  })
+
   it('没有 raw 的事件原样返回', () => {
     const event: AcpExecutionEvent = { kind: 'prompt.finished', stopReason: 'end_turn' }
     expect(slimTranscriptEvent(event)).toBe(event)

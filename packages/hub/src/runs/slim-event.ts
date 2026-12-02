@@ -26,7 +26,11 @@ export function slimTranscriptEvent(event: AcpExecutionEvent): AcpExecutionEvent
     case 'tool.call':
     case 'plan.updated':
     case 'session.notice':
+    case 'session.info':
       return { ...event, raw: stripRaw(event.raw, false) } as AcpExecutionEvent
+    case 'session.commands':
+      /* 命令清单每会话一次，但没有执行语义：落盘只留计数。 */
+      return withoutRaw(event)
     case 'tool.call.update':
       return { ...event, raw: stripRaw(event.raw, true) } as AcpExecutionEvent
     default:

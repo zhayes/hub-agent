@@ -2,7 +2,6 @@ import type { JSX } from '@solidjs/web'
 import {
   type Accessor,
   createContext,
-  createEffect,
   createSignal,
   onCleanup,
   onSettled,
@@ -173,11 +172,30 @@ export function AppProvider(props: { children: JSX.Element }) {
     source.addEventListener('open', () => setConnection('live'))
     source.addEventListener('snapshot', (event) => {
       try {
-        const payload = JSON.parse(event.data) as { jobs?: JobRow[] }
+        const payload = JSON.parse(event.data) as { jobs?: JobRow[]; threads?: ChatThreadSummary[] }
         if (Array.isArray(payload.jobs)) {
           setJobs(payload.jobs)
           applyTitle(payload.jobs.filter((job) => job.status === 'blocked').length)
         }
+        /* 重连即重新对齐：离网期间的状态变更不会被增量追上。 */
+        if (Array.isArray(payload.threads)) {
+          setThreads(payload.threads)
+          writeCachedSummaries(payload.threads)
+        }
+      } catch {
+        // 坏帧忽略
+      }
+    })
+    /* 会话摘要的增量：与 job 同一条流，不再轮询 GET /chat/threads。 */
+    source.addEventListener('thread', (event) => {
+      try {
+        const summary = JSON.parse(event.data) as ChatThreadSummary
+        setThreads((previous) => {
+          const next = [...previous.filter((item) => item.id !== summary.id), summary]
+          next.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          writeCachedSummaries(next)
+          return next
+        })
       } catch {
         // 坏帧忽略
       }
@@ -201,31 +219,6 @@ export function AppProvider(props: { children: JSX.Element }) {
     })
     source.addEventListener('error', () => setConnection('connecting'))
   }
-
-  /** 有会话或任务在跑：会话摘要会变，但离开对话页后就没人再拉。 */
-  const anythingRunning = (): boolean =>
-    threads().some((item) => item.status === 'active') ||
-    jobs().some(
-      (job) => job.status === 'queued' || job.status === 'running' || job.status === 'paused',
-    )
-
-  /*
-   * 有东西在跑时每 3s 重拉一次会话摘要。
-   *
-   * 终态只落在库里：不在对话页（没有 SSE）时，侧栏靠自己的旧快照就会一直转圈——
-   * 「会话已经结束了，历史列表还在 loading」正是这个。只在真的有时才轮询。
-   */
-  createEffect(
-    () => anythingRunning(),
-    (running) => {
-      if (!running) return
-      const timer = window.setInterval(() => {
-        void refreshThreads()
-      }, 3_000)
-      /* Solid 2 的 effect 用**返回的**函数做清理；onCleanup 在这里不生效。 */
-      return () => window.clearInterval(timer)
-    },
-  )
 
   onSettled(() => {
     document.documentElement.lang = locale()

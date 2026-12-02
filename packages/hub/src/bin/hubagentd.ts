@@ -1,5 +1,8 @@
 #!/usr/bin/env node
+import { announceCaBundle } from '../agent/host/ca-bundle'
+import { announceSystemProxy } from '../agent/host/system-proxy'
 import { startHub } from '../interfaces/http/server'
+import { hubDir } from '../shared/paths'
 
 /**
  * 兼容入口：`hubagentd` 等价于 `ha web`。
@@ -10,6 +13,10 @@ import { startHub } from '../interfaces/http/server'
 const args = new Set(process.argv.slice(2))
 const checkOnly = args.has('--check')
 const version = process.env['HUBAGENT_VERSION'] ?? '0.0.0-m0'
+
+/* daemon 才是常驻起 Agent 的进程：入口处准备好子进程的外部环境，全部继承。 */
+announceSystemProxy()
+announceCaBundle({ home: hubDir() })
 
 async function main(): Promise<void> {
   const handle = await startHub({ version })

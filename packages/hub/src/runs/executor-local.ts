@@ -12,7 +12,7 @@
 import { join } from 'node:path'
 import { AcpClient } from '../agent/acp/client'
 import { collectGitEvidence, type GitEvidence, readGitHead } from '../agent/acp/git-evidence'
-import { classifyAgentError } from '../agent/errors'
+import { classifyAgentError, classifyAgentSelfReport } from '../agent/errors'
 import { AgentHost } from '../agent/host/agent-host'
 import type { AgentProcess } from '../agent/host/types'
 import type { PermissionMode } from '../policy/permission-mode'
@@ -325,6 +325,35 @@ export class LocalRunExecutor implements RunExecutor {
       }
 
       const resultText = finalizeResult(ctx.resultTextRef)
+      /*
+       * Agent 把「连不上 / 没权限 / 模型不可用」当正文交回来时，`end_turn` 不是成功。
+       * 降级为 failed 并保留原文，否则用户看到的是「跑完了却没结果」。
+       * 判定宁漏不误，见 `classifyAgentSelfReport`。
+       */
+      const selfReported =
+        resultText === undefined ? undefined : classifyAgentSelfReport(resultText)
+      if (selfReported !== undefined) {
+        const finished = this.safeFinish(run, 'failed', selfReported, {
+          resultText,
+          stopReason: response.stopReason,
+        })
+        appendTranscript(ctx.transcriptRef, 'run.finished', {
+          runId: run.id,
+          status: 'failed',
+          error: selfReported,
+          evidence,
+        })
+        return {
+          runId: run.id,
+          ok: false,
+          status: 'failed',
+          stopReason: response.stopReason,
+          error: selfReported,
+          ...(resultText === undefined ? {} : { resultText }),
+          ...(finished.sessionId === undefined ? {} : { sessionId: finished.sessionId }),
+        }
+      }
+
       if (response.stopReason === 'end_turn') {
         const finished = this.safeFinish(run, 'succeeded', undefined, {
           resultText,

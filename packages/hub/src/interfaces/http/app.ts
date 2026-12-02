@@ -45,6 +45,11 @@ import type { SandboxProvider } from '../../sandbox/types'
 import { HubError } from '../../shared/errors'
 import { hubDir, resolvePiAgentDir } from '../../shared/paths'
 import type { Db } from '../../storage/db'
+import {
+  listChatThreads,
+  listChatThreadsChangedAfter,
+  maxThreadChangeCursor,
+} from '../../storage/queries/chat'
 import { listAgentActivity } from '../../storage/queries/run-activity'
 import { parseModelOptions } from '../../tools/model-options'
 import { ensureProject } from '../../workspace/project'
@@ -627,21 +632,44 @@ export function createHttpApp(options: HttpAppOptions): Hono {
     })
   })
 
-  /* SSE 必须在 `/:id` 之前注册，否则会被当成一个 id。 */
+  /*
+   * 控制台的事件流（历史路径叫 jobs/stream）：`snapshot` + `job` + `thread`。
+   *
+   * `thread` 是会话摘要的增量（侧栏用）。它能走流就不该让客户端轮询
+   * `GET /chat/threads`：一个连接、一个事件类型就够。
+   * 服务端按 `chat_threads.updated_at` 水位推（400ms 一次索引查询），与
+   * `chat/stream.ts` 推消息同一套做法——不依赖每个写库点都记得发通知。
+   */
   app.get('/api/v1/jobs/stream', (context) => {
     const notifier = options.jobNotifier
-    if (notifier === undefined) return context.json({ code: 'NOT_IMPLEMENTED' }, 501)
     const encoder = new TextEncoder()
     const stream = new ReadableStream({
       start(controller) {
         let closed = false
         const send = (event: string, data: unknown): void => {
+          if (closed) return
           controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
         }
-        send('snapshot', { jobs: listJobs(db, { limit: 100 }) })
-        const unsubscribe = notifier.subscribe((event) => {
-          if (!closed) send('job', event.job)
+        send('snapshot', {
+          jobs: listJobs(db, { limit: 100 }),
+          threads: listChatThreads(db, 100),
         })
+        /* 基线取快照之后的水位：快照里已有的不重发。 */
+        let cursor = maxThreadChangeCursor(db)
+        const unsubscribe = notifier?.subscribe((event) => send('job', event.job))
+        const threadTimer = setInterval(() => {
+          if (closed) return
+          try {
+            const changed = listChatThreadsChangedAfter(db, cursor, 100)
+            for (const summary of changed) {
+              cursor = { updatedAt: summary.updatedAt, id: summary.id }
+              send('thread', summary)
+            }
+          } catch {
+            /* 读库失败不能打断流：下一 tick 再试（游标没推进，不会丢） */
+          }
+        }, 400)
+        threadTimer.unref?.()
         const heartbeat = setInterval(() => {
           if (!closed) controller.enqueue(encoder.encode(': ping\n\n'))
         }, 15_000)
@@ -649,8 +677,9 @@ export function createHttpApp(options: HttpAppOptions): Hono {
         const close = (): void => {
           if (closed) return
           closed = true
+          clearInterval(threadTimer)
           clearInterval(heartbeat)
-          unsubscribe()
+          unsubscribe?.()
           try {
             controller.close()
           } catch {

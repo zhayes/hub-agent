@@ -13,6 +13,17 @@ import type { ChatWriter } from './types'
 
 const SEGMENT_CHARS = 2_000
 
+/**
+ * 「只有心跳、没有实质进展」的阈值与节流。
+ *
+ * 有 Agent 在服务端连不上时会反复重试（实测 30s～2min），期间只发
+ * `session_info_update` 心跳：AgentHost 的 idle 超时被心跳不断重置，用户看到
+ * 的就是「运行中」但什么都没发生。这里只给一条可见提示，不杀进程、不判失败。
+ */
+const STALL_AFTER_MS = 90_000
+const STALL_REFRESH_MS = 30_000
+const WATCH_TICK_MS = 15_000
+
 interface ToolEntry {
   id: string
   title: string
@@ -38,6 +49,10 @@ export function createAgentFolding(input: {
   let outputText = ''
   let timer: ReturnType<typeof setTimeout> | undefined
   let closed = false
+  let lastProgressAt = Date.now()
+  let watchTimer: ReturnType<typeof setInterval> | undefined
+  let stallId: string | undefined
+  let stallNoticedAt = 0
 
   const clearTimer = (): void => {
     if (timer !== undefined) {
@@ -69,6 +84,44 @@ export function createAgentFolding(input: {
     thoughtText = ''
     outputId = undefined
     outputText = ''
+  }
+
+  const closeStallNotice = (): void => {
+    if (stallId === undefined) return
+    try {
+      writer.finalize(stallId)
+    } catch {
+      // 旁路：提示行关不上不影响执行
+    }
+    stallId = undefined
+  }
+
+  const stopWatch = (): void => {
+    if (watchTimer !== undefined) {
+      clearInterval(watchTimer)
+      watchTimer = undefined
+    }
+    closeStallNotice()
+  }
+
+  /** 实质进展（思考/正文/工具/计划）：重置等待，并把先前的提示收口。 */
+  const touch = (): void => {
+    lastProgressAt = Date.now()
+    closeStallNotice()
+  }
+
+  const reportStall = (elapsedMs: number): void => {
+    const seconds = Math.round(elapsedMs / 1000)
+    const content = `Agent 已 ${seconds}s 没有实质进展（仍在运行）：可能是网络/鉴权重试，也可能是长任务`
+    if (stallId === undefined) {
+      seal()
+      stallId = writer.open({ runId, agentName, kind: 'notice', content })
+      stallNoticedAt = Date.now()
+      return
+    }
+    if (Date.now() - stallNoticedAt < STALL_REFRESH_MS) return
+    stallNoticedAt = Date.now()
+    writer.update(stallId, { content })
   }
 
   const writeTool = (
@@ -108,6 +161,7 @@ export function createAgentFolding(input: {
   const handle = (event: AcpExecutionEvent): void => {
     switch (event.kind) {
       case 'tool.call': {
+        touch()
         seal()
         const entry = tools.get(event.toolCallId)
         writeTool(
@@ -119,6 +173,7 @@ export function createAgentFolding(input: {
         break
       }
       case 'tool.call.update': {
+        touch()
         const entry = tools.get(event.toolCallId)
         if (entry === undefined) break
         writeTool(
@@ -130,6 +185,7 @@ export function createAgentFolding(input: {
         break
       }
       case 'message.delta': {
+        touch()
         if (event.role === 'thought') {
           if (thoughtId === undefined) {
             thoughtText = event.text
@@ -160,6 +216,7 @@ export function createAgentFolding(input: {
         break
       }
       case 'plan.updated': {
+        touch()
         const text = event.entries
           .map((entry) => entry.content)
           .join(' / ')
@@ -169,6 +226,7 @@ export function createAgentFolding(input: {
       }
       case 'prompt.finished':
       case 'process.exit': {
+        stopWatch()
         seal()
         for (const entry of tools.values()) {
           writer.finalize(entry.id, { status: entry.status === 'running' ? 'ok' : entry.status })
@@ -179,6 +237,19 @@ export function createAgentFolding(input: {
         break
     }
   }
+
+  /* 定时器不拖住进程退出：daemon 退出时不等这 15s 一跳。 */
+  watchTimer = setInterval(() => {
+    if (closed) return
+    const elapsed = Date.now() - lastProgressAt
+    if (elapsed < STALL_AFTER_MS) return
+    try {
+      reportStall(elapsed)
+    } catch {
+      // 折叠是旁路
+    }
+  }, WATCH_TICK_MS)
+  ;(watchTimer as { unref?: () => void }).unref?.()
 
   return {
     onEvent: (event) => {
@@ -192,6 +263,7 @@ export function createAgentFolding(input: {
     dispose: () => {
       closed = true
       clearTimer()
+      stopWatch()
     },
   }
 }

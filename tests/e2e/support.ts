@@ -112,6 +112,8 @@ export interface Mocks {
   agents?: readonly Record<string, unknown>[]
   /** 会话流：`status` 帧用于结束连接，避免无限重连。 */
   chatStream?: readonly Frame[]
+  /** 控制台事件流（jobs/thread）；不给就发一份默认快照。 */
+  eventStream?: readonly Frame[]
   /** 跨机连接页的数据。 */
   a2a?: {
     status?: Record<string, unknown>
@@ -139,6 +141,8 @@ export async function openApp(page: Page, options: OpenOptions = {}): Promise<vo
   const currentThread = options.thread ?? thread()
   const threadId = String(currentThread.id)
   const jobs = options.jobs ?? []
+  /* 列表接口与事件流的快照必须一致：客户端可能任一边先到。 */
+  const summaries = options.threads ?? [{ ...currentThread, messageCount: 2 }]
 
   await page.addInitScript((token) => {
     localStorage.setItem('hubagent_token', token)
@@ -152,7 +156,10 @@ export async function openApp(page: Page, options: OpenOptions = {}): Promise<vo
 
     if (path === '/api/v1/health') return route.fulfill({ json: { ok: true } })
     if (path === '/api/v1/jobs/stream') {
-      return sse(route, [{ event: 'snapshot', data: { jobs } }])
+      return sse(
+        route,
+        options.eventStream ?? [{ event: 'snapshot', data: { jobs, threads: summaries } }],
+      )
     }
     if (path === `/api/v1/chat/threads/${threadId}/stream`) {
       if (options.holdStream === true) return new Promise<void>(() => {})
@@ -165,9 +172,7 @@ export async function openApp(page: Page, options: OpenOptions = {}): Promise<vo
       return route.fulfill({ json: { ok: true, agents: [] } })
     }
     if (path === '/api/v1/chat/threads' && method === 'GET') {
-      return route.fulfill({
-        json: { ok: true, threads: options.threads ?? [{ ...currentThread, messageCount: 2 }] },
-      })
+      return route.fulfill({ json: { ok: true, threads: summaries } })
     }
     if (path === '/api/v1/jobs' && method === 'GET') {
       return route.fulfill({ json: { ok: true, jobs } })

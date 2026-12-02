@@ -20,6 +20,8 @@ import {
   createChatThread,
   listChatMessages,
   listChatMessagesAfter,
+  listChatThreadsChangedAfter,
+  maxThreadChangeCursor,
   nextTurnSeq,
 } from '../../src/storage/queries/chat'
 
@@ -118,6 +120,45 @@ describe('chat storage', () => {
 
     const after = listChatMessagesAfter(db, thread.id, 3, 100)
     expect(after.map((entry) => entry.seq)).toEqual([4, 5])
+  })
+
+  it('会话摘要增量：按 (updated_at, id) 水位推进，同一毫秒也不漏', () => {
+    const db = database()
+    const first = createChatThread(db, { title: 'first', worktree: '/tmp/first' })
+    const second = createChatThread(db, { title: 'second', worktree: '/tmp/second' })
+    /* 固定到同一毫秒：验证并列时用 id 做次级键。 */
+    db.prepare('UPDATE chat_threads SET updated_at = ?').run('2026-01-01T00:00:00.000Z')
+    const ids = [first.id, second.id].sort()
+
+    const baseline = maxThreadChangeCursor(db)
+    expect(baseline).toEqual({ updatedAt: '2026-01-01T00:00:00.000Z', id: ids[1] })
+    /* 没有新变更就是空。 */
+    expect(listChatThreadsChangedAfter(db, baseline)).toEqual([])
+
+    /* 同一毫秒里的两条都能按 id 顺序拿到（同一毫秒批量写入不会漏）。 */
+    const tied = listChatThreadsChangedAfter(db, { updatedAt: '2026-01-01T00:00:00.000Z', id: '' })
+    expect(tied.map((item) => item.id)).toEqual(ids)
+
+    /* 一条消息就让摘要前移：updated_at 前进，计数与末句也跟着更新。 */
+    appendChatMessage(db, {
+      threadId: first.id,
+      role: 'user',
+      kind: 'text',
+      content: 'hi',
+      turnSeq: 1,
+      finalize: true,
+    })
+    const changed = listChatThreadsChangedAfter(db, baseline)
+    expect(changed.map((item) => item.id)).toEqual([first.id])
+    expect(changed[0]?.messageCount).toBe(1)
+    expect(changed[0]?.lastMessage).toBe('hi')
+
+    /* 归档的会话不再进入增量（侧栏也不该再出现）。 */
+    db.prepare('UPDATE chat_threads SET archived_at = ? WHERE id = ?').run(
+      '2026-01-02T00:00:00.000Z',
+      first.id,
+    )
+    expect(listChatThreadsChangedAfter(db, baseline)).toEqual([])
   })
 
   it('分页不切断回合：窗口落在回合中间时把回合开头补齐', () => {

@@ -46,7 +46,6 @@ export interface ChatViewProps {
   /** 全局后台任务快照（store 由 SSE 推送）：按 threadId 落到输入框上方的任务条。 */
   jobs: JobRow[]
   onOpenThread: (id: string) => void
-  onRefreshThreads: () => Promise<void>
   onClearThread: () => void
 }
 
@@ -308,12 +307,8 @@ export function ChatView(props: ChatViewProps) {
         const payload = JSON.parse(event.data) as { status?: string }
         if (payload.status !== undefined) {
           setBusy(payload.status === 'active')
-          if (payload.status !== 'active') {
-            /* 回合收尾了，但 job 还在推这个会话：流要留着（后续输出在两次 tick 之间落库）。 */
-            if (!jobActive()) closeStream()
-            /* 会话摘要里的 status 也得跟着收敛，否则侧栏永远转圈（刷新一次才消失）。 */
-            void props.onRefreshThreads()
-          }
+          /* 回合收尾了，但 job 还在推这个会话：流要留着（后续输出在两次 tick 之间落库）。 */
+          if (payload.status !== 'active' && !jobActive()) closeStream()
         }
       } catch {
         // 坏帧忽略
@@ -559,7 +554,6 @@ export function ChatView(props: ChatViewProps) {
       connectStream(id)
       /* 自己刚发的一句：无条件回到底部（跟底意图也由此恢复）。 */
       follow.jump()
-      void props.onRefreshThreads()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
       setText(value)
@@ -575,7 +569,6 @@ export function ChatView(props: ChatViewProps) {
       /* 取消是本地就生效的动作：立即复位输入框，不等服务端下一帧。 */
       setBusy(false)
       closeStream()
-      void props.onRefreshThreads()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }

@@ -148,7 +148,8 @@ a2a   → runs
 | `provider_quota` | ✅ | `turn failed: ... insufficient balance / quota / 402` | 换 provider → 换模型 |
 | `provider_rate_limit` | ✅ | `429 / rate limit / too many requests` | 退避重试 |
 | `provider_auth` | ❌ | `401/403 / auth / sign in required` | `ask_user` |
-| `model_not_found` | ✅ | `model not found / no adapter` | 换模型 |
+| `provider_unreachable` | ✅ | `can't reach / connection timed out / workspace routing discovery / ENOTFOUND、ECONNREFUSED` | 先修出网/代理，再重试 |
+| `model_not_found` | ✅ | `model not found / no adapter / not supported when using` | 换模型 |
 | `agent_offline` | ✅ | 进程启动失败 / probe 失败 | 换 agent |
 | `agent_crash` | ✅ | 非 0 退出 / stdout 超限 | 换 agent（可抬额度一次） |
 | `sandbox_denied` | ⚠️ | `operation not permitted` | `ask_user` 审批 |
@@ -158,6 +159,11 @@ a2a   → runs
 | `invalid_params` | ❌ | 参数非法 | 修正参数 |
 
 实现位置：`agent/errors.ts`，输入是 JSON-RPC error 或 `turn failed: ...` 字符串，输出上表结构。
+
+**Agent 自报失败**（`classifyAgentSelfReport`）：有些 Agent 不报 ACP 错误，而是把失败写成正文、
+仍以 `end_turn` 结束（实测 codex：“Codex can't reach chatgpt.com … (workspace routing discovery timed out)”）。
+这类结果会被降级成 `failed` 并保留原文，避免 run 记成 `succeeded` 却什么都没有。判定宁漏不误：
+仅限 `end_turn`、文本 ≤ 600 字、不含代码块、且**开头 240 字内**命中强信号；它从不因 Agent 自称成功而放行验收。
 
 ### 3.5 生命周期
 
@@ -564,7 +570,8 @@ runtime/verify/runner.ts → verify/runner.ts
 - **job 在跑就留住会话流**：后台 job 的回合每 tick 都会收尾（`runTurn` 写 `completed`），但 run 的思考/工具是在两次 tick 之间由 `execute` 写进消息表的。`createThreadStream` 的关流条件因此是「线程不是 active **且** `isJobRunningForThread` 为假」；前端在 `status: completed` 帧上也不主动关（除非本会话没有在跑的 job）。界面用 `working() = busy() || jobActive()` 表示「会话在忙」，输框/停止按钮据此切换，避免 tick 之间闪烁。
 - **滚动是「跟底意图」而不是「新消息就贴底」**：只有视口贴底（阈值 24px）时内容增长才跟随；往上翻历史后不再被后台更新拽回底部。实现见 `features/chat/scroll-follow.ts`（rAF 合并 + scroll 事件采样）。
 - **回合对象按需复用**：`turns()` 只在某回合的消息列表真的变了才重建该回合对象，避免每帧 SSE 让所有回合的子 memo（含 Markdown 解析）重跑；消息合并走尾部命中 + 二分插入，不再每帧整表排序。
-- 侧栏会话行按 job 状态显示转圈（跑）或「需要你」点（`blocked`），优先于线程自己的 `active`。回合终态的 `status` 帧到达时前端会重拉一次会话摘要，避免侧栏停在加载中。
+- 侧栏会话行按 job 状态显示转圈（跑）或「需要你」点（`blocked`），优先于线程自己的 `active`。
+- **会话摘要走事件流，不轮询**：`GET /api/v1/jobs/stream` 就是控制台的事件流（`snapshot` + `job` + `thread`）。`thread` 帧是会话摘要增量，服务端按 `chat_threads.updated_at` 的 `(updated_at, id)` 水位每 400ms 推一次（与 `chat/stream.ts` 推消息同一套做法，不依赖每个写库点发通知）；客户端 upsert 后按 `updatedAt` 重排，重连时用 `snapshot.threads` 重新对齐。所以「回合结束后侧栏还转圈」不会再有，也不再需要 `GET /chat/threads` 轮询。
 
 **HTTP / CLI**
 

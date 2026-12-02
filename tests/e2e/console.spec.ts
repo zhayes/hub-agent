@@ -189,6 +189,32 @@ test('a thread driven by a running job keeps its stream open after the turn ends
   await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible()
 })
 
+test('sidebar follows thread summaries from the event stream, without polling the list', async ({
+  page,
+}) => {
+  const listRequests: string[] = []
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/v1/chat/threads') listRequests.push(request.url())
+  })
+
+  const summary = { ...thread({ title: 'Old title' }), messageCount: 2 }
+  await openApp(page, {
+    thread: thread({ title: 'Old title' }),
+    messages: [textMessage('m1', 'user', 'hi', 1, 1)],
+    threads: [summary],
+    eventStream: [
+      { event: 'snapshot', data: { jobs: [], threads: [summary] } },
+      { event: 'thread', data: { ...summary, title: 'Streamed title', updatedAt: nowIso() } },
+    ],
+  })
+
+  const sidebar = page.getByRole('complementary')
+  await expect(sidebar.getByRole('button', { name: /Streamed title/ })).toBeVisible()
+
+  /* 摘要靠流增量，不该再打列表接口（首屏那一次除外）。 */
+  expect(listRequests).toHaveLength(1)
+})
+
 test('long answer options wrap inside their button instead of overflowing', async ({ page }) => {
   const longOption =
     '你确认 dsh 是否有多个实例 / 是否用了非默认配置目录（比如 --config 参数或 DSH_CONFIG 环境变量），可能改的文件不是运行中进程读的那个'

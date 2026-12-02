@@ -8,6 +8,7 @@
  *   MOCK_ACP_REQUEST_PERMISSION=1 先发 session/request_permission，再决定是否写文件
  *   MOCK_ACP_FLOOD_STDERR=8192    往 stderr 写 N 字节，用来触发 AgentHost 的输出上限
  *   MOCK_ACP_FLOOD_MARKER=path    配合上面的变量：只在 marker 不存在时灌一次（测重试）
+ *   MOCK_ACP_FINAL_TEXT=text      直接把这句当正文回，并以 end_turn 结束（测「Agent 自报失败」）
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -21,6 +22,7 @@ const alwaysFail = process.env.MOCK_ACP_ALWAYS_FAIL === '1'
 const failFirstFile = process.env.MOCK_ACP_FAIL_FIRST_FILE
 const floodStderrBytes = Number(process.env.MOCK_ACP_FLOOD_STDERR ?? '0')
 const floodMarker = process.env.MOCK_ACP_FLOOD_MARKER
+const finalText = process.env.MOCK_ACP_FINAL_TEXT
 
 const rl = createInterface({ input: process.stdin })
 let sessionId = 'mock-session-1'
@@ -89,6 +91,15 @@ async function handlePrompt(id, params) {
   if (failFirstFile !== undefined && !existsSync(failFirstFile)) {
     writeFileSync(failFirstFile, 'failed-once\n', 'utf8')
     finishPrompt('refusal')
+    return
+  }
+  if (finalText !== undefined) {
+    update({
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: finalText },
+      messageId: 'msg-final',
+    })
+    finishPrompt('end_turn')
     return
   }
   update({

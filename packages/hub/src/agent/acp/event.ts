@@ -54,6 +54,15 @@ export type AcpExecutionEvent =
       raw: SessionUpdate
     }
   | { kind: 'plan.updated'; entries: PlanEntry[]; raw: SessionUpdate }
+  /**
+   * 心跳类更新（`session_info_update`）：只表示「会话还活着」，没有正文。
+   *
+   * 单独成型而不是塞进 `session.notice`，是因为折叠层要靠它区分
+   * 「心跳」与「未知协议」：心跳不算实质进展，长时间只有心跳要给出提示。
+   */
+  | { kind: 'session.info'; title?: string; updatedAt?: string; raw: SessionUpdate }
+  /** 会话可用的斜杠命令清单（每会话广播一次），不参与执行，只做诊断。 */
+  | { kind: 'session.commands'; count: number; raw: SessionUpdate }
   | {
       kind: 'permission.requested'
       sessionId: string
@@ -122,6 +131,17 @@ export function mapSessionUpdate(update: SessionUpdate): AcpExecutionEvent {
 
     case 'plan':
       return { kind: 'plan.updated', entries: update.entries, raw: update }
+
+    case 'session_info_update':
+      return {
+        kind: 'session.info',
+        ...(typeof update.title === 'string' ? { title: update.title } : {}),
+        ...(typeof update.updatedAt === 'string' ? { updatedAt: update.updatedAt } : {}),
+        raw: update,
+      }
+
+    case 'available_commands_update':
+      return { kind: 'session.commands', count: update.availableCommands.length, raw: update }
 
     default:
       return {

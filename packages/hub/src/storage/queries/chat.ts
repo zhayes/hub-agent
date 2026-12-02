@@ -183,23 +183,84 @@ export function getChatMessage(db: Db, id: ChatMessageId): ChatMessage | undefin
   return row === undefined ? undefined : toMessage(row)
 }
 
+const THREAD_SUMMARY_COLUMNS = `SELECT t.*,
+        (SELECT COUNT(*) FROM chat_messages m WHERE m.thread_id = t.id) AS message_count,
+        (SELECT m.content FROM chat_messages m WHERE m.thread_id = t.id ORDER BY m.seq DESC LIMIT 1) AS last_message
+       FROM chat_threads t`
+
+type ThreadSummaryRow = ThreadRow & { message_count: number; last_message: string | null }
+
+function toSummary(row: ThreadSummaryRow): ChatThreadSummary {
+  return {
+    ...toThread(row),
+    messageCount: row.message_count,
+    ...(row.last_message === null ? {} : { lastMessage: row.last_message }),
+  }
+}
+
 export function listChatThreads(db: Db, limit = 50): ChatThreadSummary[] {
   const rows = db
     .prepare(
-      `SELECT t.*,
-        (SELECT COUNT(*) FROM chat_messages m WHERE m.thread_id = t.id) AS message_count,
-        (SELECT m.content FROM chat_messages m WHERE m.thread_id = t.id ORDER BY m.seq DESC LIMIT 1) AS last_message
-       FROM chat_threads t
+      `${THREAD_SUMMARY_COLUMNS}
        WHERE t.archived_at IS NULL
        ORDER BY t.updated_at DESC
        LIMIT ?`,
     )
-    .all(limit) as Array<ThreadRow & { message_count: number; last_message: string | null }>
-  return rows.map((row) => ({
-    ...toThread(row),
-    messageCount: row.message_count,
-    ...(row.last_message === null ? {} : { lastMessage: row.last_message }),
-  }))
+    .all(limit) as ThreadSummaryRow[]
+  return rows.map(toSummary)
+}
+
+/** 会话摘要的增量游标：`(updated_at, id)` 元组，同一毫秒内多条变更也不会漏。 */
+export interface ThreadChangeCursor {
+  readonly updatedAt: string
+  readonly id: string
+}
+
+/** 当前所有未归档会话的最大游标（连上流时用它做基线，不重发已有快照）。 */
+export function maxThreadChangeCursor(db: Db): ThreadChangeCursor | undefined {
+  const row = db
+    .prepare(
+      `SELECT updated_at, id FROM chat_threads
+       WHERE archived_at IS NULL
+       ORDER BY updated_at DESC, id DESC
+       LIMIT 1`,
+    )
+    .get() as { updated_at: string; id: string } | undefined
+  return row === undefined ? undefined : { updatedAt: row.updated_at, id: row.id }
+}
+
+/**
+ * 拉取指定游标之后变更的会话摘要（升序）。
+ *
+ * `chat_threads.updated_at` 在每条消息落库/定稿与状态变更时都会前进，
+ * 所以一个水位线就能覆盖「新消息 / 流式追加 / 回合状态 / 改标题」。
+ */
+export function listChatThreadsChangedAfter(
+  db: Db,
+  cursor: ThreadChangeCursor | undefined,
+  limit = 100,
+): ChatThreadSummary[] {
+  const rows = (
+    cursor === undefined
+      ? db
+          .prepare(
+            `${THREAD_SUMMARY_COLUMNS}
+             WHERE t.archived_at IS NULL
+             ORDER BY t.updated_at ASC, t.id ASC
+             LIMIT ?`,
+          )
+          .all(limit)
+      : db
+          .prepare(
+            `${THREAD_SUMMARY_COLUMNS}
+             WHERE t.archived_at IS NULL
+               AND (t.updated_at > ? OR (t.updated_at = ? AND t.id > ?))
+             ORDER BY t.updated_at ASC, t.id ASC
+             LIMIT ?`,
+          )
+          .all(cursor.updatedAt, cursor.updatedAt, cursor.id, limit)
+  ) as ThreadSummaryRow[]
+  return rows.map(toSummary)
 }
 
 function nextSeq(db: Db, threadId: ChatThreadId): number {
