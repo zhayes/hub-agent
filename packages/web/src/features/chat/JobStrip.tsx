@@ -149,12 +149,12 @@ export function JobStrip(props: JobStripProps) {
 
       <Show when={props.open && rows().length > 0}>
         <ul class="flex list-none flex-col pb-1 pl-[26px]">
-          <For each={rows()}>
+          <For each={rows()} keyed={(entry) => entry.id}>
             {(row) => (
               <li class="grid grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-x-2.5 py-[5px]">
                 <span class="grid size-[18px] place-items-center">
                   <Show
-                    when={row.agent}
+                    when={row().agent}
                     fallback={
                       <span
                         class="size-[8px] rounded-full border-[1.5px] border-line-strong"
@@ -166,19 +166,19 @@ export function JobStrip(props: JobStripProps) {
                       <AgentAvatar
                         name={name()}
                         size={18}
-                        state={avatarState(row.state)}
-                        pulse={row.state === 'running'}
+                        state={avatarState(row().state)}
+                        pulse={row().state === 'running'}
                       />
                     )}
                   </Show>
                 </span>
 
                 <span class="flex min-w-0 items-center gap-1.5 text-[13px] leading-[1.5]">
-                  <Show when={row.agent}>
+                  <Show when={row().agent}>
                     {(name) => (
                       <>
                         <span
-                          class={`shrink-0 ${row.state === 'running' ? 'text-ink' : 'text-ink-2'}`}
+                          class={`shrink-0 ${row().state === 'running' ? 'text-ink' : 'text-ink-2'}`}
                         >
                           {name()}
                         </span>
@@ -188,31 +188,31 @@ export function JobStrip(props: JobStripProps) {
                   </Show>
                   <span
                     class={`min-w-0 truncate ${
-                      row.state === 'running' ? 'text-ink' : 'text-ink-2'
+                      row().state === 'running' ? 'text-ink' : 'text-ink-2'
                     }`}
-                    title={row.title}
+                    title={row().title}
                   >
-                    {row.title}
+                    {row().title}
                   </span>
                 </span>
 
                 <span class="flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums">
-                  <Show when={row.state !== 'pending'}>
+                  <Show when={row().state !== 'pending'}>
                     <span class="text-line-strong">·</span>
                   </Show>
-                  <Show when={row.state === 'running'}>
+                  <Show when={row().state === 'running'}>
                     <span
                       class="size-[5px] animate-pulse rounded-full bg-ink-2"
                       aria-hidden="true"
                     />
                   </Show>
-                  <Show when={row.state === 'done'}>
+                  <Show when={row().state === 'done'}>
                     <span class="text-success">{props.t('statusCompleted')}</span>
-                    <Show when={row.files > 0}>
-                      <span class="text-ink-3">{row.files}</span>
+                    <Show when={row().files > 0}>
+                      <span class="text-ink-3">{row().files}</span>
                     </Show>
                   </Show>
-                  <Show when={row.state === 'failed'}>
+                  <Show when={row().state === 'failed'}>
                     <span class="text-danger">{props.t('statusFailed')}</span>
                   </Show>
                 </span>

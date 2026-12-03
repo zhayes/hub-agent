@@ -7,12 +7,14 @@
  *   - 批处理：ask_user 不阻塞，标记 needsHuman，由 job 置 blocked。
  */
 
+import type { AgentRecord } from '../agent/registry'
 import { listAgents } from '../agent/registry'
-import { buildSystemPrompt, buildUserPrompt } from '../brain/pi/prompt'
+import { buildSystemPrompt, buildUserPrompt, type SessionHint } from '../brain/pi/prompt'
 import type { BrainDelta, OrchestratorBrain } from '../brain/types'
 import type { JobRecord, PlanItem } from '../jobs/types'
 import type { PermissionMode } from '../policy/permission-mode'
 import type { RunExecutor } from '../runs/executor'
+import { listRecentSessions } from '../runs/store'
 import type { SandboxProvider } from '../sandbox/types'
 import type { Db } from '../storage/db'
 import {
@@ -276,6 +278,9 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
   }
   const { tools } = createTools(ctx)
 
+  /* 把本 thread 最近的会话交给 Brain：它自己判断这次续用还是新开。 */
+  const sessions = recentSessionHints(db, threadId, worktree, allowed)
+
   const baseSystem = buildSystemPrompt({
     worktree,
     agents: allowed.map((agent) => agent.name),
@@ -287,7 +292,11 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
     const result = await deps.brain.run(
       {
         systemPrompt,
-        userPrompt: buildUserPrompt({ conversation: input.conversation, message: input.message }),
+        userPrompt: buildUserPrompt({
+          conversation: input.conversation,
+          message: input.message,
+          sessions,
+        }),
         tools,
         cwd: worktree,
         ...(input.signal === undefined ? {} : { signal: input.signal }),
@@ -358,4 +367,43 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
     updateChatThread(db, threadId, { status: 'failed' })
     return { ok: false, text: partial, needsHuman }
   }
+}
+
+/** 最多展示几个候选会话；太多会挤占 prompt，而且模型也选不过来。 */
+const MAX_SESSION_HINTS = 5
+const SESSION_SUMMARY_CHARS = 200
+
+/**
+ * 从本 thread 的 runs 里取「可续用会话」快照。
+ *
+ * 只保留当前工作区、且 agent 仍在可派活范围内的记录：换目录/换 agent 的
+ * 会话本来就接不上，列出来只会干扰判断。
+ */
+function recentSessionHints(
+  db: Db,
+  threadId: string,
+  worktree: string,
+  allowed: readonly AgentRecord[],
+): SessionHint[] {
+  const nameById = new Map(allowed.map((agent) => [agent.id as string, agent.name]))
+  return listRecentSessions(db, threadId, 20)
+    .filter((run) => run.cwd === worktree && run.sessionId !== undefined)
+    .slice(0, MAX_SESSION_HINTS)
+    .map((run) => {
+      const summary =
+        run.resultText === undefined ? '' : oneLine(run.resultText).slice(0, SESSION_SUMMARY_CHARS)
+      return {
+        agent: nameById.get(run.agentId) ?? run.agentId,
+        sessionId: run.sessionId as string,
+        status: run.status,
+        ...(run.errorCode === undefined ? {} : { errorCode: run.errorCode }),
+        ...(run.endedAt === undefined ? {} : { endedAt: run.endedAt }),
+        ...(run.label === undefined ? {} : { label: run.label.slice(0, 60) }),
+        ...(summary === '' ? {} : { summary }),
+      }
+    })
+}
+
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, ' ').trim()
 }

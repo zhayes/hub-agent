@@ -140,6 +140,57 @@ describe('ACP client：initialize 与 session', () => {
   })
 })
 
+describe('ACP client：会话接续', () => {
+  it('声明 loadSession 时可 load：重放历史后能继续 prompt', async () => {
+    const dir = repo()
+    const provider = new MockProvider()
+    provider.env = { ...process.env, MOCK_ACP_LOAD_SESSION: '1', MOCK_ACP_DELAY_MS: '0' }
+    const { client, events } = await connect(provider, dir)
+
+    await client.start()
+    expect(client.supportsSessionLoad()).toBe(true)
+    expect(client.supportsSessionResume()).toBe(false)
+
+    await client.loadSession('sess-loaded', dir)
+    expect(client.state.sessionId).toBe('sess-loaded')
+    await waitFor(() =>
+      events.some(
+        (event) => event.kind === 'message.delta' && event.text.includes('mock history line'),
+      ),
+    )
+
+    const response = await client.prompt('continue')
+    expect(response.stopReason).toBe('end_turn')
+  })
+
+  it('未声明 loadSession 时拒绝调用', async () => {
+    const dir = repo()
+    const { client } = await connect(new MockProvider(), dir)
+
+    await client.start()
+    expect(client.supportsSessionLoad()).toBe(false)
+    await expect(client.loadSession('sess-x', dir)).rejects.toBeInstanceOf(HubError)
+  })
+
+  it('声明 resume 时可 resume，且不重放历史', async () => {
+    const dir = repo()
+    const provider = new MockProvider()
+    provider.env = { ...process.env, MOCK_ACP_RESUME: '1' }
+    const { client, events } = await connect(provider, dir)
+
+    await client.start()
+    expect(client.supportsSessionResume()).toBe(true)
+
+    await client.resumeSession('sess-resumed', dir)
+    expect(client.state.sessionId).toBe('sess-resumed')
+    expect(
+      events.some(
+        (event) => event.kind === 'message.delta' && event.text.includes('mock history line'),
+      ),
+    ).toBe(false)
+  })
+})
+
 describe('ACP client：prompt 与事件映射', () => {
   it('收齐 message / tool / plan / stopReason，stderr 不混入协议', async () => {
     const dir = repo()

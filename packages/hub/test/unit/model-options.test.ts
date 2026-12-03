@@ -53,6 +53,34 @@ describe('parseModelOptions', () => {
     expect(catalog.providers[0]?.models[0]?.model).toBe('deepseek-v4-flash')
   })
 
+  it('支持 provider/model 形式的 value 与 effort 档位', () => {
+    const catalog = parseModelOptions([
+      {
+        id: 'model',
+        type: 'select',
+        options: [
+          { value: 'anthropic/claude-sonnet-5-5', name: 'Anthropic / Claude Sonnet' },
+          { value: 'openrouter/anthropic/claude', name: 'OpenRouter / Claude' },
+        ],
+      },
+      {
+        id: 'effort',
+        type: 'select',
+        options: [{ value: 'high', name: 'High' }],
+      },
+    ])
+
+    expect(catalog.providers.map((provider) => provider.id)).toEqual(['anthropic', 'openrouter'])
+    expect(catalog.providers[0]?.models[0]).toMatchObject({
+      provider: 'anthropic',
+      model: 'claude-sonnet-5-5',
+      value: 'anthropic/claude-sonnet-5-5',
+    })
+    /* model 部分允许再含 `/`。 */
+    expect(catalog.providers[1]?.models[0]?.model).toBe('anthropic/claude')
+    expect(catalog.efforts.map((effort) => effort.value)).toEqual(['high'])
+  })
+
   it('非法/空输入返回空目录', () => {
     expect(parseModelOptions(undefined)).toEqual({ providers: [], efforts: [] })
     expect(parseModelOptions([])).toEqual({ providers: [], efforts: [] })

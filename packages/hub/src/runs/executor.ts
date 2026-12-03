@@ -30,7 +30,7 @@ export interface StartRunInput {
   /** 归属的任务清单项 id（`update_plan` 声明的）。 */
   planItem?: string
   model?: RunModelSelection
-  /** 续跑：复用上一个 run 的 session；失败降级新会话并标记 contextReset。 */
+  /** 续跑：复用上一个 run 的 session；不支持时依次退回 load、新会话。 */
   sessionId?: string
   idempotencyKey?: string
   /** 预生成的 run id（工具层需要先建卡再启动）。 */
@@ -41,13 +41,22 @@ export interface StartRunInput {
   executor?: string
 }
 
+/**
+ * 本次 run 的会话接续方式。
+ *
+ *   - `resume`：接上旧会话，协议不重放历史（最省）；
+ *   - `load`：接上旧会话，协议会把历史重放回来（ACP 要求），调用方只当上下文用；
+ *   - `new`：全新会话（没给 sessionId，或旧会话已无法恢复）。
+ */
+export type RunRestore = 'resume' | 'load' | 'new'
+
 export interface StartRunResult {
   runId: string
   sessionId?: string
   cwd: string
   branch?: string
-  /** 续跑降级为新会话时为 true（上下文已重置）。 */
-  contextReset?: boolean
+  /** 本次接续方式；远端执行不填。 */
+  restored?: RunRestore
 }
 
 export interface WaitResult {

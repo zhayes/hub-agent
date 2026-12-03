@@ -203,6 +203,18 @@ const en = {
   registryLoginDone: 'Signed in — verifying…',
   registryError: 'Action failed',
   registryCatalogVersion: 'Catalog v{version}',
+  registryDefaultModel: 'Default model',
+  registryDefaultModelHint:
+    'Used when a run does not name a model. Verify once so the list can be read from the agent.',
+  registryModelInherit: 'Agent default',
+  registryModelEffortInherit: 'Effort: agent default',
+  registryModelEmpty: 'No models yet. Verify this agent to read them.',
+  registryModelLoading: 'Loading models…',
+  registryModelProvider: 'Provider',
+  registryModelName: 'Model',
+  registryModelEffort: 'Effort',
+  registryModelSaved: 'Default model saved.',
+  registryModelSaveFailed: 'Could not save the default model.',
   statusOnline: 'Online',
   statusDiscovered: 'Not checked',
   statusNeedsAuth: 'Needs sign-in',
@@ -256,6 +268,9 @@ const en = {
   planReject: 'Reject',
   planAgreed: 'Approved',
   planRejected: 'Rejected',
+  sessionResumed: 'Resumed session',
+  sessionResumedHistory: 'Resumed with history',
+  sessionReset: 'Context reset',
 } as const
 
 export type MessageKey = keyof typeof en
@@ -467,6 +482,17 @@ const zh: Record<MessageKey, string> = {
   registryLoginDone: '已登录，正在验证…',
   registryError: '操作失败',
   registryCatalogVersion: '目录 v{version}',
+  registryDefaultModel: '默认模型',
+  registryDefaultModelHint: '派活时没指定模型就用它。先验证一次，才能读到该 Agent 的模型列表。',
+  registryModelInherit: '跟随 Agent',
+  registryModelEffortInherit: '档位：跟随 Agent',
+  registryModelEmpty: '还没有模型列表，先验证一次。',
+  registryModelLoading: '读取模型…',
+  registryModelProvider: 'Provider',
+  registryModelName: '模型',
+  registryModelEffort: '档位',
+  registryModelSaved: '默认模型已保存。',
+  registryModelSaveFailed: '默认模型保存失败。',
   statusOnline: '在线',
   statusDiscovered: '未验证',
   statusNeedsAuth: '需要登录',
@@ -520,6 +546,9 @@ const zh: Record<MessageKey, string> = {
   planReject: '拒绝',
   planAgreed: '已同意',
   planRejected: '已拒绝',
+  sessionResumed: '已接续会话',
+  sessionResumedHistory: '已接续会话（历史）',
+  sessionReset: '上下文已重置',
 }
 
 const dictionaries: Record<Locale, Record<MessageKey, string>> = {

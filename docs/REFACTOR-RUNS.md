@@ -60,7 +60,7 @@
 | 计划 | `jobs.plan_json`，Pi 用 `update_plan` 申报；runtime 不解释语义，只解析给 UI 画进度清单 |
 | 模式 | 交互与批处理共用一个 thread；「转后台」= thread 加 `job_id` |
 | 批处理入口 | 一段自然语言，Pi 自行拆解 |
-| 续跑 | 复用上个 run 的 `session_id` 走 `session/resume`；失败才降级新 session，并在 UI 标注「上下文已重置」 |
+| 续跑 | 复用上个 run 的 `session_id`，按能力降级 `session/resume`（不重放）→ `session/load`（重放历史，只当上下文）→ 新 session；`StartRunResult.restored` 记录 resume / load / new，UI 在 new 时标注「上下文已重置」 |
 | 预算 | `maxRuns=30` / `maxWallClockSec=28800` / `maxParallel=5`；**无 token 预算** |
 | 软阈值 | 80%（24 runs）只通知不打断 |
 | 重试链 | 同 agent 2 次 → 换模型 2 次 → 换 agent 1 次 → `blocked` |
@@ -116,7 +116,7 @@ a2a   → runs
 | --- | --- | --- |
 | `agent_list` | — | `[{id,name,status,models?}]` |
 | `agent_models` | `agent` | `{providers:[{id,name,models:[{id,name,value}]}], efforts[]}` |
-| `agent_start` | `agent, prompt, cwd?, model?, effort?, mode?, sessionId?, planItem?` | `{runId, sessionId, branch, worktree}` |
+| `agent_start` | `agent, prompt, cwd?, model?, effort?, mode?, sessionId?, planItem?` | `{runId, sessionId, branch, worktree, restored}` |
 | `agent_status` | `runId` | `{status, startedAt, lastEventAt}` |
 | `agent_wait` | `runId, timeoutMs?` | `{ok, status, result?, error?}` |
 | `agent_send` | `runId, text` | `{ok}` |
@@ -134,6 +134,8 @@ a2a   → runs
 - `agent_start` 立即返回句柄，**不阻塞**；完成通知由 `agent_wait` 或事件流交付。
 - 所有工具遇到业务失败返回 `{ok:false, error:{...}}`，**不抛裸异常**。
 - `model` 参数用 `{provider, model}`；`value` 一律回传 `agent_models` 给的原文（不透明串，自己拼会失败）。
+- **续用还是新开由 Brain 决定**：`chat/turn.ts` 把本 thread 最近的会话（`agent`、`sessionId`、`status`、`errorCode`、`label`、结果摘要）写进 user prompt，Pi 按「明确回指才续用，否则新开」的规则决定传不传 `sessionId`。
+- **工具层兜底**：传了 `sessionId` 必须属于本 thread、同一 agent、同一 `cwd`，且对应 run 不在运行中；否则返回 `invalid_params` / `prompt_inflight`（可重试）。`agent_start` 返回的 `restored`（`resume` / `load` / `new`）只作反馈，不作为下次判断依据。
 
 ### 3.4 错误契约
 

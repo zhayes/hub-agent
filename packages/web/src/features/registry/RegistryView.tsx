@@ -3,7 +3,10 @@ import { useApp } from '../../app/store'
 import { Button } from '../../components/ui/Button'
 import { Dialog } from '../../components/ui/Dialog'
 import { Icon } from '../../components/ui/Icon'
+import { SelectInput } from '../../components/ui/SelectInput'
 import {
+  type AgentDefaultModel,
+  type AgentModelCatalog,
   type AgentRow,
   api,
   type CatalogScan,
@@ -67,6 +70,9 @@ export function RegistryView() {
   const [busy, setBusy] = createSignal('')
   const [detail, setDetail] = createSignal<ScannedAgent>()
   const [probe, setProbe] = createSignal<{ name: string; result: ProbeResultView }>()
+  const [models, setModels] = createSignal<AgentModelCatalog>()
+  const [modelsState, setModelsState] = createSignal<'idle' | 'loading' | 'ready'>('idle')
+  const [modelBusy, setModelBusy] = createSignal(false)
 
   const runScan = async (): Promise<void> => {
     setScanning(true)
@@ -120,6 +126,8 @@ export function RegistryView() {
     try {
       const result = await api.verifyAgent(entry.name)
       setProbe({ name: entry.name, result: result.probe })
+      /* 验证会重写 model_options：开着详情就顺手刷新列表。 */
+      if (detail()?.name === entry.name) void loadModels(entry)
       setNotice(
         result.probe.status === 'online'
           ? app.t('registryAdoptedOnline', { name: entry.name })
@@ -127,6 +135,7 @@ export function RegistryView() {
       )
       await runScan()
       await app.refresh()
+      if (detail()?.name === entry.name) void loadModels(entry)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -192,6 +201,99 @@ export function RegistryView() {
 
   const detailProbe = (): ProbeResultView | undefined =>
     probe()?.name === detail()?.name ? probe()?.result : undefined
+
+  /* 模型列表只在打开详情时读一次；未接入（或未验证）的 agent 按空处理。 */
+  const loadModels = async (entry: ScannedAgent): Promise<void> => {
+    setModels(undefined)
+    if (agent(entry) === undefined) {
+      setModelsState('idle')
+      return
+    }
+    setModelsState('loading')
+    try {
+      const result = await api.agentModels(entry.name)
+      if (detail()?.name !== entry.name) return
+      setModels({ providers: result.providers, efforts: result.efforts })
+    } catch {
+      if (detail()?.name !== entry.name) return
+      setModels(undefined)
+    } finally {
+      if (detail()?.name === entry.name) setModelsState('ready')
+    }
+  }
+
+  const openDetail = (entry: ScannedAgent): void => {
+    setDetail(entry)
+    void loadModels(entry)
+  }
+
+  const saveModel = async (entry: ScannedAgent, next: AgentDefaultModel | null): Promise<void> => {
+    setModelBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      await api.setAgentModel(entry.name, next)
+      await app.refresh()
+      setNotice(app.t('registryModelSaved'))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setModelBusy(false)
+    }
+  }
+
+  const current = (entry: ScannedAgent): AgentDefaultModel | undefined => agent(entry)?.defaultModel
+
+  const providerOptions = () => [
+    { value: '', label: app.t('registryModelInherit') },
+    ...(models()?.providers ?? []).map((provider) => ({
+      value: provider.id,
+      label: provider.name,
+    })),
+  ]
+
+  const modelOptions = (entry: ScannedAgent) => {
+    const providerId = current(entry)?.provider
+    const provider = models()?.providers.find((item) => item.id === providerId)
+    return (provider?.models ?? []).map((model) => ({ value: model.model, label: model.name }))
+  }
+
+  const effortOptions = () => [
+    { value: '', label: app.t('registryModelEffortInherit') },
+    ...(models()?.efforts ?? []).map((effort) => ({ value: effort.value, label: effort.name })),
+  ]
+
+  const chooseProvider = (entry: ScannedAgent, providerId: string): void => {
+    if (providerId === '') {
+      void saveModel(entry, null)
+      return
+    }
+    const first = models()?.providers.find((item) => item.id === providerId)?.models[0]
+    if (first === undefined) return
+    void saveModel(entry, { provider: providerId, model: first.model })
+  }
+
+  const chooseModel = (entry: ScannedAgent, modelId: string): void => {
+    const provider = current(entry)?.provider
+    if (provider === undefined) return
+    const effort = current(entry)?.reasoningEffort
+    void saveModel(entry, {
+      provider,
+      model: modelId,
+      ...(effort === undefined ? {} : { reasoningEffort: effort }),
+    })
+  }
+
+  const chooseEffort = (entry: ScannedAgent, effort: string): void => {
+    const provider = current(entry)?.provider
+    const model = current(entry)?.model
+    if (provider === undefined || model === undefined) return
+    void saveModel(entry, {
+      provider,
+      model,
+      ...(effort === '' ? {} : { reasoningEffort: effort }),
+    })
+  }
 
   return (
     <section class={page} aria-label={app.t('registry')}>
@@ -305,7 +407,7 @@ export function RegistryView() {
                             : app.t('registryVerify')}
                         </Button>
                       </Show>
-                      <Button variant="ghost" size="sm" onClick={() => setDetail(entry)}>
+                      <Button variant="ghost" size="sm" onClick={() => openDetail(entry)}>
                         {app.t('registryDetail')}
                       </Button>
                     </div>
@@ -376,6 +478,65 @@ export function RegistryView() {
                     <p class="font-mono text-meta break-all text-ink-2">
                       {(variantOf(entry())?.allowedWrite ?? []).join('\n')}
                     </p>
+                  </div>
+                </Show>
+
+                <Show when={agent(entry()) !== undefined}>
+                  <div>
+                    <p class={fieldLabel}>{app.t('registryDefaultModel')}</p>
+                    <p class={hint}>{app.t('registryDefaultModelHint')}</p>
+                    <Show
+                      when={modelsState() !== 'loading'}
+                      fallback={<p class={hint}>{app.t('registryModelLoading')}</p>}
+                    >
+                      <Show
+                        when={(models()?.providers.length ?? 0) > 0}
+                        fallback={<p class={hint}>{app.t('registryModelEmpty')}</p>}
+                      >
+                        <div class="mt-2 flex flex-col gap-2">
+                          <div class="flex flex-col gap-1">
+                            <span class="text-badge text-ink-3">
+                              {app.t('registryModelProvider')}
+                            </span>
+                            <SelectInput
+                              value={current(entry())?.provider ?? ''}
+                              disabled={modelBusy()}
+                              options={providerOptions()}
+                              aria-label={app.t('registryModelProvider')}
+                              onChange={(value) => chooseProvider(entry(), value)}
+                            />
+                          </div>
+                          <Show when={current(entry()) !== undefined}>
+                            <div class="flex flex-col gap-1">
+                              <span class="text-badge text-ink-3">
+                                {app.t('registryModelName')}
+                              </span>
+                              <SelectInput
+                                value={current(entry())?.model ?? ''}
+                                disabled={modelBusy()}
+                                options={modelOptions(entry())}
+                                aria-label={app.t('registryModelName')}
+                                onChange={(value) => chooseModel(entry(), value)}
+                              />
+                            </div>
+                            <Show when={(models()?.efforts.length ?? 0) > 0}>
+                              <div class="flex flex-col gap-1">
+                                <span class="text-badge text-ink-3">
+                                  {app.t('registryModelEffort')}
+                                </span>
+                                <SelectInput
+                                  value={current(entry())?.reasoningEffort ?? ''}
+                                  disabled={modelBusy()}
+                                  options={effortOptions()}
+                                  aria-label={app.t('registryModelEffort')}
+                                  onChange={(value) => chooseEffort(entry(), value)}
+                                />
+                              </div>
+                            </Show>
+                          </Show>
+                        </div>
+                      </Show>
+                    </Show>
                   </div>
                 </Show>
 

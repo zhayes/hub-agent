@@ -43,7 +43,12 @@ function parseRouteValue(value: string): { provider: string; model: string } | u
       return { provider: parsed[0], model: parsed[1] }
     }
   } catch {
-    // 非 JSON：不是模型路由
+    // 非 JSON：可能是 ACP 的另一种惯例（如 OpenCode 的 `provider/model`）。
+  }
+  /* 按第一个 `/` 拆：provider 不会含 `/`，model 可以（如 openrouter 的路由）。 */
+  const slash = value.indexOf('/')
+  if (slash > 0 && slash < value.length - 1) {
+    return { provider: value.slice(0, slash), model: value.slice(slash + 1) }
   }
   return undefined
 }
@@ -91,7 +96,7 @@ export function parseModelOptions(raw: unknown): ModelCatalog {
         })
         byProvider.set(route.provider, provider)
       }
-    } else if (id === 'reasoning_effort') {
+    } else if (id === 'reasoning_effort' || id === 'effort') {
       efforts = flatten(record['options'])
         .filter(
           (entry): entry is Record<string, unknown> & { value: string } =>

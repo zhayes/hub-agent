@@ -72,6 +72,19 @@ function applyTitle(badge: number): void {
   document.title = badge > 0 ? `(${badge}) HubAgent` : 'HubAgent'
 }
 
+/** 两份会话摘要在界面上是否等价（只比会渲染的字段）。 */
+function sameSummary(left: ChatThreadSummary, right: ChatThreadSummary): boolean {
+  return (
+    left.id === right.id &&
+    left.title === right.title &&
+    left.status === right.status &&
+    left.worktree === right.worktree &&
+    left.messageCount === right.messageCount &&
+    left.lastMessage === right.lastMessage &&
+    left.updatedAt === right.updatedAt
+  )
+}
+
 export function AppProvider(props: { children: JSX.Element }) {
   const [agents, setAgents] = createSignal<AgentRow[]>([])
   const [threads, setThreads] = createSignal<ChatThreadSummary[]>(readCachedSummaries() ?? [])
@@ -191,9 +204,15 @@ export function AppProvider(props: { children: JSX.Element }) {
       try {
         const summary = JSON.parse(event.data) as ChatThreadSummary
         setThreads((previous) => {
-          const next = [...previous.filter((item) => item.id !== summary.id), summary]
+          const index = previous.findIndex((item) => item.id === summary.id)
+          /* 同样的摘要不重复落地：否则每 400ms 一帧都会白推一次列表。 */
+          const existing = index === -1 ? undefined : previous[index]
+          if (existing !== undefined && sameSummary(existing, summary)) return previous
+          const next =
+            index === -1
+              ? [...previous, summary]
+              : previous.map((item, at) => (at === index ? summary : item))
           next.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-          writeCachedSummaries(next)
           return next
         })
       } catch {

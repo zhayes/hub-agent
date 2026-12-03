@@ -9,6 +9,9 @@
  *   MOCK_ACP_FLOOD_STDERR=8192    往 stderr 写 N 字节，用来触发 AgentHost 的输出上限
  *   MOCK_ACP_FLOOD_MARKER=path    配合上面的变量：只在 marker 不存在时灌一次（测重试）
  *   MOCK_ACP_FINAL_TEXT=text      直接把这句当正文回，并以 end_turn 结束（测「Agent 自报失败」）
+ *   MOCK_ACP_LOAD_SESSION=1       声明 loadSession 能力，并实现 session/load（回放一段历史）
+ *   MOCK_ACP_RESUME=1             声明 sessionCapabilities.resume，并实现 session/resume（不回放）
+ *   MOCK_ACP_LOAD_FAIL=1          session/load 直接失败（测降级到新会话）
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -23,6 +26,9 @@ const failFirstFile = process.env.MOCK_ACP_FAIL_FIRST_FILE
 const floodStderrBytes = Number(process.env.MOCK_ACP_FLOOD_STDERR ?? '0')
 const floodMarker = process.env.MOCK_ACP_FLOOD_MARKER
 const finalText = process.env.MOCK_ACP_FINAL_TEXT
+const loadSessionSupported = process.env.MOCK_ACP_LOAD_SESSION === '1'
+const resumeSupported = process.env.MOCK_ACP_RESUME === '1'
+const loadFails = process.env.MOCK_ACP_LOAD_FAIL === '1'
 
 const rl = createInterface({ input: process.stdin })
 let sessionId = 'mock-session-1'
@@ -207,8 +213,8 @@ rl.on('line', (line) => {
           protocolVersion: 1,
           agentInfo: { name: 'mock-acp', version: '0.0.0' },
           agentCapabilities: {
-            loadSession: false,
-            sessionCapabilities: { close: {} },
+            loadSession: loadSessionSupported,
+            sessionCapabilities: resumeSupported ? { close: {}, resume: {} } : { close: {} },
           },
         },
       }
@@ -229,6 +235,41 @@ rl.on('line', (line) => {
       sessionId = 'mock-session-1'
       reply(message.id, { sessionId })
       return
+
+    case 'session/resume':
+      if (!resumeSupported) {
+        fail(message.id, -32601, 'method not found: session/resume')
+        return
+      }
+      cwd = message.params?.cwd ?? cwd
+      sessionId = message.params?.sessionId ?? sessionId
+      reply(message.id, {})
+      return
+
+    case 'session/load': {
+      if (!loadSessionSupported || loadFails) {
+        fail(message.id, -32002, 'session not found')
+        return
+      }
+      cwd = message.params?.cwd ?? cwd
+      sessionId = message.params?.sessionId ?? sessionId
+      // 协议要求：先把整段历史以 session/update 推完，再响应请求。
+      update({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'earlier ask' } })
+      update({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'mock history line' },
+        messageId: 'msg-history',
+      })
+      update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tool-history',
+        title: 'Read old file',
+        kind: 'read',
+        status: 'completed',
+      })
+      reply(message.id, {})
+      return
+    }
 
     case 'session/prompt':
       void handlePrompt(message.id, message.params ?? {})

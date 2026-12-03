@@ -1,6 +1,7 @@
 import { For, Show } from 'solid-js'
 import { AgentAvatar } from '../../components/ui/AgentAvatar'
 import { Icon } from '../../components/ui/Icon'
+import { visibleDispatchAgents } from '../../shared/agent-scope'
 import type { AgentRow } from '../../shared/api'
 import { agentStatusKey, type Translator } from '../../shared/i18n'
 
@@ -26,6 +27,11 @@ export interface AgentPickerProps {
 export function AgentPicker(props: AgentPickerProps) {
   /* 空选择 = 全部可用，所以“全部”是一个可被选中的常态，而不是一个“恢复”动作。 */
   const allChosen = (): boolean => props.selected.length === 0
+  /*
+   * 「可派给」只列在线 agent：连接失败/未接入的派了也跑不起来。
+   * 已勾选的要保留：否则它掉线后会从列表消失，没法单独取消（只剩「允许全部」）。
+   */
+  const visible = (): readonly AgentRow[] => visibleDispatchAgents(props.agents, props.selected)
 
   return (
     <>
@@ -41,11 +47,11 @@ export function AgentPicker(props: AgentPickerProps) {
         </div>
 
         <Show
-          when={props.agents.length > 0}
+          when={visible().length > 0}
           fallback={<p class="px-1.5 py-2 text-badge text-ink-3">{props.t('noAgents')}</p>}
         >
           <div class="max-h-[240px] overflow-y-auto">
-            <For each={props.agents}>
+            <For each={visible()}>
               {(agent) => {
                 const picked = (): boolean => props.selected.includes(agent.name)
                 return (

@@ -87,9 +87,9 @@ function dbWriter(db: Db, threadId: string, turnSeq: number): ChatWriter {
 }
 
 /** 只有 `executor.start` 才真正建 run——与 LocalRunExecutor 的时序一致。 */
-function executor(db: Db): RunExecutor {
+function executor(db: Db, isActive: (runId: string) => boolean = () => false): RunExecutor {
   return {
-    isActive: () => false,
+    isActive,
     start: async (input: StartRunInput) => {
       const runId = input.runId as string
       createRun(db, {
@@ -100,7 +100,7 @@ function executor(db: Db): RunExecutor {
         permissionMode: input.permissionMode,
         idempotencyKey: input.idempotencyKey ?? `${input.threadId}:${runId}`,
       })
-      return { runId, cwd: input.cwd }
+      return { runId, cwd: input.cwd, restored: 'new' as const }
     },
     wait: async (runId: string) => ({ runId, ok: true, status: 'succeeded' as const }),
     cancel: async () => true,
@@ -110,29 +110,37 @@ function executor(db: Db): RunExecutor {
   }
 }
 
-function context(): { db: Db; ctx: ToolContext; threadId: string } {
+function context(isActive?: (runId: string) => boolean): {
+  db: Db
+  ctx: ToolContext
+  threadId: string
+  worktree: string
+  agentId: string
+  otherAgentId: string
+} {
   const cwd = mkdtempSync(join(tmpdir(), 'hub-fk-'))
   dirs.push(cwd)
   const db = openDatabase(':memory:') // foreign_keys = ON
   migrate(db)
   dbs.push(db)
   const agent = addAgent(db, { name: 'dsh', command: 'dsh-acp' })
+  const other = addAgent(db, { name: 'codex', command: 'codex-acp' })
   const thread = createChatThread(db, { title: 'fk', worktree: cwd })
   const ctx: ToolContext = {
     db,
     provider,
-    executor: executor(db),
+    executor: executor(db, isActive),
     threadId: thread.id,
     turnSeq: 1,
     worktree: cwd,
     permissionMode: 'workspace-write',
-    allowedAgents: [agent.name],
+    allowedAgents: [agent.name, other.name],
     clientVersion: 'test',
     home: cwd,
     writer: dbWriter(db, thread.id, 1),
     askUser: async () => '',
   }
-  return { db, ctx, threadId: thread.id }
+  return { db, ctx, threadId: thread.id, worktree: cwd, agentId: agent.id, otherAgentId: other.id }
 }
 
 function textOf(result: unknown): string {
@@ -150,13 +158,77 @@ describe('agent_start 的写库时序（外键回归）', () => {
     /* 让 `void wait().then(finalize)` 落地。 */
     await new Promise((resolve) => setTimeout(resolve, 0))
 
-    const payload = JSON.parse(textOf(result)) as { ok?: boolean; runId?: string }
+    const payload = JSON.parse(textOf(result)) as {
+      ok?: boolean
+      runId?: string
+      restored?: string
+    }
     expect(payload.ok).toBe(true)
     expect(payload.runId).toBeTypeOf('string')
+    expect(payload.restored).toBe('new')
 
-    /* run 确实建了，卡片也补上了关联。 */
+    /* run 确实建了，卡片也补上了关联，并把接续方式带给 UI。 */
     expect(getRun(ctx.db, payload.runId as string)).toBeDefined()
     const card = listChatMessages(ctx.db, ctx.threadId).find((m) => m.kind === 'tool')
     expect(card?.runId).toBe(payload.runId)
+    expect(card?.detail).toContain('"restored":"new"')
+  })
+})
+
+describe('agent_start 的续用校验', () => {
+  function priorRun(
+    db: Db,
+    input: { threadId: string; agentId: string; sessionId: string; cwd: string },
+  ): string {
+    return createRun(db, {
+      threadId: input.threadId,
+      agentId: input.agentId,
+      cwd: input.cwd,
+      permissionMode: 'workspace-write',
+      idempotencyKey: `prior-${input.sessionId}`,
+      sessionId: input.sessionId,
+    }).run.id
+  }
+
+  async function call(
+    ctx: ToolContext,
+    sessionId: string,
+  ): Promise<{ ok: boolean; error?: { code: string } }> {
+    const tool = createAgentStartTool(ctx)
+    const execute = tool.execute as unknown as (id: string, input: unknown) => Promise<unknown>
+    return JSON.parse(textOf(await execute('call', { agent: 'dsh', prompt: '接着改', sessionId })))
+  }
+
+  it('sessionId 属于别的 agent：拒绝，并提示新开就别传', async () => {
+    const { db, ctx, threadId, worktree, otherAgentId } = context()
+    priorRun(db, { threadId, agentId: otherAgentId, sessionId: 's-other', cwd: worktree })
+
+    const payload = await call(ctx, 's-other')
+    expect(payload.ok).toBe(false)
+    expect(payload.error?.code).toBe('invalid_params')
+  })
+
+  it('sessionId 的工作区与本次不一致：拒绝', async () => {
+    const { db, ctx, threadId, agentId } = context()
+    priorRun(db, { threadId, agentId, sessionId: 's-elsewhere', cwd: '/tmp/another-project' })
+
+    const payload = await call(ctx, 's-elsewhere')
+    expect(payload.ok).toBe(false)
+    expect(payload.error?.code).toBe('invalid_params')
+  })
+
+  it('会话对应的 run 还在跑：拒绝，指向 agent_send / agent_wait', async () => {
+    const { db, ctx, threadId, worktree, agentId } = context()
+    const priorId = priorRun(db, {
+      threadId,
+      agentId,
+      sessionId: 's-busy',
+      cwd: worktree,
+    })
+    ctx.executor = executor(db, (runId) => runId === priorId)
+
+    const payload = await call(ctx, 's-busy')
+    expect(payload.ok).toBe(false)
+    expect(payload.error?.code).toBe('prompt_inflight')
   })
 })

@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  announceSystemProxy,
-  applySystemProxyEnv,
-  parseMacSystemProxy,
-} from '../../src/agent/host/system-proxy'
+import { applySystemProxyEnv, parseMacSystemProxy } from '../../src/agent/host/system-proxy'
 
 /* 真实抓取：`scutil --proxy`（xray，HTTP/HTTPS 10809 + SOCKS 10808）。 */
 const REAL = `<dictionary> {
@@ -127,32 +123,10 @@ describe('注入流程', () => {
     expect(env.HTTPS_PROXY).toBeUndefined()
   })
 
-  it('读不到系统代理时静默跳过', () => {
+  it('读不到系统代理时静默跳过注入', () => {
     const env: NodeJS.ProcessEnv = {}
     const result = applySystemProxyEnv({ env, platform: 'darwin', detect: () => undefined })
     expect(result).toEqual({ applied: false, reason: 'no-proxy', vars: [] })
     expect(env.HTTPS_PROXY).toBeUndefined()
-  })
-
-  it('入口日志只在真的注入时打一行', () => {
-    const lines: string[] = []
-    const env: NodeJS.ProcessEnv = {}
-    announceSystemProxy({
-      env,
-      platform: 'darwin',
-      detect: () => parseMacSystemProxy(REAL),
-      write: (line) => lines.push(line),
-    })
-    expect(lines).toHaveLength(1)
-    expect(lines[0]).toContain('已注入系统代理 http://127.0.0.1:10809')
-
-    const quiet: string[] = []
-    announceSystemProxy({
-      env: {},
-      platform: 'darwin',
-      detect: () => undefined,
-      write: (line) => quiet.push(line),
-    })
-    expect(quiet).toEqual([])
   })
 })

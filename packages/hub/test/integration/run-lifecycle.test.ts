@@ -221,4 +221,80 @@ describe('run 生命周期（真 ACP + 假沙箱）', () => {
     /* 原文仍保留：用户要能看到 Agent 到底说了什么。 */
     expect(run?.resultText).toContain("can't reach chatgpt.com")
   })
+
+  it('续跑：声明 resume 时走 session/resume（不重放历史）', async () => {
+    const worktree = repo()
+    const db = database(worktree)
+    const provider = new FakeProvider({ MOCK_ACP_DELAY_MS: '0', MOCK_ACP_RESUME: '1' })
+    const runner = executor(db, provider, join(worktree, '.transcripts'))
+
+    const started = await runner.start({
+      threadId: 'th1',
+      agent: agent(),
+      prompt: 'continue the work',
+      cwd: worktree,
+      permissionMode: 'workspace-write',
+      sessionId: 'sess-old-resume',
+    })
+    const result = await runner.wait(started.runId)
+
+    expect(started.restored).toBe('resume')
+    expect(result.ok).toBe(true)
+    expect(result.sessionId).toBe('sess-old-resume')
+    expect(getRun(db, started.runId)?.sessionId).toBe('sess-old-resume')
+  })
+
+  it('续跑：只有 loadSession 时走 session/load，重放的历史不进结果/transcript', async () => {
+    const worktree = repo()
+    const db = database(worktree)
+    const provider = new FakeProvider({ MOCK_ACP_DELAY_MS: '0', MOCK_ACP_LOAD_SESSION: '1' })
+    const runner = executor(db, provider, join(worktree, '.transcripts'))
+
+    const started = await runner.start({
+      threadId: 'th1',
+      agent: agent(),
+      prompt: 'continue the work',
+      cwd: worktree,
+      permissionMode: 'workspace-write',
+      sessionId: 'sess-old-load',
+    })
+    const result = await runner.wait(started.runId)
+
+    expect(started.restored).toBe('load')
+    expect(result.ok).toBe(true)
+    expect(result.sessionId).toBe('sess-old-load')
+    /* 重放只当上下文：既不算这次的结果，也不落 transcript。 */
+    expect(result.resultText ?? '').not.toContain('mock history line')
+    const transcript = readFileSync(
+      join(worktree, '.transcripts', `${started.runId}.jsonl`),
+      'utf8',
+    )
+    expect(transcript).toContain('"run.started"')
+    expect(transcript).not.toContain('mock history line')
+  })
+
+  it('续跑失败：load 报错时降级新会话，restored=new', async () => {
+    const worktree = repo()
+    const db = database(worktree)
+    const provider = new FakeProvider({
+      MOCK_ACP_DELAY_MS: '0',
+      MOCK_ACP_LOAD_SESSION: '1',
+      MOCK_ACP_LOAD_FAIL: '1',
+    })
+    const runner = executor(db, provider, join(worktree, '.transcripts'))
+
+    const started = await runner.start({
+      threadId: 'th1',
+      agent: agent(),
+      prompt: 'continue the work',
+      cwd: worktree,
+      permissionMode: 'workspace-write',
+      sessionId: 'sess-gone',
+    })
+    const result = await runner.wait(started.runId)
+
+    expect(started.restored).toBe('new')
+    expect(result.ok).toBe(true)
+    expect(result.sessionId).toBe('mock-session-1')
+  })
 })

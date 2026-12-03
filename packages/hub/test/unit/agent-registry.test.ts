@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { addAgent, listAgents, markAgentSeen, resolveAgent } from '../../src/agent/registry'
+import {
+  addAgent,
+  listAgents,
+  markAgentSeen,
+  resolveAgent,
+  setAgentDefaultModel,
+  setAgentModelOptions,
+} from '../../src/agent/registry'
 import { type Db, openDatabase } from '../../src/storage/db'
 import { migrate } from '../../src/storage/migrate'
 
@@ -83,5 +90,31 @@ describe('Agent Registry', () => {
     expect(loaded.status).toBe('online')
     expect(loaded.capabilities).toEqual({ loadSession: false })
     expect(loaded.lastSeenAt).toBeTruthy()
+  })
+
+  it('默认模型可设置、可清除；modelOptions 随记录返回', () => {
+    const database = db()
+    const agent = addAgent(database, { name: 'opencode', command: 'opencode acp' })
+    setAgentModelOptions(database, agent.id, [
+      { id: 'model', type: 'select', options: [{ value: 'anthropic/opus' }] },
+    ])
+    setAgentDefaultModel(database, agent.id, {
+      provider: 'anthropic',
+      model: 'opus',
+      reasoningEffort: 'high',
+    })
+
+    const loaded = resolveAgent(database, 'opencode')
+    expect(loaded.defaultModel).toEqual({
+      provider: 'anthropic',
+      model: 'opus',
+      reasoningEffort: 'high',
+    })
+    expect(loaded.modelOptions).toEqual([
+      { id: 'model', type: 'select', options: [{ value: 'anthropic/opus' }] },
+    ])
+
+    setAgentDefaultModel(database, agent.id, undefined)
+    expect(resolveAgent(database, 'opencode').defaultModel).toBeUndefined()
   })
 })

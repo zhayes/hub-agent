@@ -5,6 +5,12 @@ import { newId } from '../shared/id'
 import type { Db } from '../storage/db'
 import { type AgentId, asAgentId } from './ids'
 
+export interface AgentDefaultModel {
+  provider: string
+  model: string
+  reasoningEffort?: string
+}
+
 export interface AgentRecord {
   id: AgentId
   name: string
@@ -15,6 +21,10 @@ export interface AgentRecord {
   allowedDomains: string[]
   allowedWrite: string[]
   capabilities?: unknown
+  /** probe 广播的模型/档位选项（模型下拉的数据源） */
+  modelOptions?: unknown
+  /** 派活时未显式指定模型就回落到它；没设过则用 agent 自己的默认模型 */
+  defaultModel?: AgentDefaultModel
   createdAt: string
   lastSeenAt?: string
   /** 目录绑定：应用升级换了路径时，用它重新解析命令（ADR 0021） */
@@ -34,6 +44,10 @@ interface AgentRow {
   allowed_domains: string | null
   allowed_write: string | null
   capabilities: string | null
+  model_options: string | null
+  model_provider: string | null
+  model_id: string | null
+  reasoning_effort: string | null
   created_at: string
   last_seen_at: string | null
   catalog_id: string | null
@@ -64,6 +78,14 @@ function toRecord(row: AgentRow): AgentRecord {
       capabilities = undefined
     }
   }
+  let modelOptions: unknown
+  if (row.model_options !== null) {
+    try {
+      modelOptions = JSON.parse(row.model_options)
+    } catch {
+      modelOptions = undefined
+    }
+  }
   return {
     id: asAgentId(row.id),
     name: row.name,
@@ -73,6 +95,16 @@ function toRecord(row: AgentRow): AgentRecord {
     allowedDomains: parseStrings(row.allowed_domains),
     allowedWrite: parseStrings(row.allowed_write),
     ...(capabilities === undefined ? {} : { capabilities }),
+    ...(modelOptions === undefined ? {} : { modelOptions }),
+    ...(row.model_provider === null || row.model_id === null
+      ? {}
+      : {
+          defaultModel: {
+            provider: row.model_provider,
+            model: row.model_id,
+            ...(row.reasoning_effort === null ? {} : { reasoningEffort: row.reasoning_effort }),
+          },
+        }),
     createdAt: row.created_at,
     ...(row.last_seen_at === null ? {} : { lastSeenAt: row.last_seen_at }),
     ...(row.catalog_id === null ? {} : { catalogId: row.catalog_id }),
@@ -323,6 +355,28 @@ export function setAgentModelOptions(db: Db, id: AgentId, options: unknown): voi
   db.prepare('UPDATE agents SET model_options = @options WHERE id = @id').run({
     id,
     options: JSON.stringify(options),
+  })
+}
+
+/**
+ * 设置/清除该 Agent 的默认模型。
+ *
+ * 清除（`undefined`）后行为回到接入前：由 Agent 自己决定用什么模型。
+ */
+export function setAgentDefaultModel(
+  db: Db,
+  id: AgentId,
+  model: AgentDefaultModel | undefined,
+): void {
+  db.prepare(
+    `UPDATE agents
+     SET model_provider = @provider, model_id = @model, reasoning_effort = @effort
+     WHERE id = @id`,
+  ).run({
+    id,
+    provider: model?.provider ?? null,
+    model: model?.model ?? null,
+    effort: model?.reasoningEffort ?? null,
   })
 }
 

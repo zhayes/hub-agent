@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "generatedAt": "2026-12-02",
+  "version": 3,
+  "generatedAt": "2026-12-03",
   "entries": [
     {
       "id": "dsh",
@@ -11,22 +11,16 @@
         {
           "id": "desktop",
           "label": "桌面版",
-          "os": [
-            "darwin"
-          ],
+          "os": ["darwin"],
           "detect": {
             "kind": "bundle",
-            "paths": [
-              "/Applications/DeepSeek Harness.app"
-            ],
+            "paths": ["/Applications/DeepSeek Harness.app"],
             "entry": "Contents/MacOS/DeepSeek Harness",
             "cli": "Contents/Resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js",
             "virtualCli": true
           },
           "command": "DSH_PERMISSION_MODE=danger-full-access ELECTRON_RUN_AS_NODE=1 \"<entry>\" \"<cli>\" --profile acp",
-          "allowedWrite": [
-            "~/.dsh"
-          ]
+          "allowedWrite": ["~/.dsh"]
         },
         {
           "id": "cli",
@@ -36,9 +30,7 @@
             "name": "dsh"
           },
           "command": "DSH_PERMISSION_MODE=danger-full-access dsh --profile acp",
-          "allowedWrite": [
-            "~/.dsh"
-          ]
+          "allowedWrite": ["~/.dsh"]
         }
       ]
     },
@@ -54,9 +46,7 @@
             "name": "hermes-acp"
           },
           "command": "hermes-acp",
-          "allowedWrite": [
-            "~/.hermes"
-          ]
+          "allowedWrite": ["~/.hermes"]
         }
       ]
     },
@@ -69,9 +59,7 @@
         {
           "id": "desktop",
           "label": "桌面版",
-          "os": [
-            "darwin"
-          ],
+          "os": ["darwin"],
           "detect": {
             "kind": "bundle",
             "paths": [
@@ -84,9 +72,7 @@
             "cli": "Contents/Resources/app.asar.unpacked/cli/bin/codebuddy"
           },
           "command": "ELECTRON_RUN_AS_NODE=1 \"<entry>\" \"<cli>\" --acp",
-          "allowedWrite": [
-            "~/.codebuddy"
-          ]
+          "allowedWrite": ["~/.codebuddy"]
         }
       ]
     },
@@ -129,16 +115,68 @@
       "variants": [
         {
           "id": "adapter",
-          "os": [
-            "darwin"
-          ],
+          "os": ["darwin"],
           "detect": {
             "kind": "which",
             "name": "codex-acp"
           },
           "command": "codex-acp",
+          "allowedWrite": ["~/.codex"]
+        }
+      ]
+    },
+    {
+      "id": "qoder",
+      "label": "Qoder",
+      "name": "qoder",
+      "notes": "Qoder CLI 自带 ACP：qoder --acp。先用 qoder login 完成登录，或设置 QODER_PERSONAL_ACCESS_TOKEN。桌面版 Qoder.app 不提供 ACP 入口。",
+      "variants": [
+        {
+          "id": "cli",
+          "detect": {
+            "kind": "which",
+            "name": "qoder"
+          },
+          "command": "qoder --acp",
+          "allowedWrite": ["~/.qoder"]
+        }
+      ]
+    },
+    {
+      "id": "opencode",
+      "label": "OpenCode",
+      "name": "opencode",
+      "notes": "OpenCode 自带 ACP：opencode acp。桌面版把同一份 CLI 放在 app 包里，没装命令行也能接入。",
+      "variants": [
+        {
+          "id": "cli",
+          "detect": {
+            "kind": "which",
+            "name": "opencode"
+          },
+          "command": "opencode acp",
           "allowedWrite": [
-            "~/.codex"
+            "~/.config/opencode",
+            "~/.local/share/opencode",
+            "~/.local/state/opencode",
+            "~/.cache/opencode"
+          ]
+        },
+        {
+          "id": "desktop",
+          "label": "桌面版",
+          "os": ["darwin"],
+          "detect": {
+            "kind": "bundle",
+            "paths": ["/Applications/OpenCode.app"],
+            "cli": "Contents/Resources/opencode-cli"
+          },
+          "command": "\"<cli>\" acp",
+          "allowedWrite": [
+            "~/.config/opencode",
+            "~/.local/share/opencode",
+            "~/.local/state/opencode",
+            "~/.cache/opencode"
           ]
         }
       ]

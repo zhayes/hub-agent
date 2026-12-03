@@ -14,6 +14,7 @@ import { AcpClient } from '../agent/acp/client'
 import { collectGitEvidence, type GitEvidence, readGitHead } from '../agent/acp/git-evidence'
 import { classifyAgentError, classifyAgentSelfReport } from '../agent/errors'
 import { AgentHost } from '../agent/host/agent-host'
+import { agentNetworkOverrides } from '../agent/host/network-env'
 import type { AgentProcess } from '../agent/host/types'
 import type { PermissionMode } from '../policy/permission-mode'
 import { decidePermission, toPermissionResponse } from '../policy/tool-permission'
@@ -22,7 +23,7 @@ import { HubError } from '../shared/errors'
 import { newId } from '../shared/id'
 import { hubDir } from '../shared/paths'
 import type { Db } from '../storage/db'
-import type { RunExecutor, StartRunInput, StartRunResult, WaitResult } from './executor'
+import type { RunExecutor, RunRestore, StartRunInput, StartRunResult, WaitResult } from './executor'
 import {
   type CreateRunInput,
   createRun,
@@ -96,6 +97,54 @@ function renderPrompt(objective: string, cwd: string, permissionMode: Permission
   ].join('\n')
 }
 
+/**
+ * 按能力从强到弱接续会话：resume（不重放）→ load（重放历史）→ new。
+ *
+ * load 的重放事件由调用方通过 `setReplaying` 在 `await` 期间吞掉：协议规定
+ * 历史全部推完才响应，所以「await 期间」就是精确的重放窗口。
+ */
+async function restoreSession(
+  client: AcpClient,
+  input: StartRunInput,
+  transcriptRef: string,
+  setReplaying: (value: boolean) => void,
+): Promise<RunRestore> {
+  if (input.sessionId === undefined) {
+    await client.newSession(input.cwd)
+    return 'new'
+  }
+
+  if (client.supportsSessionResume()) {
+    try {
+      await client.resumeSession(input.sessionId, input.cwd)
+      return 'resume'
+    } catch (error) {
+      appendTranscript(transcriptRef, 'session.resume_failed', {
+        sessionId: input.sessionId,
+        error: String(error),
+      })
+    }
+  }
+
+  if (client.supportsSessionLoad()) {
+    setReplaying(true)
+    try {
+      await client.loadSession(input.sessionId, input.cwd)
+      return 'load'
+    } catch (error) {
+      appendTranscript(transcriptRef, 'session.load_failed', {
+        sessionId: input.sessionId,
+        error: String(error),
+      })
+    } finally {
+      setReplaying(false)
+    }
+  }
+
+  await client.newSession(input.cwd)
+  return 'new'
+}
+
 export class LocalRunExecutor implements RunExecutor {
   private readonly db: Db
   private readonly provider: SandboxProvider
@@ -123,6 +172,8 @@ export class LocalRunExecutor implements RunExecutor {
     const runId = input.runId ?? newId()
     const now = new Date().toISOString()
     const transcriptRef = join(this.transcriptDir, `${runId}.jsonl`)
+    /* 没显式指定就用该 Agent 的默认模型；两者都没有时保持 Agent 自己的默认。 */
+    const model = input.model ?? input.agent.defaultModel
     const gitHost = new AgentHost({ provider: this.provider })
     const baseRef = await readGitHead(gitHost, input.cwd).catch(() => undefined)
     await gitHost.dispose().catch(() => undefined)
@@ -138,7 +189,7 @@ export class LocalRunExecutor implements RunExecutor {
       ...(input.jobId === undefined ? {} : { jobId: input.jobId }),
       label: input.label ?? firstLineOf(input.prompt),
       ...(input.planItem === undefined ? {} : { planItem: input.planItem }),
-      ...(input.model === undefined ? {} : { model: input.model }),
+      ...(model === undefined ? {} : { model }),
       ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
       ...(baseRef === undefined ? {} : { baseRef }),
       now,
@@ -162,10 +213,14 @@ export class LocalRunExecutor implements RunExecutor {
           ...(input.agent.allowedDomains.length === 0
             ? {}
             : { allowedDomains: input.agent.allowedDomains }),
+          /* 代理/根证书显式下发：不依赖启动那一刻的进程环境。 */
+          env: agentNetworkOverrides(hubDir()),
         },
       })
 
       const resultTextRef = { value: '', chars: 0 }
+      /* `session/load` 会把历史重放回来；这段时间里的事件只当上下文，不进 UI/结果。 */
+      let replaying = false
       client = new AcpClient({
         process,
         version: this.clientVersion,
@@ -182,6 +237,7 @@ export class LocalRunExecutor implements RunExecutor {
           input.onStderr?.(line)
         },
         onEvent: (event) => {
+          if (replaying) return
           if (event.kind === 'message.delta' && event.role === 'agent') {
             resultTextRef.chars += event.text.length
             if (resultTextRef.value.length < MAX_RESULT_CHARS) {
@@ -195,20 +251,12 @@ export class LocalRunExecutor implements RunExecutor {
 
       await client.start()
 
-      let contextReset = false
-      if (input.sessionId !== undefined && client.supportsSessionResume()) {
-        try {
-          await client.resumeSession(input.sessionId, input.cwd)
-        } catch {
-          contextReset = true
-          await client.newSession(input.cwd)
-        }
-      } else {
-        await client.newSession(input.cwd)
-      }
+      const restored = await restoreSession(client, input, transcriptRef, (value) => {
+        replaying = value
+      })
 
-      if (input.model !== undefined) {
-        await client.setModel(input.model.provider, input.model.model, input.model.reasoningEffort)
+      if (model !== undefined) {
+        await client.setModel(model.provider, model.model, model.reasoningEffort)
       }
       this.db
         .prepare(
@@ -216,9 +264,9 @@ export class LocalRunExecutor implements RunExecutor {
         )
         .run(
           client.state.sessionId ?? null,
-          input.model?.provider ?? null,
-          input.model?.model ?? null,
-          input.model?.reasoningEffort ?? null,
+          model?.provider ?? null,
+          model?.model ?? null,
+          model?.reasoningEffort ?? null,
           run.id,
         )
       markRunRunning(this.db, run.id)
@@ -227,8 +275,8 @@ export class LocalRunExecutor implements RunExecutor {
         agent: { id: input.agent.id, name: input.agent.name },
         sessionId: client.state.sessionId ?? null,
         cwd: input.cwd,
-        model: input.model ?? null,
-        contextReset,
+        model: model ?? null,
+        restored,
       })
 
       const active: ActiveRun = {
@@ -255,7 +303,7 @@ export class LocalRunExecutor implements RunExecutor {
         runId: run.id,
         ...(client.state.sessionId === undefined ? {} : { sessionId: client.state.sessionId }),
         cwd: input.cwd,
-        ...(contextReset ? { contextReset } : {}),
+        restored,
       }
     } catch (error) {
       const classified = classifyStartError(error, {

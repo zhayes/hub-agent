@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { parseInline, parseMarkdown } from '../src/components/ui/markdown-parse'
+import {
+  type MarkdownParseCache,
+  parseInline,
+  parseMarkdown,
+  parseMarkdownReusing,
+} from '../src/components/ui/markdown-parse'
 
 describe('parseInline', () => {
   it('splits code, bold, emphasis and links', () => {
@@ -91,5 +96,49 @@ describe('parseMarkdown', () => {
     expect(parseMarkdown('<div>hi</div>')).toEqual([
       { kind: 'paragraph', tokens: [{ kind: 'text', text: '<div>hi</div>' }] },
     ])
+  })
+})
+
+describe('parseMarkdownReusing', () => {
+  const shape = (cache: MarkdownParseCache | undefined, text: string) =>
+    parseMarkdownReusing(cache, text)
+
+  it('流式追加时前面的块复用同一对象，只换掉尾部', () => {
+    const first = shape(undefined, 'a\n\nb')
+    const second = shape(first.cache, 'a\n\nb\n\nc')
+
+    expect(second.blocks).toHaveLength(3)
+    /* 前两块必须是同一批对象：`For` 才会复用它们的 DOM。 */
+    expect(second.blocks[0]).toBe(first.blocks[0])
+    expect(second.blocks[1]).toBe(first.blocks[1])
+    expect(second.blocks[2]).not.toBe(first.blocks[1])
+  })
+
+  it('最后一个块变长时只替换它自己', () => {
+    const first = shape(undefined, 'a\n\nb')
+    const second = shape(first.cache, 'a\n\nb 长一点')
+
+    expect(second.blocks[0]).toBe(first.blocks[0])
+    expect(second.blocks[1]).not.toBe(first.blocks[1])
+    expect(second.blocks[1]).toMatchObject({ kind: 'paragraph' })
+  })
+
+  it('中间内容变了就从该点起重建（前缀之外不再复用）', () => {
+    const first = shape(undefined, 'a\n\nb')
+    const second = shape(first.cache, 'a 改了\n\nb')
+
+    /* 聊天是追加式的；中间修改属于少数情况，宁可重画也不能显示旧内容。 */
+    expect(second.blocks[0]).not.toBe(first.blocks[0])
+    expect(second.blocks[1]).not.toBe(first.blocks[1])
+    const secondBlock = second.blocks[1]
+    expect(secondBlock?.kind).toBe('paragraph')
+  })
+
+  it('块类型变了也不复用（同一位置的文字变成列表）', () => {
+    const first = shape(undefined, 'a')
+    const second = shape(first.cache, '- a')
+
+    expect(second.blocks[0]).not.toBe(first.blocks[0])
+    expect(second.blocks[0]).toMatchObject({ kind: 'list' })
   })
 })

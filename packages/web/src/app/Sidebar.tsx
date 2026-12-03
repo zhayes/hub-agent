@@ -462,7 +462,7 @@ export function Sidebar(props: SidebarProps) {
             if (menuFor() !== undefined) setMenuFor(undefined)
           }}
         >
-          <For each={groups()}>
+          <For each={groups()} keyed={(group) => group.path}>
             {(group, index) => (
               <>
                 <div
@@ -474,59 +474,59 @@ export function Sidebar(props: SidebarProps) {
                   <button
                     type="button"
                     class="flex h-[22px] min-w-0 flex-1 items-center gap-1.5 rounded-control text-left transition-colors hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-                    aria-expanded={isFolded(group.path) ? 'false' : 'true'}
-                    onClick={() => toggleGroup(group.path)}
+                    aria-expanded={isFolded(group().path) ? 'false' : 'true'}
+                    onClick={() => toggleGroup(group().path)}
                   >
                     <Icon
-                      name={groupIcon(group)}
+                      name={groupIcon(group())}
                       size={12}
-                      class={`shrink-0 ${groupTone(group)}`}
+                      class={`shrink-0 ${groupTone(group())}`}
                     />
                     <span
                       class="min-w-0 truncate text-badge font-semibold text-ink-3"
-                      title={group.path === '' ? undefined : group.path}
+                      title={group().path === '' ? undefined : group().path}
                     >
-                      {group.path === '' ? props.t('noWorkspaceLabel') : folderName(group.path)}
+                      {group().path === '' ? props.t('noWorkspaceLabel') : folderName(group().path)}
                     </span>
                     {/* 收起时给个数量：知道里面有几条，才决定要不要展开。 */}
-                    <Show when={isFolded(group.path)}>
+                    <Show when={isFolded(group().path)}>
                       <span class="shrink-0 text-badge font-medium text-ink-3 tabular-nums">
-                        {group.items.length}
+                        {group().items.length}
                       </span>
                     </Show>
                   </button>
                   {/* 组内新对话：直接用这个工作区，不再弹目录框。没有工作区的组不给入口。 */}
-                  <Show when={group.path !== ''}>
+                  <Show when={group().path !== ''}>
                     <button
                       type="button"
                       class="ml-auto grid size-5 shrink-0 place-items-center rounded-control text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
                       title={props.t('newThreadInWorkspace')}
-                      aria-label={`${props.t('newThreadInWorkspace')}: ${folderName(group.path)}`}
-                      onClick={() => newThreadIn(group.path)}
+                      aria-label={`${props.t('newThreadInWorkspace')}: ${folderName(group().path)}`}
+                      onClick={() => newThreadIn(group().path)}
                     >
                       <Icon name="plus" size={12} />
                     </button>
                   </Show>
                 </div>
-                <Show when={!isFolded(group.path)}>
-                  <For each={group.items}>
+                <Show when={!isFolded(group().path)}>
+                  <For each={group().items} keyed={(row) => row.id}>
                     {(item) => (
                       <div
                         class={`group relative rounded-control ${
-                          currentId() === item.id ? 'bg-active' : 'hover:bg-hover'
+                          currentId() === item().id ? 'bg-active' : 'hover:bg-hover'
                         }`}
                       >
                         <Show
-                          when={renamingId() === item.id}
+                          when={renamingId() === item().id}
                           fallback={
                             <button
                               type="button"
                               class="relative flex h-[28px] w-full min-w-0 items-center gap-2 rounded-control pr-2 pl-[26px] text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-                              onClick={() => go(`/chat/${item.id}`)}
-                              aria-current={currentId() === item.id ? 'page' : undefined}
-                              title={item.title}
+                              onClick={() => go(`/chat/${item().id}`)}
+                              aria-current={currentId() === item().id ? 'page' : undefined}
+                              title={item().title}
                             >
-                              <Show when={needsYou(item)}>
+                              <Show when={needsYou(item())}>
                                 <span
                                   class="absolute top-1/2 left-[11px] size-[6px] -translate-y-1/2 rounded-full bg-accent"
                                   aria-hidden="true"
@@ -537,22 +537,22 @@ export function Sidebar(props: SidebarProps) {
                               </Show>
                               <span
                                 class={`min-w-0 flex-1 truncate text-meta ${
-                                  currentId() === item.id
+                                  currentId() === item().id
                                     ? 'font-semibold text-ink'
                                     : 'font-medium text-ink-2'
                                 }`}
                               >
-                                {item.title}
+                                {item().title}
                               </span>
                               <Show
-                                when={spinning(item)}
+                                when={spinning(item())}
                                 fallback={
                                   <span
                                     class={`shrink-0 text-badge tabular-nums group-hover:opacity-0 ${
-                                      currentId() === item.id ? 'text-ink-2' : 'text-ink-3'
+                                      currentId() === item().id ? 'text-ink-2' : 'text-ink-3'
                                     }`}
                                   >
-                                    {relativeTime(props.locale, item.updatedAt)}
+                                    {relativeTime(props.locale, item().updatedAt)}
                                   </span>
                                 }
                               >
@@ -587,7 +587,7 @@ export function Sidebar(props: SidebarProps) {
                                 if (event.key === 'Enter') {
                                   if (isImeComposing(event)) return
                                   event.preventDefault()
-                                  void commitRename(item.id)
+                                  void commitRename(item().id)
                                 } else if (event.key === 'Escape') {
                                   event.preventDefault()
                                   setRenamingId(undefined)
@@ -601,7 +601,7 @@ export function Sidebar(props: SidebarProps) {
                               aria-label={props.t('save')}
                               title={props.t('save')}
                               onMouseDown={(event) => event.preventDefault()}
-                              onClick={() => void commitRename(item.id)}
+                              onClick={() => void commitRename(item().id)}
                             >
                               <Icon name="check" size={13} />
                             </button>
@@ -618,11 +618,11 @@ export function Sidebar(props: SidebarProps) {
                           </div>
                         </Show>
 
-                        <Show when={renamingId() !== item.id}>
+                        <Show when={renamingId() !== item().id}>
                           <button
                             type="button"
                             class={`absolute top-1/2 right-1 grid size-6 -translate-y-1/2 place-items-center rounded-control text-ink-3 transition-opacity hover:bg-subtle hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring ${
-                              menuFor() === item.id
+                              menuFor() === item().id
                                 ? 'opacity-100'
                                 : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
                             }`}
@@ -630,7 +630,7 @@ export function Sidebar(props: SidebarProps) {
                             title={props.t('threadActions')}
                             onClick={(event) => {
                               event.stopPropagation()
-                              if (menuFor() === item.id) {
+                              if (menuFor() === item().id) {
                                 setMenuFor(undefined)
                                 return
                               }
@@ -642,7 +642,7 @@ export function Sidebar(props: SidebarProps) {
                                   ? Math.max(8, rect.top - height - 4)
                                   : rect.bottom + 4
                               setMenuPos({ left: Math.max(8, rect.right - width), top })
-                              setMenuFor(item.id)
+                              setMenuFor(item().id)
                             }}
                           >
                             <Icon name="more" size={14} />

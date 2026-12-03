@@ -215,6 +215,142 @@ test('sidebar follows thread summaries from the event stream, without polling th
   expect(listRequests).toHaveLength(1)
 })
 
+test('a running thread keeps its spinner mounted across summary updates', async ({ page }) => {
+  const summary = { ...thread({ title: 'Old title', status: 'active' }), messageCount: 3 }
+  await openApp(page, {
+    thread: thread({ title: 'Old title', status: 'active' }),
+    messages: [textMessage('m1', 'user', 'hi', 1, 1)],
+    threads: [summary],
+    holdStream: true,
+  })
+
+  const sidebar = page.getByRole('complementary')
+  await expect(sidebar.getByRole('button', { name: /Old title/ })).toBeVisible()
+
+  /* 在转圈元素上做个记号：行若被重建，记号就没了（动画也会跳回开头）。 */
+  const spinner = sidebar.locator('.animate-spin').first()
+  await expect(spinner).toBeVisible()
+  await spinner.evaluate((element) => {
+    ;(element as HTMLElement & { __kept?: boolean }).__kept = true
+  })
+
+  /* 重连时推一份「状态不变、标题变了」的摘要：内容要更新，但行不该重建。 */
+  await page.route('**/api/v1/jobs/stream*', (route) =>
+    route.fulfill({
+      status: 200,
+      headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      body: [
+        `event: snapshot\ndata: ${JSON.stringify({ jobs: [], threads: [summary] })}\n\n`,
+        `event: thread\ndata: ${JSON.stringify({
+          ...summary,
+          title: 'New title',
+          updatedAt: nowIso(),
+        })}\n\n`,
+      ].join(''),
+    }),
+  )
+
+  await expect(sidebar.getByRole('button', { name: /New title/ })).toBeVisible({
+    timeout: 20_000,
+  })
+  const kept = await spinner.evaluate(
+    (element) => (element as HTMLElement & { __kept?: boolean }).__kept === true,
+  )
+  expect(kept).toBe(true)
+})
+
+test('a running step keeps its spinner mounted across streamed updates', async ({ page }) => {
+  const viaRun = (id: string, content: string, seq: number, extra: Record<string, unknown>) => ({
+    ...textMessage(id, 'assistant', content, 1, seq),
+    kind: 'tool',
+    runId: 'run-1',
+    agentName: 'codex',
+    status: 'running',
+    ...extra,
+  })
+  /* 第一条同 runId 的消息是 lane 头（派活卡），后续才是步骤。 */
+  const head = viaRun('m2', '交给 codex', 2, { status: 'ok' })
+  const running = viaRun('m3', 'Write', 3, {})
+
+  await openApp(page, {
+    thread: thread({ status: 'active' }),
+    messages: [textMessage('m1', 'user', 'go', 1, 1), head, running],
+    chatStream: [{ event: 'status', data: { status: 'active' } }],
+  })
+
+  /* 过程和 lane 都默认收起：两层展开后才能看到步骤行。 */
+  await page.getByRole('button', { name: /2 steps/ }).click()
+  await page.getByRole('button').filter({ hasText: 'codex' }).first().click()
+
+  const log = page.getByRole('log')
+  const spinner = log.locator('.animate-spin').first()
+  await expect(spinner).toBeVisible()
+  await spinner.evaluate((element) => {
+    ;(element as HTMLElement & { __kept?: boolean }).__kept = true
+  })
+
+  /* 重连时推一条「状态不变、正文变了」的更新：文本要变，转圈元素不能重建。 */
+  await page.route('**/api/v1/chat/threads/t1/stream*', (route) =>
+    route.fulfill({
+      status: 200,
+      headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      body: [
+        'event: status\ndata: {"status":"active"}\n\n',
+        `event: message.update\ndata: ${JSON.stringify({
+          ...running,
+          content: 'Write main.tsx',
+        })}\n\n`,
+      ].join(''),
+    }),
+  )
+
+  await expect(page.getByText('Write main.tsx')).toBeVisible({ timeout: 20_000 })
+  const kept = await spinner.evaluate(
+    (element) => (element as HTMLElement & { __kept?: boolean }).__kept === true,
+  )
+  expect(kept).toBe(true)
+})
+
+test('streaming appends reuse the already-rendered markdown blocks', async ({ page }) => {
+  const answer = {
+    ...textMessage('m2', 'assistant', 'First paragraph.\n\nSecond paragraph.', 1, 2),
+    finalizedAt: undefined,
+  }
+
+  await openApp(page, {
+    thread: thread({ status: 'active' }),
+    messages: [textMessage('m1', 'user', 'go', 1, 1), answer],
+    chatStream: [{ event: 'status', data: { status: 'active' } }],
+  })
+
+  /* 在第一段上打记号：若整篇被重画，这个节点就没了。 */
+  const first = page.getByText('First paragraph.')
+  await expect(first).toBeVisible()
+  await first.evaluate((element) => {
+    ;(element as HTMLElement & { __kept?: boolean }).__kept = true
+  })
+
+  await page.route('**/api/v1/chat/threads/t1/stream*', (route) =>
+    route.fulfill({
+      status: 200,
+      headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      body: [
+        'event: status\ndata: {"status":"active"}\n\n',
+        `event: message.update\ndata: ${JSON.stringify({
+          ...answer,
+          content: 'First paragraph.\n\nSecond paragraph.\n\nThird paragraph.',
+        })}\n\n`,
+      ].join(''),
+    }),
+  )
+
+  await expect(page.getByText('Third paragraph.')).toBeVisible({ timeout: 20_000 })
+  const kept = await first.evaluate(
+    (element) => (element as HTMLElement & { __kept?: boolean }).__kept === true,
+  )
+  expect(kept).toBe(true)
+})
+
 test('long answer options wrap inside their button instead of overflowing', async ({ page }) => {
   const longOption =
     '你确认 dsh 是否有多个实例 / 是否用了非默认配置目录（比如 --config 参数或 DSH_CONFIG 环境变量），可能改的文件不是运行中进程读的那个'

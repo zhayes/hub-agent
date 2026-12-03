@@ -212,3 +212,73 @@ export function parseMarkdown(text: string): MarkdownBlock[] {
   flushParagraph()
   return blocks
 }
+
+/** 块的内容签名：内容（含类型与行内结构）等价即视为同一个块。 */
+function tokensSignature(tokens: readonly InlineToken[]): string {
+  let out = ''
+  for (const token of tokens) {
+    const href = token.kind === 'link' ? token.href : ''
+    out += `${token.kind}\u0001${href}\u0001${token.text}\u0002`
+  }
+  return out
+}
+
+function blockSignature(block: MarkdownBlock): string {
+  switch (block.kind) {
+    case 'heading':
+      return `heading:${block.level}:${tokensSignature(block.tokens)}`
+    case 'paragraph':
+      return `paragraph:${tokensSignature(block.tokens)}`
+    case 'list':
+      return `list:${block.ordered ? 1 : 0}:${block.items
+        .map(
+          (item) =>
+            `${item.depth}:${item.checked === true ? 1 : 0}:${tokensSignature(item.tokens)}`,
+        )
+        .join('\u0003')}`
+    case 'quote':
+      return `quote:${tokensSignature(block.tokens)}`
+    case 'code':
+      return `code:${block.language}:${block.body}`
+    case 'table':
+      return `table:${block.header.map(tokensSignature).join('\u0003')}#${block.rows
+        .map((row) => row.map(tokensSignature).join('\u0004'))
+        .join('\u0003')}`
+    case 'rule':
+      return 'rule'
+  }
+}
+
+/** 上一次解析的结果，用于跨帧复用没变的块。 */
+export interface MarkdownParseCache {
+  readonly blocks: readonly MarkdownBlock[]
+  readonly signatures: readonly string[]
+}
+
+/**
+ * 增量解析：内容没变的块**复用上一次的对象**（连带行内 token）。
+ *
+ * 流式输出时每帧都会重新解析全文，产出的都是新对象；`<For>` 按引用比较，
+ * 于是整篇 DOM（含代码块、表格）会被重建。这里把相同的块换回旧对象，
+ * 流式只会重建真正变了的那一块（通常是正在写的尾部）。
+ *
+ * 只做**前缀**对齐：聊天里的文本基本只在尾部增长；中间插入时从插入点起重建一次。
+ */
+export function parseMarkdownReusing(
+  previous: MarkdownParseCache | undefined,
+  text: string,
+): { blocks: MarkdownBlock[]; cache: MarkdownParseCache } {
+  const parsed = parseMarkdown(text)
+  const signatures = parsed.map(blockSignature)
+  const blocks = parsed.slice()
+  if (previous !== undefined) {
+    const limit = Math.min(previous.blocks.length, parsed.length)
+    for (let index = 0; index < limit; index += 1) {
+      if (previous.signatures[index] !== signatures[index]) break
+      const reused = previous.blocks[index]
+      if (reused !== undefined) blocks[index] = reused
+    }
+  }
+  /* 缓存存的是**复用后的**数组：下一帧要和当前渲染的同一批对象对齐。 */
+  return { blocks, cache: { blocks, signatures } }
+}

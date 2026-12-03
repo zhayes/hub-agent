@@ -5,6 +5,7 @@ import { ensurePeerAgent } from '../agent/registry'
 import { getJob } from '../jobs/store'
 import { isPermissionMode } from '../policy/permission-mode'
 import { parseExecutorTarget } from '../runs/executor'
+import { findRunBySession } from '../runs/store'
 import type { RunError } from '../runs/types'
 import { newId } from '../shared/id'
 import { createAgentFolding } from './fold'
@@ -26,7 +27,11 @@ const params = Type.Object({
   ),
   effort: Type.Optional(Type.String({ description: '推理档位（见 agent_models.efforts）' })),
   mode: Type.Optional(Type.String({ description: '权限档：read-only / workspace-write / full' })),
-  sessionId: Type.Optional(Type.String({ description: '续跑：复用上一个 run 的 session' })),
+  sessionId: Type.Optional(
+    Type.String({
+      description: '续跑：复用上一个 run 的 session（不支持时自动退回 load / 新会话）',
+    }),
+  ),
   planItem: Type.Optional(
     Type.String({ description: '本次派活对应任务清单（update_plan）里的哪一项 id' }),
   ),
@@ -93,6 +98,32 @@ export function createAgentStartTool(ctx: ToolContext): ModernTool {
       }
       const permissionMode = isPermissionMode(raw.mode) ? raw.mode : ctx.permissionMode
 
+      /* 续用参数必须属于本会话的同一个 agent、同一个工作区，否则宁可报错也别串会话。 */
+      if (raw.sessionId !== undefined && target.kind === 'local') {
+        const previous = findRunBySession(ctx.db, agent.id, raw.sessionId)
+        if (previous === undefined || previous.threadId !== ctx.threadId) {
+          return toolError({
+            code: 'invalid_params',
+            message: 'sessionId 不属于本会话的该 agent；要新开就不要传 sessionId',
+            retryable: true,
+          })
+        }
+        if (previous.cwd !== cwd) {
+          return toolError({
+            code: 'invalid_params',
+            message: `该 sessionId 的工作区是 ${previous.cwd}，与本次 ${cwd} 不一致；换目录必须新开`,
+            retryable: true,
+          })
+        }
+        if (ctx.executor.isActive(previous.id)) {
+          return toolError({
+            code: 'prompt_inflight',
+            message: '该会话对应的 run 还在运行；用 agent_send 追加指令，或先 agent_wait 等它结束',
+            retryable: true,
+          })
+        }
+      }
+
       const budgetError = checkBudget(ctx.budget)
       if (budgetError !== undefined) return toolError(budgetError)
 
@@ -141,8 +172,17 @@ export function createAgentStartTool(ctx: ToolContext): ModernTool {
           ...(raw.executor === undefined ? {} : { executor: raw.executor }),
           onEvent: folding.onEvent,
         })
-        /* run 已落库：补上卡片与 run 的关联。 */
-        ctx.writer.update(cardId, { runId })
+        /* run 已落库：补上卡片与 run 的关联，并把本次接续方式带给 UI。 */
+        ctx.writer.update(cardId, {
+          runId,
+          detail: JSON.stringify({
+            runId,
+            cwd,
+            ...(model === undefined ? {} : { model: `${model.provider}/${model.model}` }),
+            ...(started.restored === undefined ? {} : { restored: started.restored }),
+            ...(raw.sessionId === undefined ? {} : { sessionRequested: true }),
+          }),
+        })
 
         void ctx.executor
           .wait(runId)
@@ -152,6 +192,8 @@ export function createAgentStartTool(ctx: ToolContext): ModernTool {
               detail: JSON.stringify({
                 runId,
                 status: result.status,
+                ...(started.restored === undefined ? {} : { restored: started.restored }),
+                ...(raw.sessionId === undefined ? {} : { sessionRequested: true }),
                 ...(result.error === undefined ? {} : { error: result.error }),
               }),
             })
@@ -164,7 +206,7 @@ export function createAgentStartTool(ctx: ToolContext): ModernTool {
           runId,
           ...(started.sessionId === undefined ? {} : { sessionId: started.sessionId }),
           worktree: started.cwd,
-          ...(started.contextReset === true ? { contextReset: true } : {}),
+          ...(started.restored === undefined ? {} : { restored: started.restored }),
         })
       } catch (error) {
         folding.dispose()

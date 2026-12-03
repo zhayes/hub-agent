@@ -52,6 +52,26 @@ describe('catalog：内置目录数据', () => {
     // 漏写状态目录 => srt 写授权为空 => codex app-server 启动即 EPERM 退出。
     expect(variant?.allowedWrite).toEqual(['~/.codex'])
   })
+
+  it('Qoder / OpenCode 的 ACP 入口与状态目录', () => {
+    const { catalog, problems } = loadBuiltinCatalog()
+    expect(problems).toEqual([])
+
+    const qoder = catalog.entries.find((entry) => entry.id === 'qoder')?.variants[0]
+    expect(qoder?.command).toBe('qoder --acp')
+    expect(qoder?.allowedWrite).toEqual(['~/.qoder'])
+
+    const opencode = catalog.entries.find((entry) => entry.id === 'opencode')
+    expect(opencode?.variants.map((variant) => variant.id)).toEqual(['cli', 'desktop'])
+    const desktop = opencode?.variants[1]
+    expect(desktop?.detect).toEqual({
+      kind: 'bundle',
+      paths: ['/Applications/OpenCode.app'],
+      cli: 'Contents/Resources/opencode-cli',
+    })
+    expect(desktop?.command).toBe('"<cli>" acp')
+    expect(desktop?.allowedWrite).toContain('~/.local/share/opencode')
+  })
 })
 
 describe('catalog：目录解析', () => {

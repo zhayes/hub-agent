@@ -14,6 +14,7 @@ import {
   getAgentModelOptions,
   listAgents,
   removeAgent,
+  setAgentDefaultModel,
   setAgentStatus,
 } from '../../agent/registry'
 import {
@@ -432,6 +433,66 @@ export function createHttpApp(options: HttpAppOptions): Hono {
     }
     const catalog = parseModelOptions(getAgentModelOptions(db, agent.id) ?? [])
     return context.json({ ok: true, ...catalog })
+  })
+
+  /*
+   * 默认模型：派活时 Brain 未显式指定模型就回落到它。
+   * 只接受该 agent 在 `session/new` 里广播过的组合，避免存进一个必然失败的值。
+   */
+  app.put('/api/v1/agents/:name/model', async (context) => {
+    const agent = findAgentByName(db, context.req.param('name'))
+    if (agent === undefined) {
+      return context.json({ code: 'NOT_FOUND', message: 'agent not found' }, 404)
+    }
+    const body = await context.req.json<unknown>().catch((): unknown => undefined)
+    if (typeof body !== 'object' || body === null) {
+      return context.json({ code: 'CONFIG_INVALID', message: '需要 JSON 请求体' }, 400)
+    }
+    const record = body as {
+      reset?: unknown
+      provider?: unknown
+      model?: unknown
+      effort?: unknown
+    }
+    if (record.reset === true) {
+      setAgentDefaultModel(db, agent.id, undefined)
+      return context.json({ ok: true, agent: findAgentByName(db, agent.name) })
+    }
+    if (
+      typeof record.provider !== 'string' ||
+      record.provider.length === 0 ||
+      typeof record.model !== 'string' ||
+      record.model.length === 0
+    ) {
+      return context.json(
+        { code: 'CONFIG_INVALID', message: '需要 provider 与 model，或 reset: true' },
+        400,
+      )
+    }
+    const catalog = parseModelOptions(getAgentModelOptions(db, agent.id) ?? [])
+    const provider = catalog.providers.find((item) => item.id === record.provider)
+    if (provider?.models.some((item) => item.model === record.model) !== true) {
+      return context.json(
+        {
+          code: 'CONFIG_INVALID',
+          message: `agent 未广播模型 ${record.provider}/${record.model}；先验证一次再设置`,
+        },
+        400,
+      )
+    }
+    if (
+      record.effort !== undefined &&
+      (typeof record.effort !== 'string' ||
+        !catalog.efforts.some((item) => item.value === record.effort))
+    ) {
+      return context.json({ code: 'CONFIG_INVALID', message: '该 agent 未广播这个推理档位' }, 400)
+    }
+    setAgentDefaultModel(db, agent.id, {
+      provider: record.provider,
+      model: record.model,
+      ...(typeof record.effort === 'string' ? { reasoningEffort: record.effort } : {}),
+    })
+    return context.json({ ok: true, agent: findAgentByName(db, agent.name) })
   })
 
   app.post('/api/v1/agents/adopt', async (context) => {

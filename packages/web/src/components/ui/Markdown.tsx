@@ -1,7 +1,7 @@
 import type { JSX } from '@solidjs/web'
 import { createMemo, For } from 'solid-js'
 import { CodeBlock } from './CodeBlock'
-import { type InlineToken, type MarkdownBlock, parseMarkdown } from './markdown-parse'
+import { type InlineToken, type MarkdownBlock, parseMarkdownReusing } from './markdown-parse'
 
 export interface MarkdownProps {
   text: string
@@ -84,8 +84,17 @@ function headingClass(level: number): string {
  * 不引入新的字号梯度，避免对话里出现「小页面」。
  */
 export function Markdown(props: MarkdownProps) {
-  /* 解析是纯函数且不便宜：用一个 memo 钉住，父级重算（例如每秒的计时器）不再重解析。 */
-  const blocks = createMemo<MarkdownBlock[]>(() => parseMarkdown(props.text))
+  /*
+   * 解析是纯函数且不便宜：用一个 memo 钉住，父级重算（例如每秒的计时器）不再重解析。
+   * 流式追加时走「增量复用」：没变的块保持同一个对象，`For` 按引用复用它们的 DOM，
+   * 只用重建正在增长的那一块——否则每帧都会把整篇回答重画一遍。
+   */
+  let cache: ReturnType<typeof parseMarkdownReusing>['cache'] | undefined
+  const blocks = createMemo<MarkdownBlock[]>(() => {
+    const parsed = parseMarkdownReusing(cache, props.text)
+    cache = parsed.cache
+    return parsed.blocks
+  })
 
   return (
     <div class={`flex max-w-[72ch] flex-col gap-2.5 ${tone(props.quiet === true)}`}>

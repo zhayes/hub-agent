@@ -22,6 +22,7 @@ import {
 } from '../../shared/api'
 import type { Locale, Translator } from '../../shared/i18n'
 import { isImeComposing } from '../../shared/keyboard'
+import { sessionBadgeKey } from '../../shared/session-badge'
 import { AgentPicker } from './AgentPicker'
 import { draft } from './draft'
 import { JobStrip } from './JobStrip'
@@ -1100,9 +1101,14 @@ function TurnView(props: {
           trailing={
             <Show when={identities().length > 0}>
               <span class="flex -space-x-1 pl-1">
-                <For each={identities()}>
+                <For each={identities()} keyed={(identity) => identity.name}>
                   {(identity) => (
-                    <AgentAvatar name={identity.name} size={16} state={identity.state} stacked />
+                    <AgentAvatar
+                      name={identity().name}
+                      size={16}
+                      state={identity().state}
+                      stacked
+                    />
                   )}
                 </For>
               </span>
@@ -1205,6 +1211,13 @@ function AgentLane(props: {
   }
   /* 该 run 的最后一段输出：折叠时它就是这一路的「结果」，展开后完整内容在步骤里。 */
   const result = createMemo(() => props.lane.steps.filter((step) => step.kind === 'text').at(-1))
+  /*
+   * 续用状态只在折叠头露一次；具体文案规则见 `shared/session-badge`。
+   */
+  const sessionBadge = (): string | undefined => {
+    const key = sessionBadgeKey(parseDetail(props.lane.head.detail))
+    return key === undefined ? undefined : props.t(key)
+  }
   return (
     <div class="flex flex-col">
       <button
@@ -1270,6 +1283,13 @@ function AgentLane(props: {
               <span class="shrink-0 text-badge tabular-nums text-ink-3">
                 {props.lane.steps.length} {props.t('chatSteps')}
               </span>
+            </Show>
+            <Show when={sessionBadge()}>
+              {(badge) => (
+                <span class="shrink-0 rounded-full bg-subtle px-1.5 py-0.5 text-badge text-ink-2">
+                  {badge()}
+                </span>
+              )}
             </Show>
           </span>
           {/* 折叠时露出这一路的结果：主视图读起来是「派活 → 结果」，不是一堆步骤。 */}
@@ -1359,6 +1379,17 @@ function StepRow(props: { step: ChatMessage; t: Translator; live: boolean }) {
       if (command() !== undefined) return `$ ${command()}`
       return path()
     }
+    /*
+     * 接续状态由 agent_start 写进 detail；没有这个字段的卡（agent 内部的工具行）不显示。
+     */
+    const sessionBadge = (): string | undefined => {
+      const key = sessionBadgeKey(detail())
+      return key === undefined ? undefined : props.t(key)
+    }
+    const summary = (): string => {
+      const badge = sessionBadge()
+      return badge === undefined ? props.step.content : `${props.step.content} · ${badge}`
+    }
     const card = (): JSX.Element | undefined => {
       if (head() === undefined && output() === undefined) return undefined
       return (
@@ -1383,7 +1414,7 @@ function StepRow(props: { step: ChatMessage; t: Translator; live: boolean }) {
     return (
       <ProcessRow
         icon="tool"
-        summary={props.step.content}
+        summary={summary()}
         mono
         busy={props.step.status === 'running'}
         live={props.live}

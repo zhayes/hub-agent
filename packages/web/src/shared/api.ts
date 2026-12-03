@@ -1,3 +1,9 @@
+export interface AgentDefaultModel {
+  provider: string
+  model: string
+  reasoningEffort?: string
+}
+
 export interface AgentRow {
   id: string
   name: string
@@ -10,6 +16,26 @@ export interface AgentRow {
   variantId?: string
   lastProbeAt?: string
   lastProbeError?: string
+  defaultModel?: AgentDefaultModel
+}
+
+export interface ModelRouteView {
+  provider: string
+  model: string
+  /** 未加工的不透明值；写入时不需要回传（服务端按 provider/model 重新解析）。 */
+  value: string
+  name: string
+}
+
+export interface ModelProviderView {
+  id: string
+  name: string
+  models: ModelRouteView[]
+}
+
+export interface AgentModelCatalog {
+  providers: ModelProviderView[]
+  efforts: Array<{ value: string; name: string }>
 }
 
 export interface ScanVariant {
@@ -212,6 +238,15 @@ export const api = {
     request<{ ok: boolean; agent: AgentRow }>(`/api/v1/agents/${encodeURIComponent(name)}`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
+    }),
+  agentModels: (name: string) =>
+    request<{ ok: boolean } & AgentModelCatalog>(
+      `/api/v1/agents/${encodeURIComponent(name)}/models`,
+    ),
+  setAgentModel: (name: string, model: AgentDefaultModel | null) =>
+    request<{ ok: boolean; agent?: AgentRow }>(`/api/v1/agents/${encodeURIComponent(name)}/model`, {
+      method: 'PUT',
+      body: JSON.stringify(model === null ? { reset: true } : model),
     }),
 }
 

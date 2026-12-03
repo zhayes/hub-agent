@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { announceCaBundle, applyCaBundleEnv } from '../../src/agent/host/ca-bundle'
+import { applyCaBundleEnv } from '../../src/agent/host/ca-bundle'
 
 const PEM = `-----BEGIN CERTIFICATE-----
 AAA
@@ -129,28 +129,5 @@ describe('CA bundle：沙箱里 rustls 读不到系统信任库时的兜底', ()
 
     expect(result.cached).toBe(false)
     expect(result.certificates).toBe(3)
-  })
-
-  it('入口日志只在真的导出时打一行', () => {
-    const lines: string[] = []
-    announceCaBundle({
-      env: {},
-      platform: 'darwin',
-      home: tempHome(),
-      read: () => PEM,
-      write: (line) => lines.push(line),
-    })
-    expect(lines).toHaveLength(1)
-    expect(lines[0]).toContain('已使用系统根证书 2 张')
-
-    const quiet: string[] = []
-    announceCaBundle({
-      env: {},
-      platform: 'darwin',
-      home: tempHome(),
-      read: () => undefined,
-      write: (line) => quiet.push(line),
-    })
-    expect(quiet).toEqual([])
   })
 })

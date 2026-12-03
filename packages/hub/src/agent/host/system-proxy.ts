@@ -107,12 +107,16 @@ export function parseMacSystemProxy(output: string): SystemProxyEnv | undefined 
   return env
 }
 
+/** macOS 的 scutil 在 /usr/sbin；用绝对路径，不受启动环境的 PATH 影响。 */
+const SCUTIL = '/usr/sbin/scutil'
+
 /** 读一次系统代理；任何失败都返回 `undefined`，不抛。 */
 export function readMacSystemProxy(): SystemProxyEnv | undefined {
   try {
-    const output = execFileSync('scutil', ['--proxy'], {
+    const output = execFileSync(SCUTIL, ['--proxy'], {
       encoding: 'utf8',
-      timeout: 2_000,
+      // 启动时机器可能正忙：2s 太短，一次读不到就真的不会再有代理。
+      timeout: 5_000,
       stdio: ['ignore', 'pipe', 'ignore'],
     })
     return parseMacSystemProxy(output)
@@ -167,19 +171,4 @@ export function applySystemProxyEnv(
     vars,
     ...(endpoint === undefined ? {} : { endpoint }),
   }
-}
-
-/** 入口处用：成功时往 stderr 打一行，其余情况保持安静。 */
-export function announceSystemProxy(
-  options: Parameters<typeof applySystemProxyEnv>[0] & {
-    write?: (line: string) => void
-  } = {},
-): ApplyProxyResult {
-  const { write, ...applyOptions } = options
-  const result = applySystemProxyEnv(applyOptions)
-  if (result.applied) {
-    const sink = write ?? ((line: string) => process.stderr.write(line))
-    sink(`[proxy] 已注入系统代理 ${result.endpoint ?? ''}（${result.vars.join(', ')}）\n`)
-  }
-  return result
 }

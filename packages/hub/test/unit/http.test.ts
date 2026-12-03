@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { addAgent, setAgentModelOptions } from '../../src/agent/registry'
 import { createHttpApp } from '../../src/interfaces/http/app'
 import { type Db, openDatabase } from '../../src/storage/db'
 import { migrate } from '../../src/storage/migrate'
@@ -54,6 +55,49 @@ describe('HTTP API', () => {
       headers: { authorization: 'Bearer t' },
     })
     expect(response.status).toBe(404)
+  })
+
+  it('agent 默认模型：只接受已广播的模型，可清除', async () => {
+    const db = seed()
+    const agent = addAgent(db, { name: 'opencode', command: 'opencode acp' })
+    setAgentModelOptions(db, agent.id, [
+      { id: 'model', type: 'select', options: [{ value: 'anthropic/opus', name: 'Opus' }] },
+      { id: 'effort', type: 'select', options: [{ value: 'high', name: 'High' }] },
+    ])
+    const app = createHttpApp({ db, token: 't' })
+    const headers = { authorization: 'Bearer t', 'content-type': 'application/json' }
+
+    const unknown = await app.request('/api/v1/agents/opencode/model', {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ provider: 'anthropic', model: 'nope' }),
+    })
+    expect(unknown.status).toBe(400)
+
+    const saved = await app.request('/api/v1/agents/opencode/model', {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ provider: 'anthropic', model: 'opus', effort: 'high' }),
+    })
+    expect(saved.status).toBe(200)
+    const payload = (await saved.json()) as {
+      agent: { defaultModel?: { provider: string; model: string; reasoningEffort?: string } }
+    }
+    expect(payload.agent.defaultModel).toEqual({
+      provider: 'anthropic',
+      model: 'opus',
+      reasoningEffort: 'high',
+    })
+
+    const reset = await app.request('/api/v1/agents/opencode/model', {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ reset: true }),
+    })
+    expect(reset.status).toBe(200)
+    expect(((await reset.json()) as { agent: { defaultModel?: unknown } }).agent.defaultModel).toBe(
+      undefined,
+    )
   })
 })
 

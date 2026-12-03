@@ -149,6 +149,11 @@ export class AcpClient {
     return resume !== undefined && resume !== null
   }
 
+  /** `session/load` 由顶层 `loadSession` 能力位控制（尚未并入 sessionCapabilities）。 */
+  supportsSessionLoad(): boolean {
+    return this.initialized?.agentCapabilities?.loadSession === true
+  }
+
   async start(): Promise<InitializeResponse> {
     if (this.initialized !== undefined) return this.initialized
     if (this.closed) {
@@ -267,9 +272,23 @@ export class AcpClient {
     }
     let options = await this.setConfigOption('model', value)
     if (reasoningEffort !== undefined) {
-      options = await this.setConfigOption('reasoning_effort', reasoningEffort)
+      const effortId = this.effortOptionId()
+      if (effortId === undefined) {
+        throw new HubError('ADAPTER_INCOMPATIBLE', 'agent 未广播推理档位，不能指定 effort', {
+          reasoningEffort,
+        })
+      }
+      options = await this.setConfigOption(effortId, reasoningEffort)
     }
     return options
+  }
+
+  /** 档位选项的 id 不统一：DSH 等用 `reasoning_effort`，OpenCode 用 `effort`。 */
+  private effortOptionId(): string | undefined {
+    const ids = this.configOptions.map((item) => item.id)
+    if (ids.includes('reasoning_effort')) return 'reasoning_effort'
+    if (ids.includes('effort')) return 'effort'
+    return undefined
   }
 
   /** 在广播的 model 选项里找 provider/model 对应的不透明值。 */
@@ -288,6 +307,8 @@ export class AcpClient {
       for (const candidate of candidates) {
         const raw = candidate['value']
         if (typeof raw !== 'string') continue
+        /* OpenCode 这类 agent 的 value 就是 `provider/model` 原文，直接相等即可。 */
+        if (raw === `${provider}/${model}`) return raw
         const route = parseRouteValue(raw)
         if (route?.provider === provider && route.model === model) return raw
       }
@@ -312,6 +333,36 @@ export class AcpClient {
     const response = await this.withTimeout('session/resume', this.requestTimeoutMs, (options) =>
       this.connection.agent.request(
         'session/resume',
+        { sessionId: sessionId as never, cwd, mcpServers: [] },
+        options,
+      ),
+    )
+    this.sessionId = sessionId
+    this.configOptions = response.configOptions ?? []
+    this.emit({ kind: 'session.created', sessionId })
+    return this.configOptions
+  }
+
+  /**
+   * 加载已持久化的会话（换进程继续）。
+   *
+   * 与 `resumeSession` 的区别：Agent **会**把整段历史以 `session/update` 推回来，
+   * 且协议规定必须推完才响应。只要上下文、不要重复展示的调用方，应在 `await`
+   * 期间丢弃事件。历史可能很长，所以用 prompt 级超时而不是请求级超时。
+   */
+  async loadSession(sessionId: string, cwd: string): Promise<SessionConfigOption[]> {
+    if (this.initialized === undefined) {
+      throw new HubError('ADAPTER_INCOMPATIBLE', '未 initialize 就调用 session/load')
+    }
+    if (!this.supportsSessionLoad()) {
+      throw new HubError('ADAPTER_INCOMPATIBLE', 'agent 未声明 loadSession 能力')
+    }
+    if (this.sessionId !== undefined) {
+      throw new HubError('ADAPTER_INCOMPATIBLE', '当前连接已有 session，不能 load 另一个')
+    }
+    const response = await this.withTimeout('session/load', this.promptTimeoutMs, (options) =>
+      this.connection.agent.request(
+        'session/load',
         { sessionId: sessionId as never, cwd, mcpServers: [] },
         options,
       ),

@@ -83,42 +83,82 @@ const TONES = {
 } as const
 
 export function ProcessRow(props: ProcessRowProps) {
-  const expandable = (): boolean => props.children !== undefined
   const tone = (): string => TONES[props.tone ?? 'default']
-  const first = (): string =>
-    props.live === true ? lastLine(props.summary) : firstLine(props.summary)
 
-  /* 图标槽里的内容：在跑时是转圈。 */
-  const main = (): JSX.Element =>
-    props.busy === true ? (
+  return (
+    <Show
+      when={props.children !== undefined}
+      fallback={
+        <div class="flex items-start gap-2">
+          <span class={`mt-[2px] grid size-[18px] shrink-0 place-items-center ${tone()}`}>
+            <StepMark busy={props.busy === true} icon={props.icon} />
+          </span>
+          <StepText
+            label={props.label}
+            summary={props.summary}
+            live={props.live === true}
+            mono={props.mono === true}
+            dedupe={props.dedupe === true}
+          />
+        </div>
+      }
+    >
+      <details class="group/row">
+        <summary class="flex cursor-pointer list-none items-start gap-2 [&::-webkit-details-marker]:hidden">
+          <span class={`relative mt-[2px] grid size-[18px] shrink-0 place-items-center ${tone()}`}>
+            <span class="grid place-items-center transition-opacity group-hover/row:opacity-0 group-open/row:opacity-0">
+              <StepMark busy={props.busy === true} icon={props.icon} />
+            </span>
+            <Icon
+              name="chevronRight"
+              size={11}
+              class="absolute opacity-0 transition-all group-hover/row:opacity-100 group-open/row:rotate-90 group-open/row:opacity-100"
+            />
+          </span>
+          <StepText
+            label={props.label}
+            summary={props.summary}
+            live={props.live === true}
+            mono={props.mono === true}
+            dedupe={props.dedupe === true}
+          />
+        </summary>
+        <div class="mt-1.5 ml-[26px]">{props.children}</div>
+      </details>
+    </Show>
+  )
+}
+
+/**
+ * 图标位：在跑时是转圈。
+ *
+ * 必须用 `Show` 切换，而不是「每次渲染返回一个新元素」：流式输出时消息对象每
+ * 80–400ms 变一次，若这里的 `<span>` 被重建，CSS 动画会从 0 重播——
+ * 表现就是“转圈永远只转一半、像被中途重置”。
+ */
+function StepMark(props: { busy: boolean; icon: IconName }) {
+  return (
+    <Show when={props.busy} fallback={<Icon name={props.icon} size={12} />}>
       <span
         class="size-[10px] animate-spin rounded-full border-[1.5px] border-line-strong border-t-ink-3"
         aria-hidden="true"
       />
-    ) : (
-      <Icon name={props.icon} size={12} />
-    )
-
-  /* 展开态才用的图标槽：悬停交叉淡入箭头（与 v8 工具行同一套，不再发明第二套）。 */
-  const slot = (): JSX.Element => (
-    <span class={`relative mt-[2px] grid size-[18px] shrink-0 place-items-center ${tone()}`}>
-      <span class="grid place-items-center transition-opacity group-hover/row:opacity-0 group-open/row:opacity-0">
-        {main()}
-      </span>
-      <Icon
-        name="chevronRight"
-        size={11}
-        class="absolute opacity-0 transition-all group-hover/row:opacity-100 group-open/row:rotate-90 group-open/row:opacity-100"
-      />
-    </span>
+    </Show>
   )
+}
 
-  /* 不可展开时的槽：只有图标，悬停不变形。 */
-  const plainSlot = (): JSX.Element => (
-    <span class={`mt-[2px] grid size-[18px] shrink-0 place-items-center ${tone()}`}>{main()}</span>
-  )
+/** 行文字：类型标签 + 摘要。只在原节点上改文本，不重建。 */
+function StepText(props: {
+  label?: string
+  summary: string
+  live?: boolean
+  mono?: boolean
+  dedupe?: boolean
+}) {
+  const first = (): string =>
+    props.live === true ? lastLine(props.summary) : firstLine(props.summary)
 
-  const text = (): JSX.Element => (
+  return (
     <span class="min-w-0 flex-1 truncate" title={props.summary}>
       <Show when={props.label}>
         {(label) => (
@@ -142,25 +182,5 @@ export function ProcessRow(props: ProcessRowProps) {
         {first()}
       </span>
     </span>
-  )
-
-  return (
-    <Show
-      when={expandable()}
-      fallback={
-        <div class="flex items-start gap-2">
-          {plainSlot()}
-          {text()}
-        </div>
-      }
-    >
-      <details class="group/row">
-        <summary class="flex cursor-pointer list-none items-start gap-2 [&::-webkit-details-marker]:hidden">
-          {slot()}
-          {text()}
-        </summary>
-        <div class="mt-1.5 ml-[26px]">{props.children}</div>
-      </details>
-    </Show>
   )
 }

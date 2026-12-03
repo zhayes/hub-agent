@@ -20,6 +20,8 @@ import { dirname } from 'node:path'
 
 const ROOT_KEYCHAIN = '/System/Library/Keychains/SystemRootCertificates.keychain'
 const SYSTEM_KEYCHAIN = '/Library/Keychains/System.keychain'
+/** 绝对路径：不受启动环境 PATH 影响。 */
+const SECURITY = '/usr/bin/security'
 const MAX_BUNDLE_BYTES = 32 * 1024 * 1024
 /** 缓存过期：根证书很少变，但企业新装 CA 时也不希望永远看不到。 */
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
@@ -40,7 +42,7 @@ export interface ApplyCaResult {
 export function readMacCaBundle(): string | undefined {
   try {
     const pem = execFileSync(
-      'security',
+      SECURITY,
       ['find-certificate', '-a', '-p', ROOT_KEYCHAIN, SYSTEM_KEYCHAIN],
       {
         encoding: 'utf8',
@@ -140,20 +142,4 @@ export function applyCaBundleEnv(
     certificates: countCertificates(pem),
     cached: false,
   }
-}
-
-/** 入口处用：成功时往 stderr 打一行，其余情况保持安静。 */
-export function announceCaBundle(
-  options: Parameters<typeof applyCaBundleEnv>[0] & {
-    write?: (line: string) => void
-  } = {},
-): ApplyCaResult {
-  const { write, ...applyOptions } = options
-  const result = applyCaBundleEnv(applyOptions)
-  if (result.applied) {
-    const sink = write ?? ((line: string) => process.stderr.write(line))
-    const note = result.cached === true ? '（缓存）' : ''
-    sink(`[ca] 已使用系统根证书 ${result.certificates ?? 0} 张${note} → ${result.path ?? ''}\n`)
-  }
-  return result
 }

@@ -6,6 +6,7 @@ import { HubError } from '../shared/errors'
 import { newId } from '../shared/id'
 import { AcpClient } from './acp/client'
 import { AgentHost } from './host/agent-host'
+import { agentNetworkOverrides } from './host/network-env'
 import type { AgentRecord } from './registry'
 
 /**
@@ -127,6 +128,8 @@ async function openConnection(
         ...(options.agent.allowedDomains.length === 0
           ? {}
           : { allowedDomains: options.agent.allowedDomains }),
+        /* 代理/根证书显式下发：验证与任务执行同一套外部环境。 */
+        env: agentNetworkOverrides(options.home),
       },
     })
 
