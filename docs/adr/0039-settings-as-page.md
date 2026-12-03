@@ -3,7 +3,7 @@
 - **状态：** 已接受（2026-11-30）
 - **日期：** 2026-11-30
 - **部分取代：** ADR 0033 §2.5「设置弹框」
-- **相关：** ADR 0032（三栏外壳）、ADR 0033（工作纸表面语言）、`docs/UI-SPEC.md` §12.7、`docs/PLAN-CONSOLE-INTERACTION.md` §4.1
+- **相关：** ADR 0032（三栏外壳）、ADR 0033（工作纸表面语言）、`docs/UI-SPEC.md` §12.7
 - **证据：** `tests/e2e/{console,agents-page,connections}.spec.ts` 绿；`pnpm test:visual` axe 通过；`pnpm typecheck` / `lint` / `test:unit` 绿
 
 ---

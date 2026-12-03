@@ -2,7 +2,7 @@
 
 本地优先的多 Agent 编排系统：把本机已经装好的 Coding Agent（DSH、Hermes、WorkBuddy、Qwen Code、Claude Code、Codex…）通过 ACP 接到一起，由一个 Brain 决定派谁干活，并用 Runtime 拿证据验收。
 
-> 当前是本地开发版：命令行为 `ha`，开发入口 `pnpm ha …`。npm 发布与全局安装推迟，约束见 [PLAN-AGENT-ONBOARDING.md 附录 A](docs/PLAN-AGENT-ONBOARDING.md)。
+> 当前是本地开发版：命令行为 `ha`，开发入口 `pnpm ha …`。npm 发布与全局安装推迟。
 
 ## 环境要求
 

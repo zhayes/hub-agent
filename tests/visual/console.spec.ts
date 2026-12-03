@@ -158,6 +158,23 @@ async function mockApi(page: Page): Promise<void> {
               isDefault: false,
             },
           ],
+          catalog: {
+            recommended: [
+              {
+                id: 'deepseek',
+                name: 'DeepSeek',
+                baseUrl: 'https://api.deepseek.com/v1',
+                envVar: 'DEEPSEEK_API_KEY',
+                envPresent: false,
+                source: 'pi-builtin',
+                configured: true,
+                configuredSource: 'stored',
+                modelCount: 2,
+                modelSource: 'pi-catalog',
+              },
+            ],
+            more: [],
+          },
         },
       })
     if (path === '/api/v1/chat/threads')

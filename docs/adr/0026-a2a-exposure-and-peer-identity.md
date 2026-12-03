@@ -4,7 +4,7 @@
 
 ## 背景
 
-`AGENTS.md` 写死「本地服务只监听回环地址」，而跨机器 A2A 是项目必做能力（PRD Phase 2 / V1.1）。`PLAN-A2A.md` §6 提出“A2A Server 作为独立受控监听面”，但没有把部署形态、身份机制与撤销路径定下来，导致实现无从下手，也容易顺手复用本机 Web Console 的 bearer token。
+`AGENTS.md` 写死「本地服务只监听回环地址」，而跨机器 A2A 是项目必做能力（PRD Phase 2 / V1.1）。跨机 A2A 需要“A2A Server 作为独立受控监听面”，但部署形态、身份机制与撤销路径没有定下来，导致实现无从下手，也容易顺手复用本机 Web Console 的 bearer token。
 
 ## 决定
 

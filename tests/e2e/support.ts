@@ -234,7 +234,13 @@ export async function openApp(page: Page, options: OpenOptions = {}): Promise<vo
       })
     }
     if (path === '/api/v1/settings/model') {
-      return route.fulfill({ json: { ok: true, providers: [] } })
+      return route.fulfill({
+        json: {
+          ok: true,
+          providers: [],
+          catalog: { recommended: [], more: [] },
+        },
+      })
     }
     if (path === '/api/v1/a2a/status') {
       return route.fulfill({

@@ -3,7 +3,7 @@
 - **状态：** 已被取代（Superseded）——见 ADR 0042；原结论保留在下方
 - **日期：** 2026-11-25
 - **被取代：** 2026-12-02（`/agents` 改为 2D 传送带，删除 `three`）
-- **相关：** `docs/PLAN-AGENT-OFFICE.md`、`docs/PRD.md` §6.3 / §9.2 / §14.4 / §14.5、`docs/ARCHITECTURE.md` §8、`docs/UI-SPEC.md` §11、ADR 0003 / 0004 / 0019
+- **相关：** `docs/PRD.md` §6.3 / §9.2 / §14.4 / §14.5、`docs/ARCHITECTURE.md` §8、`docs/UI-SPEC.md` §11、ADR 0003 / 0004 / 0019
 - **视觉基线：** `preview/agent-office-3d.html`、`preview/screenshots/agent-office-*.png`
 
 ---
@@ -24,7 +24,7 @@
 ### 2.1 3D-only，无运行时 2D 降级
 
 - `/agents` 只渲染 3D 舞台；移除旧表格，不提供 `/lite`、2D 名单/看板、自动降级。
-- 本约束只覆盖 `/agents`；Agent 接入（`/registry`）是独立 2D 配置页，见 ADR 0021 与 `docs/PLAN-AGENT-ONBOARDING.md`。
+- 本约束只覆盖 `/agents`；Agent 接入（`/registry`）是独立 2D 配置页，见 ADR 0021。
 - WebGL2 预检失败 / 初始化失败 / context lost → 显示**阻断式 unsupported 卡**，隐藏 canvas 与 HUD，不显示 2D 名单。
 - 非 3D 的操作路径是 **CLI**（`hubagent agent` / `hubagent agent add`），不是 2D UI。
 
@@ -84,7 +84,7 @@
 
 ## 5. 验收（摘要）
 
-详见 `docs/PLAN-AGENT-OFFICE.md` §6。关键门禁：
+关键门禁：
 
 - WebGL2 环境：8 桌 + 6 bench，无表格/无 2D；不支持：阻断卡 + 无 three chunk + CLI 提示。
 - 每个可见状态可追到 presence；未知不冒充。

@@ -1,8 +1,9 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { addAgent, setAgentModelOptions } from '../../src/agent/registry'
+import { createModelCatalog } from '../../src/brain/pi/model-catalog'
 import { createHttpApp } from '../../src/interfaces/http/app'
 import { type Db, openDatabase } from '../../src/storage/db'
 import { migrate } from '../../src/storage/migrate'
@@ -114,9 +115,86 @@ describe('模型设置端点', () => {
     expect(response.status).toBe(200)
     const payload = (await response.json()) as {
       model: { apiKeySet: boolean; providerId?: string }
+      catalog: { recommended: Array<{ id: string }>; more: unknown[]; error?: string }
     }
     expect(payload.model.apiKeySet).toBe(false)
     expect(payload.model.providerId).toBeUndefined()
+    expect(payload.catalog.error).toBeUndefined()
+    expect(payload.catalog.recommended).toHaveLength(13)
+    expect(payload.catalog.recommended.map((item) => item.id)).toContain('suanli')
+  })
+
+  it('GET 模型目录：内置 provider 返回完整列表，支持搜索与分页', async () => {
+    const app = createHttpApp({ db: seed(), token: 't', modelDir: tempDir() })
+    const headers = { authorization: 'Bearer t' }
+
+    const deepseek = await app.request('/api/v1/settings/model/catalog/deepseek/models', {
+      headers,
+    })
+    expect(deepseek.status).toBe(200)
+    const deepseekPayload = (await deepseek.json()) as {
+      total: number
+      source: string
+      models: Array<{ id: string; supportsVision: boolean }>
+    }
+    expect(deepseekPayload.source).toBe('pi-catalog')
+    expect(deepseekPayload.total).toBe(2)
+    expect(
+      deepseekPayload.models.find((model) => model.id === 'deepseek-flash')?.supportsVision,
+    ).toBe(true)
+
+    const page = await app.request(
+      '/api/v1/settings/model/catalog/openrouter/models?q=claude&limit=5',
+      { headers },
+    )
+    expect(page.status).toBe(200)
+    const pagePayload = (await page.json()) as {
+      total: number
+      models: Array<{ id: string; name: string }>
+    }
+    expect(pagePayload.total).toBeGreaterThan(5)
+    expect(pagePayload.models).toHaveLength(5)
+    expect(
+      pagePayload.models.every((model) =>
+        `${model.id} ${model.name}`.toLowerCase().includes('claude'),
+      ),
+    ).toBe(true)
+  })
+
+  it('POST 模型预览：Suanli 未配置 key 时返回兜底模型', async () => {
+    const dir = tempDir()
+    const catalog = createModelCatalog(dir, { env: {} })
+    const app = createHttpApp({
+      db: seed(),
+      token: 't',
+      modelDir: dir,
+      modelCatalog: catalog,
+    })
+    const response = await app.request('/api/v1/settings/model/catalog/suanli/models', {
+      method: 'POST',
+      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    expect(response.status).toBe(200)
+    const payload = (await response.json()) as {
+      total: number
+      source: string
+      error?: string
+      models: Array<{ id: string }>
+    }
+    expect(payload.source).toBe('curated')
+    expect(payload.total).toBe(3)
+    expect(payload.error).toContain('SUANLI_API_KEY')
+    expect(payload.models.map((model) => model.id)).toContain('deepseek-v4.1-flash')
+  })
+
+  it('未知 provider 的模型目录返回 404', async () => {
+    const app = createHttpApp({ db: seed(), token: 't', modelDir: tempDir() })
+    const response = await app.request('/api/v1/settings/model/catalog/nope/models', {
+      headers: { authorization: 'Bearer t' },
+    })
+    expect(response.status).toBe(404)
+    expect(((await response.json()) as { code: string }).code).toBe('NOT_FOUND')
   })
 
   it('PUT 写入后 GET 能读回，且不回传明文 key', async () => {
@@ -146,6 +224,42 @@ describe('模型设置端点', () => {
     expect(text).toContain('local-proxy')
   })
 
+  it('PUT 内置 provider 只写 apiKey，参数进 modelOverrides', async () => {
+    const dir = tempDir()
+    const app = createHttpApp({ db: seed(), token: 't', modelDir: dir })
+    const response = await app.request('/api/v1/settings/model', {
+      method: 'PUT',
+      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        providerId: 'deepseek',
+        modelId: 'deepseek-flash',
+        apiKey: 'sk-test-1234abcd',
+        contextWindow: 200000,
+      }),
+    })
+    expect(response.status).toBe(200)
+    const models = JSON.parse(readFileSync(join(dir, 'models.json'), 'utf8')) as {
+      providers: Record<string, Record<string, unknown>>
+    }
+    const provider = models.providers.deepseek ?? {}
+    expect(provider.apiKey).toBe('sk-test-1234abcd')
+    expect(provider.models).toBeUndefined()
+    expect(provider.modelOverrides).toEqual({
+      'deepseek-flash': { contextWindow: 200000 },
+    })
+  })
+
+  it('PUT 内置 provider 的未知模型返回 400', async () => {
+    const app = createHttpApp({ db: seed(), token: 't', modelDir: tempDir() })
+    const response = await app.request('/api/v1/settings/model', {
+      method: 'PUT',
+      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      body: JSON.stringify({ providerId: 'deepseek', modelId: 'not-in-catalog' }),
+    })
+    expect(response.status).toBe(400)
+    expect(((await response.json()) as { code: string }).code).toBe('CONFIG_INVALID')
+  })
+
   it('DELETE 移除 provider 并返回剩余列表', async () => {
     const dir = tempDir()
     const app = createHttpApp({ db: seed(), token: 't', modelDir: dir })
@@ -153,7 +267,12 @@ describe('模型设置端点', () => {
       await app.request('/api/v1/settings/model', {
         method: 'PUT',
         headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
-        body: JSON.stringify({ providerId: id, modelId: `m-${id}` }),
+        body: JSON.stringify({
+          providerId: id,
+          modelId: `m-${id}`,
+          baseUrl: 'https://example.com/v1',
+          api: 'openai-completions',
+        }),
       })
     }
 

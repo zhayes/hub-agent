@@ -2,7 +2,7 @@
 
 - **状态：** 已接受（Accepted）
 - **日期：** 2026-11-26
-- **相关：** `docs/PLAN-AGENT-ONBOARDING.md`、`docs/PRD.md` §6.3.5 / §18.9、ADR 0005（ACP 官方 SDK）、ADR 0020（3D-only 舞台）
+- **相关：** `docs/PRD.md` §6.3.5 / §18.9、ADR 0005（ACP 官方 SDK）、ADR 0020（3D-only 舞台）
 
 ---
 
@@ -67,5 +67,4 @@
 ## 6. 与现有文档的关系
 
 - 产品口径（零可用 Agent 的结论、退出码、状态收敛）在 `docs/PRD.md` §6.3.5 / §6.3.3。
-- 实施切片、目录字段、页面与接口在 `docs/PLAN-AGENT-ONBOARDING.md`。
 - 本 ADR 只负责**边界**：什么算启动知识、什么算协议特判。

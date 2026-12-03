@@ -34,7 +34,7 @@ A2 阶段要同时提供 A2A Server 与 Client。协议本身在 1.0 有大量�
 ## 被否方案
 
 - **手写 JSON-RPC + SSE 编解码**：规范细节多且会变（1.0 已移除 `kind` 判别符），维护成本高于依赖成本；且测试只能自证。
-- **仅用 HTTP+JSON/REST 手写、绕开 JSON-RPC**：binding 与 PLAN-A2A §4.4 锁定的 `JSONRPC` 不一致，跨实现互操作性反而更差。
+- **仅用 HTTP+JSON/REST 手写、绕开 JSON-RPC**：binding 与已锁定的 `JSONRPC` 协议不一致，跨实现互操作性反而更差。
 - **引入完整第三方 agent 框架（LangGraph 一类）**：会把编排语义也外包出去，直接违反"Brain 不写文件、Runtime 拥有状态"的分层。
 - **直接用 SDK 的 Kysely store**：多一层查询构建器，且任务表与我们的事件/投影分离，对账时容易出现两个真相源。
 

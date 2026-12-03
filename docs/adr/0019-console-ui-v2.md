@@ -2,7 +2,7 @@
 
 - **状态：** 已接受（Accepted）；P0 已通过（2026-11-25）
 - **日期：** 2026-11-25
-- **相关：** ADR 0003 / 0004 / 0016 / 0017；`docs/UI-SPEC.md`；`docs/WEB-CONSOLE-PLAN.md`
+- **相关：** ADR 0003 / 0004 / 0016 / 0017；`docs/UI-SPEC.md`
 - **证据：** 现有 `packages/web/src/styles.css` 的实测数据（对比度、字号/圆角/间距分布）、npm 元数据、`beautifului.dev` 与其镜像源码
 
 ---
@@ -108,7 +108,7 @@ ADR 0004 已决定 UI 采用「`@ui-sdk` 行为层 + 自研视觉 + Tailwind v4�
 | 7 | 长列表 | 1 万条消息窗口化后滚动流畅 |
 | 8 | 体积 | 记录基线；新增 gzip 预算需给出数字 |
 
-**P0 结果（2026-11-25）：** 8 项中 7 项通过；第 7 项结论为 SDK 无独立 virtualizer，暂用 `content-visibility`（1 万行 commit 402–616ms），P5 自建窗口化。主 JS 118.70 kB（与改造前持平），CSS 46.07 kB，字体总计 219 kB / 首屏英文 140 kB，axe 0 critical/serious，8 张视觉基线通过。详见 `docs/UI-P0-REPORT.md`。
+**P0 结果（2026-11-25）：** 8 项中 7 项通过；第 7 项结论为 SDK 无独立 virtualizer，暂用 `content-visibility`（1 万行 commit 402–616ms），P5 自建窗口化。主 JS 118.70 kB（与改造前持平），CSS 46.07 kB，字体总计 219 kB / 首屏英文 140 kB，axe 0 critical/serious，8 张视觉基线通过。
 
 ## 6. 实施顺序与门禁
 
@@ -155,6 +155,13 @@ ADR 0004 已决定 UI 采用「`@ui-sdk` 行为层 + 自研视觉 + Tailwind v4�
 
 - **Toast 改成按需（2026-11-26）**：`Toaster.tsx` 只剩一个极薄的表面，第一次 `toast()` 才 `import('./toast-region')`（那里持有 `createToaster` 与 `ToastRegion`）。提前到达的调用带文案入队，区域挂载后在 `onSettled` 里 flush——首次提示晚一拍，不会丢。主包 344.1 → 253.3 kB（raw，gzip 78.5），toast 基础变成 22.1 / 8.7 kB 的独立块，多数会话根本不会拉。
 - **P6（2026-11-26）**：`styles.css` 删除，`@layer legacy` 不复存在。重置留在 `styles/base.css`（layer 顺序改成 `base, ui-sdk, theme, utilities`——`base` 放最后会盖掉所有 utility）。`.visually-hidden` 与 `::selection` 也在那里，删文件时最容易漏。
+
+**设置页模型提供商目录（2026-12-03，见 [ADR 0043](0043-pi-model-catalog.md)）：**
+
+- **目录与模型列表来自 Pi**：设置页不再列 5 个写死 model ID 的预设，而是 Pi 目录投影（12 个推荐内置 + Suanli 精选自定义，其余内置作「更多」）。完整模型列表由 Pi 目录或 provider 的 `/models` 提供，用户显式选择「当前模型」。provider 的 `/models` **只用于列模型，不做健康检查**（失败回退静态/兜底列表，不阻塞保存）。
+- **写入语义按来源分流**：内置 provider 只写 `apiKey`，调参写 `modelOverrides`（合并，不覆盖 Pi 元数据）；自定义 / 精选自定义写完整 `models`（含 `input` 视觉能力，替换语义）。旧影子 `models` 条目惰性迁移到 `modelOverrides`。
+- **删除当前 provider 不再顺位补选**（本版推翻上文「删默认会顺位补选」）：清空当前模型即止；配置第二个 provider 也不会悄悄切走当前模型，除非显式 `makeDefault` 或当前为空。
+- **`model-presets.ts` 删除**：预设表随目录化下线，不再作为兼容层保留。
 
 **体积实测（生产包，raw / gzip）：** 主包 253.3 / 78.5 kB，命令面板 55.5 / 19.8 kB（首次 ⌘K），toast 22.1 / 8.7 kB（首次提示），3D 场景 520.9 / 132.6 kB（首次进 `/agents` 且通过 WebGL2 预检）。
 

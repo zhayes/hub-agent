@@ -2,7 +2,7 @@
 
 - **状态：** 已接受（Accepted）
 - **日期：** 2026-11-27
-- **相关：** ADR 0019（UI 依赖白名单）、ADR 0029（注意力优先的控制台）、`docs/UI-SPEC.md` §2、`docs/PLAN-CONSOLE-INTERACTION.md` §3.3 / §6 P2
+- **相关：** ADR 0019（UI 依赖白名单）、ADR 0029（注意力优先的控制台）、`docs/UI-SPEC.md` §2
 - **证据：** `packages/web/src/styles/tokens.css`（令牌唯一来源）、`packages/web/src/styles/tailwind.css`（语义映射）、`docs/design/comps/v2.css`（设计期稿，不入库）
 
 ---

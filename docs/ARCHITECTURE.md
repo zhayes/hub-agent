@@ -556,7 +556,11 @@ Runtime 校验（schema → 权限 → 预算 → 幂等）后才落库执行。
 - `agentId` 只作为偏好透传，实际执行者由 Selection Engine 决定。
 - **`pi` 依赖只允许出现在 `src/brain/pi/`**，由 R3 规则强制（其余模块只看到 `orchestrator-brain.ts` 接口）。
 - **agent directory 归 hub 所有**：默认 `<hubDir>/pi-agent`（显式 `HUBAGENT_PI_AGENT_DIR` 仍优先），不再默认读写用户的 `~/.pi/agent`。控制台「设置 → Model」直接读写这个目录里的 `models.json` / `settings.json`——沿用 Pi 原生契约，既不新增私有格式，也不改写 `config.toml`（那会丢用户注释）。
-- **模型配置端点**（走统一 Bearer 中间件）：`GET /api/v1/settings/model` 只回 `apiKeySet` 与字面量 key 的后 4 位，**永不回传明文**；`PUT /api/v1/settings/model` 为合并写入（省略 `apiKey` 保留旧值，传 `''` 删除），两个文件以 `0600` 落盘。校验失败是 `CONFIG_INVALID`（HTTP 400），损坏的 JSON 不会被覆盖。
+- **模型配置端点**（走统一 Bearer 中间件）：`GET /api/v1/settings/model` 回 `model` / `providers` / `catalog`，只回 `apiKeySet` 与字面量 key 的后 4 位，**永不回传明文**；`PUT /api/v1/settings/model` 为合并写入（省略 `apiKey` 保留旧值，传 `''` 删除），两个文件以 `0600` 落盘。校验失败是 `CONFIG_INVALID`（HTTP 400），损坏的 JSON 不会被覆盖。
+- **模型目录来自 Pi**：`catalog` 列出 12 个推荐内置 provider + Suanli（精选自定义），另附 Pi 其余内置 provider 的简要摘要。完整模型列表走 `GET /api/v1/settings/model/catalog/:providerId/models`（搜索 / 分页 / 刷新）；自定义与精选自定义 provider 用 `POST …/models` 做**保存前预览**（可带尚未落盘的 key）。provider 的 `/models` 接口**只用于列模型，不做健康检查**：拉取失败回退静态或兜底列表，不阻塞配置。
+- **写入语义按 provider 来源区分**：内置 provider 只写 `apiKey`，调参写 `modelOverrides`（合并语义，不覆盖 Pi 的模型元数据）；自定义 / 精选自定义写完整 `models`（含 `input` 等，替换语义）。旧版影子 `models` 条目惰性迁移到 `modelOverrides`，显式自定义条目不动。
+- **不预设默认模型**：`settings.defaultProvider` / `defaultModel` 只表示用户显式选择的**当前模型**。删除当前 provider 会清空它且**不自动补选**；缺少模型的写入被拒绝。配置第二个 provider 不会悄悄切走当前模型（只有 `makeDefault: true` 或当前为空时才切换）。
+- **视觉能力**：内置 provider 的视觉能力从 Pi 模型目录推导；自定义 provider 由用户在 model 的 `input` 里勾选「支持图片输入」表达。本轮只建模与展示，不在对话链路启用图片上传（见 [PLAN-MODEL-PROVIDERS](PLAN-MODEL-PROVIDERS.md)）。
 
 ### 5.5 唤醒
 
@@ -613,7 +617,7 @@ Execution: created → starting → running → (succeeded | failed | timeout | 
 > 落地位置：M5（证据与验收）+ M7（交付与合并）。
 
 > **I5 必须双向守卫。** 只拒绝“有活跃执行时暂停”不够——还要拒绝“暂停期间启动或恢复执行”，否则会出现 `task=paused + execution=running` 的非法组合。
-> 这一点由 M1 的属性测试实测击穿后补上（见 `docs/PLAN.md` M1）。
+> 这一点由 M1 的属性测试实测击穿后补上。
 
 ### 6.2 调度器
 
@@ -921,7 +925,7 @@ Agent 进程沙箱的写授权 = `options.allowedWrite` + `agent.allowedWrite`�
 文件预览：`GET /api/v1/tasks/:id/file` 只读，限定 evidence.changedFiles，根为最新 lease worktree 或 project root，带路径/大小/二进制防护。
 执行过程：`runAcpTask` 的 `onEvent`（message.delta / tool.call / plan.updated）由 ChatService 折叠成 `kind='progress'` 行，`stage` 区分 thinking/tool/thought/output；思考与输出按 450ms 合并后原地更新，`chat_messages.updated_at`（迁移 012）作为 SSE 水位，增量推送 `message.update` 帧；A 侧注入的 `thinking` 步骤来自 DecisionRecord.rationale。右侧资源栏读取 `/api/v1/tasks/:id` 的 evidence（changedFiles、verification、approvals、以及每次执行的 Agent 最终回答 `result`，标题为「Agent 原文」）。**中断**：`POST /api/v1/chat/threads/:id/cancel` → `ChatService.cancel` abort 掉本轮 → `runAcpTask` 发 `session/cancel`（5s 宽限后断连）→ Execution/Subtask/Task 落 `canceled`（不是 `failed`，不进重试），会话回到 `idle`。消息 100 条分页，1,000 条 E2E 覆盖（“加载更早”的游标是**边界重叠**的：`created_at <= before`，客户端按 id 去重；早先的严格 `<` 会把同一毫秒的多条进度消息整批丢掉）。**最终回答按回合形状选**：一个回合命中了多个子任务时，回答是 Brain 的收尾总结（`finish.summary`，必须是对比与汇总），各 Agent 的原文留在运行详情/证据面，不再把几万字原始 markdown 当结论倒进对话；单子任务仍直接用 Agent 输出。历史版本曾经按执行逐条分段（`runtime/chat/agent-outputs.ts`），它作为**证据收集**仍保留，但不再默认当回答。助手文本按 Markdown 子集渲染（`components/ui/markdown-parse.ts` + `Markdown.tsx`：标题/列表/表格/引用/围栏代码/行内标记），不再以原字符显示。Approval/Clarification 的“继续”首版是 `/chat/threads/:id/resume` 新 attempt，不是原 execution 精确恢复（已记入 ADR 0018）。
 
-**M11 落地（P1 生产基础）。** `interfaces/http/app.ts` 提供 tasks/evidence/decisions/agents/approvals/SSE；`hubagentd` 默认监听 `127.0.0.1:7788`，token 写入 `$HUBAGENT_HOME/token`（0600）。`packages/web` 是 Solid 2 + Vite + `@solidjs/router@2.0.1` 控制台，使用真实路由、三态主题、typed i18n、图标按钮与无边框选中；Chat 后端/UI 仍按 WEB-CONSOLE-PLAN P2/P3 推进。
+**M11 落地（P1 生产基础）。** `interfaces/http/app.ts` 提供 tasks/evidence/decisions/agents/approvals/SSE；`hubagentd` 默认监听 `127.0.0.1:7788`，token 写入 `$HUBAGENT_HOME/token`（0600）。`packages/web` 是 Solid 2 + Vite + `@solidjs/router@2.0.1` 控制台，使用真实路由、三态主题、typed i18n、图标按钮与无边框选中；Chat 后端/UI 随后续控制台迭代推进。
 
 **M9 落地。** CLI 已覆盖 `init/config/logs/gc/doctor/maintenance`、`agent add|list|show`、`run`（单 Agent / `--agents` 并行）、`task list|show|events|evidence|decisions|pause|resume|cancel|retry|clean|answer`、`approval list|approve|reject`，全部支持 `--json`。退出码由 `interfaces/cli/exit-codes.ts` 统一映射 0/2/3/4/5；`scripts/acceptance-v1.sh` 跑最小闭环。
 

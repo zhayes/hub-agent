@@ -2,7 +2,7 @@
 
 - **状态：** 已接受（Accepted）
 - **日期：** 2026-11-26
-- **相关：** PRD §9.2、ARCHITECTURE §M11、WEB-CONSOLE-PLAN §4、ADR 0018、ADR 0012
+- **相关：** PRD §9.2、ARCHITECTURE §M11、ADR 0018、ADR 0012
 - **证据：** `chat-service.ts`、`brain-run.ts`、`reply` 动作、`chat.test.ts`、`brain-run.test.ts`、真实 Pi 模型 smoke
 
 ---

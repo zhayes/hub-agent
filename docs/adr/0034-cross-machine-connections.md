@@ -2,7 +2,7 @@
 
 - **状态：** 已接受（2026-11-29 落地）
 - **日期：** 2026-11-29
-- **相关：** ADR 0026（A2A 独立监听面与 fail-closed）、ADR 0028（A2A SDK）、`docs/PLAN-A2A-CONNECTIONS.md`、`docs/PLAN-A2A.md`
+- **相关：** ADR 0026（A2A 独立监听面与 fail-closed）、ADR 0028（A2A SDK）
 - **证据：** `packages/hub/src/runtime/a2a-connections.ts`、`adapters/a2a/probe.ts`、`shared/secret-box.ts`、迁移 `027-a2a-connections`；单测 `a2a-probe / a2a-remotes / secret-box`；控制台 `features/connections/*`
 
 ---

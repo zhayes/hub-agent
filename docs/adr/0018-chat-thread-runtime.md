@@ -2,7 +2,7 @@
 
 - **状态：** 已接受（Accepted）
 - **日期：** 2026-11-24
-- **相关：** WEB-CONSOLE-PLAN §4/§8；ADR 0017
+- **相关：** ADR 0017
 - **证据：** `chat.test.ts`、daemon `/api/v1/chat/*` smoke、`ChatView` 真实 API smoke
 
 ---

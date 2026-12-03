@@ -2,7 +2,7 @@
 
 - **状态：** 已接受（2026-11-29 落地）
 - **日期：** 2026-11-29
-- **相关：** ADR 0007（验收决定成功）、ADR 0026（A2A 监听）、ADR 0031（只承诺能执行的事）、`docs/PLAN-A2A-CONNECTIONS.md` §4.8
+- **相关：** ADR 0007（验收决定成功）、ADR 0026（A2A 监听）、ADR 0031（只承诺能执行的事）
 - **证据：** `runtime/a2a-runner.ts`、`runtime/a2a-recovery.ts`、`runtime/workspace/{session,lease}.ts`、迁移 `027-a2a-connections`；单测 `a2a-inbound / a2a-recovery / remote-timeout`
 
 ---

@@ -2,7 +2,7 @@
 
 - **状态：** 已接受（2026-11-28 落地）
 - **日期：** 2026-11-28
-- **相关：** ADR 0029（注意力口径）、ADR 0030（Graphite 令牌）、ADR 0032（三栏外壳；其 §3 被否的「56px 图标 rail」由本 ADR 改判）、ADR 0004（UI SDK 行为层）；`docs/UI-SPEC.md` §12；`docs/PLAN-CONSOLE-INTERACTION.md` §3.8
+- **相关：** ADR 0029（注意力口径）、ADR 0030（Graphite 令牌）、ADR 0032（三栏外壳；其 §3 被否的「56px 图标 rail」由本 ADR 改判）、ADR 0004（UI SDK 行为层）；`docs/UI-SPEC.md` §12
 - **证据：** 落地后以 1440 / 768 / 390 明暗两套 + axe 复核；实现详见 `packages/web/src/app/{AppLayout,Sidebar,InspectorPanel,shell}.ts*`、`styles/tokens.css`、`scripts/contrast.mjs`
 
 > **落地备注（2026-11-28）：** §2.4 的“右栏无关闭图标”在两种看不到页头的情况下保留了一颗悬浮关闭（≤1100px 覆盖中栏、以及没有来源会话时中栏退回索引）；否则用户会被困在面板里。这不算恢复页头，只是给没有开关的场景留出口。

@@ -1,6 +1,6 @@
 # ADR 0040：跨机委托改为「工作区随请求走」——对端不拿仓库凭据，执行仍在它的沙箱里
 
-- 状态：已接受（实施计划见 `docs/PLAN-CROSS-MACHINE-WORKSPACE.md`，按 P0–P4 分阶段落地）
+- 状态：已接受
 - 日期：2026-12-01
 - 关联：ADR 0026（A2A 独立端口与 Peer 鉴权）、ADR 0035（入站：每任务一个 worktree）、ADR 0038（拆掉验收门禁）、ADR 0029 §2.4
 
@@ -119,7 +119,6 @@
 **迁移**
 
 - 纯增量：新增字段默认值保持现有语义；旧 payload（`verification.worktree`）与旧入站设置继续可用。
-- `PLAN-CROSS-MACHINE-WORKSPACE.md` 的 P0 只做准入闸门，不改传输，回归应全绿。
 
 ## 5. 复审触发条件
 

@@ -2,7 +2,7 @@
 
 - **状态：** 已接受（Accepted）
 - **日期：** 2026-11-28
-- **相关：** ADR 0009（交付默认 branch-only）、ADR 0029 §2.4（Web 接管 CLI 能力的硬门禁）、`docs/PRD.md` §6.12.4 / §6.13 / §13.5.2 / TC-017、`docs/PLAN-CONSOLE-INTERACTION.md` §3.8.14
+- **相关：** ADR 0009（交付默认 branch-only）、ADR 0029 §2.4（Web 接管 CLI 能力的硬门禁）、`docs/PRD.md` §6.12.4 / §6.13 / §13.5.2 / TC-017
 - **证据：** `packages/hub/src/domain/schema.ts`、`packages/hub/src/domain/entities.ts`、`packages/hub/src/runtime/chat/run-settings.ts`、`packages/hub/src/runtime/workspace/deliver.ts`、`packages/hub/src/runtime/workspace/session.ts`
 
 ---

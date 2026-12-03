@@ -6,7 +6,7 @@
 
 - `docs/PRD.md` —— 产品边界、版本范围、验收标准（产品约束的唯一口径）
 - `docs/ARCHITECTURE.md` —— 技术落地方式（分层、进程模型、数据与接口）
-- `docs/PLAN.md` —— 实施顺序与里程碑门禁（当前做到哪一步，看这里）
+- `docs/REFACTOR-RUNS.md` —— 当前实施顺序与门禁（runs-first 重构，做到哪一步看这里）
 - `docs/README.md` —— 文档索引：什么东西该改哪份文档（先看这个）
 - `docs/adr/` —— 决策记录：为什么这么定，以及当时否掉了什么
 - `node_modules/@ui-sdk/solid/docs/llms.txt` —— 用 UI SDK 前先读；新建组件时再按标题搜 `core.md`，并读旁边的 `rendering.md`

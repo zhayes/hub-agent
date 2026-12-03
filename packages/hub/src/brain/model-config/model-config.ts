@@ -45,6 +45,7 @@ export interface ModelConfigView {
   apiKeyHint?: string
   contextWindow?: number
   maxTokens?: number
+  supportsVision?: boolean
   thinkingLevel?: ThinkingLevel
 }
 
@@ -60,8 +61,10 @@ export interface ModelConfigPatch {
   /** `null` 删除（回到模型默认值）。 */
   contextWindow?: number | null
   maxTokens?: number | null
+  /** 省略=不改；true/false=写 `input`。 */
+  supportsVision?: boolean
   thinkingLevel?: ThinkingLevel | null
-  /** 默认 `true`：保存后该 provider 成为默认。 */
+  /** true=保存后使用此模型；省略时仅在当前没有模型时自动使用。 */
   makeDefault?: boolean
 }
 
@@ -80,9 +83,25 @@ export interface ProviderSummary {
   /** 当前模型的参数（编辑时回填用）。 */
   contextWindow?: number
   maxTokens?: number
+  supportsVision?: boolean
   /** 只有默认 provider 才有全局 thinking 级别。 */
   thinkingLevel?: ThinkingLevel
   isDefault: boolean
+}
+
+export type ModelCatalogKind = 'builtin' | 'curated-custom' | 'custom'
+
+export interface ModelCatalogDefaults {
+  baseUrl?: string
+  api?: string
+  apiKey?: string
+}
+
+/** 写入时由目录适配器提供的同步查询；没有它时按自定义端点处理。 */
+export interface ModelCatalogQuery {
+  kind(providerId: string): ModelCatalogKind
+  hasModel(providerId: string, modelId: string): boolean
+  defaults(providerId: string): ModelCatalogDefaults | undefined
 }
 
 export function readModelConfig(agentDir: string): ModelConfigView {
@@ -94,16 +113,14 @@ export function readModelConfig(agentDir: string): ModelConfigView {
   const providerId =
     preferredProvider !== undefined && isObject(providers[preferredProvider])
       ? preferredProvider
-      : firstKey(providers)
+      : undefined
   const provider = providerId === undefined ? undefined : asObject(providers[providerId])
 
   const preferredModel = asString(settings['defaultModel'])
   const entries = provider === undefined ? [] : asModelList(provider['models'])
   const entry =
-    preferredModel === undefined
-      ? entries[0]
-      : (entries.find((item) => item['id'] === preferredModel) ?? entries[0])
-  const modelId = preferredModel ?? asString(entry?.['id'])
+    preferredModel === undefined ? undefined : entries.find((item) => item['id'] === preferredModel)
+  const modelId = providerId === undefined ? undefined : preferredModel
 
   const overrides = provider === undefined ? undefined : asObject(provider['modelOverrides'])
   const override =
@@ -135,6 +152,8 @@ export function readModelConfig(agentDir: string): ModelConfigView {
   if (contextWindow !== undefined) view.contextWindow = contextWindow
   const maxTokens = asPositiveInt(entry?.['maxTokens']) ?? asPositiveInt(override?.['maxTokens'])
   if (maxTokens !== undefined) view.maxTokens = maxTokens
+  const input = asInputList(entry?.['input']) ?? asInputList(override?.['input'])
+  if (input !== undefined) view.supportsVision = input.includes('image')
   const thinkingLevel = asString(settings['defaultThinkingLevel'])
   if (thinkingLevel !== undefined && isThinkingLevel(thinkingLevel)) {
     view.thinkingLevel = thinkingLevel
@@ -143,12 +162,31 @@ export function readModelConfig(agentDir: string): ModelConfigView {
 }
 
 /**
+ * 进程内读取 provider 的原始 apiKey（可能是字面量 / `$ENV` / `!command`）。
+ * 只给目录投影与预览拉取使用，**不得经 HTTP 回传**。
+ */
+export function readProviderApiKey(agentDir: string, providerId: string): string | undefined {
+  const models = readJsonFile(join(agentDir, 'models.json')) ?? {}
+  const providers = isObject(models.providers) ? models.providers : {}
+  const provider = asObject(providers[providerId])
+  return provider === undefined ? undefined : asString(provider.apiKey)
+}
+
+/**
  * 合并写入：只动目标 provider 与目标 model，其余 provider / settings 字段原样保留。
  * 两个文件都以 0600 落盘（key 是凭据，不放宽）。
  */
-export function writeModelConfig(agentDir: string, patch: ModelConfigPatch): ModelConfigView {
+export function writeModelConfig(
+  agentDir: string,
+  patch: ModelConfigPatch,
+  catalog?: ModelCatalogQuery,
+): ModelConfigView {
   const providerId = assertProviderId(patch.providerId)
   const modelId = assertModelId(patch.modelId)
+  const kind = catalog?.kind(providerId) ?? 'custom'
+  if (kind === 'builtin' && catalog?.hasModel(providerId, modelId) !== true) {
+    throw invalid(`模型不在 Pi 目录：${providerId}/${modelId}`)
+  }
 
   const modelsPath = join(agentDir, 'models.json')
   const settingsPath = join(agentDir, 'settings.json')
@@ -158,45 +196,91 @@ export function writeModelConfig(agentDir: string, patch: ModelConfigPatch): Mod
   const providers = isObject(models['providers']) ? { ...models['providers'] } : {}
   const existingProvider = asObject(providers[providerId])
   const nextProvider: JsonObject = { ...existingProvider }
+  const defaults = kind === 'curated-custom' ? catalog?.defaults(providerId) : undefined
 
-  if (patch.providerName !== undefined) {
-    const name = patch.providerName.trim()
-    if (name === '') delete nextProvider['name']
-    else nextProvider['name'] = name
-  }
-  if (patch.baseUrl !== undefined) {
-    if (patch.baseUrl.trim() === '') delete nextProvider['baseUrl']
-    else nextProvider['baseUrl'] = assertBaseUrl(patch.baseUrl)
-  }
-  if (patch.api !== undefined) {
-    if (patch.api.trim() === '') delete nextProvider['api']
-    else nextProvider['api'] = assertApi(patch.api)
-  }
-  if (patch.apiKey !== undefined) {
-    if (patch.apiKey === '') delete nextProvider['apiKey']
-    else nextProvider['apiKey'] = assertApiKey(patch.apiKey)
+  if (kind === 'builtin') {
+    /* 内置 provider：目录拥有 name/baseUrl/api/models；只写凭据与显式代理 URL。 */
+    if (patch.apiKey !== undefined) applyApiKey(nextProvider, patch.apiKey)
+    if (patch.baseUrl !== undefined) applyBaseUrl(nextProvider, patch.baseUrl)
+  } else {
+    if (patch.providerName !== undefined) applyProviderName(nextProvider, patch.providerName)
+    const mustHaveEndpoint = kind === 'curated-custom' || catalog !== undefined
+    const baseUrl = patch.baseUrl ?? asString(existingProvider?.['baseUrl']) ?? defaults?.baseUrl
+    if (baseUrl === undefined || baseUrl.trim() === '') {
+      if (mustHaveEndpoint) throw invalid(`provider ${providerId} 需要 baseUrl`)
+    } else {
+      applyBaseUrl(nextProvider, baseUrl)
+    }
+    const api = patch.api ?? asString(existingProvider?.['api']) ?? defaults?.api
+    if (api === undefined || api.trim() === '') {
+      if (mustHaveEndpoint) throw invalid(`provider ${providerId} 需要 api`)
+    } else {
+      applyApi(nextProvider, api)
+    }
+    if (patch.apiKey !== undefined) applyApiKey(nextProvider, patch.apiKey)
+    else if (
+      asString(existingProvider?.['apiKey']) === undefined &&
+      defaults?.apiKey !== undefined
+    ) {
+      applyApiKey(nextProvider, defaults.apiKey)
+    }
   }
 
   const modelsList = asModelList(existingProvider?.['models']).map((entry) => ({ ...entry }))
   const index = modelsList.findIndex((entry) => entry['id'] === modelId)
-  const nextModel: JsonObject = { ...(index === -1 ? {} : modelsList[index]) }
-  if (index === -1) nextModel['id'] = modelId
-  if (patch.contextWindow !== undefined) {
-    if (patch.contextWindow === null) delete nextModel['contextWindow']
-    else nextModel['contextWindow'] = assertPositiveInt('contextWindow', patch.contextWindow)
+
+  if (kind === 'builtin') {
+    const existingModel = index === -1 ? undefined : modelsList[index]
+    const shadow = existingModel !== undefined && isShadowModelEntry(existingModel, modelId)
+    if (existingModel !== undefined && !shadow) {
+      /* 用户显式定义的 models 条目：原地更新，不写 overrides。 */
+      applyModelFields(existingModel, patch)
+    } else {
+      if (index !== -1) modelsList.splice(index, 1)
+      const existingOverrides = asObject(nextProvider['modelOverrides'])
+      const overrides: JsonObject = existingOverrides === undefined ? {} : { ...existingOverrides }
+      const existingOverride = asObject(overrides[modelId])
+      const current: JsonObject = existingOverride === undefined ? {} : { ...existingOverride }
+      if (shadow && existingModel !== undefined) {
+        if (
+          patch.contextWindow === undefined &&
+          current['contextWindow'] === undefined &&
+          asPositiveInt(existingModel['contextWindow']) !== undefined
+        ) {
+          current['contextWindow'] = existingModel['contextWindow']
+        }
+        if (
+          patch.maxTokens === undefined &&
+          current['maxTokens'] === undefined &&
+          asPositiveInt(existingModel['maxTokens']) !== undefined
+        ) {
+          current['maxTokens'] = existingModel['maxTokens']
+        }
+      }
+      applyModelFields(current, patch)
+      if (Object.keys(current).length === 0) delete overrides[modelId]
+      else overrides[modelId] = current
+      if (Object.keys(overrides).length === 0) delete nextProvider['modelOverrides']
+      else nextProvider['modelOverrides'] = overrides
+    }
+  } else {
+    const nextModel: JsonObject = { ...(index === -1 ? {} : modelsList[index]) }
+    if (index === -1) nextModel['id'] = modelId
+    applyModelFields(nextModel, patch)
+    if (index === -1) modelsList.push(nextModel)
+    else modelsList[index] = nextModel
   }
-  if (patch.maxTokens !== undefined) {
-    if (patch.maxTokens === null) delete nextModel['maxTokens']
-    else nextModel['maxTokens'] = assertPositiveInt('maxTokens', patch.maxTokens)
-  }
-  if (index === -1) modelsList.push(nextModel)
-  else modelsList[index] = nextModel
-  nextProvider['models'] = modelsList
+
+  if (modelsList.length === 0) delete nextProvider['models']
+  else nextProvider['models'] = modelsList
   providers[providerId] = nextProvider
 
-  const nextSettings: JsonObject = {
-    ...settings,
-    ...(patch.makeDefault === false ? {} : { defaultProvider: providerId, defaultModel: modelId }),
+  const currentProvider = asString(settings['defaultProvider'])
+  const hasCurrent = currentProvider !== undefined && isObject(providers[currentProvider])
+  const nextSettings: JsonObject = { ...settings }
+  if (!hasCurrent || patch.makeDefault === true) {
+    nextSettings['defaultProvider'] = providerId
+    nextSettings['defaultModel'] = modelId
   }
   if (patch.thinkingLevel === null) delete nextSettings['defaultThinkingLevel']
   else if (patch.thinkingLevel !== undefined) {
@@ -208,8 +292,8 @@ export function writeModelConfig(agentDir: string, patch: ModelConfigPatch): Mod
 }
 
 /**
- * 删除一个 provider。如果它正好是默认的，按确定性顺序补选一个（先剩余的
- * 第一个），全删光则把 defaultProvider / defaultModel 一起清掉。
+ * 删除一个 provider。如果它正好是当前 provider，清空 defaultProvider /
+ * defaultModel，让用户重新选择；不自动补选。
  */
 export function deleteProvider(agentDir: string, providerId: string): ProviderSummary[] {
   const id = assertProviderId(providerId)
@@ -221,17 +305,8 @@ export function deleteProvider(agentDir: string, providerId: string): ProviderSu
   delete providers[id]
   const nextSettings: JsonObject = { ...settings }
   if (nextSettings['defaultProvider'] === id) {
-    const nextId = Object.keys(providers).sort()[0]
-    if (nextId === undefined) {
-      delete nextSettings['defaultProvider']
-      delete nextSettings['defaultModel']
-    } else {
-      nextSettings['defaultProvider'] = nextId
-      const provider = asObject(providers[nextId])
-      const modelId = provider === undefined ? undefined : firstModelId(provider)
-      if (modelId === undefined) delete nextSettings['defaultModel']
-      else nextSettings['defaultModel'] = modelId
-    }
+    delete nextSettings['defaultProvider']
+    delete nextSettings['defaultModel']
   }
 
   persist(agentDir, models, nextSettings, providers)
@@ -279,10 +354,16 @@ export function listProviders(agentDir: string): ProviderSummary[] {
       modelId === undefined
         ? undefined
         : asModelList(provider['models']).find((item) => item['id'] === modelId)
-    const contextWindow = asPositiveInt(entry?.['contextWindow'])
+    const overrides = asObject(provider['modelOverrides'])
+    const override =
+      modelId === undefined || overrides === undefined ? undefined : asObject(overrides[modelId])
+    const contextWindow =
+      asPositiveInt(entry?.['contextWindow']) ?? asPositiveInt(override?.['contextWindow'])
     if (contextWindow !== undefined) summary.contextWindow = contextWindow
-    const maxTokens = asPositiveInt(entry?.['maxTokens'])
+    const maxTokens = asPositiveInt(entry?.['maxTokens']) ?? asPositiveInt(override?.['maxTokens'])
     if (maxTokens !== undefined) summary.maxTokens = maxTokens
+    const input = asInputList(entry?.['input']) ?? asInputList(override?.['input'])
+    if (input !== undefined) summary.supportsVision = input.includes('image')
     if (isDefault) {
       const level = asString(settings['defaultThinkingLevel'])
       if (level !== undefined && isThinkingLevel(level)) summary.thinkingLevel = level
@@ -322,6 +403,10 @@ export function parseModelPatch(value: unknown): ModelConfigPatch {
   }
   if (value['maxTokens'] !== undefined) {
     patch.maxTokens = nullablePositiveInt(value['maxTokens'], 'maxTokens')
+  }
+  if (value.supportsVision !== undefined) {
+    if (typeof value.supportsVision !== 'boolean') throw invalid('supportsVision 必须是布尔值')
+    patch.supportsVision = value.supportsVision
   }
   if (value['thinkingLevel'] !== undefined) {
     patch.thinkingLevel =
@@ -447,8 +532,50 @@ function persist(
   writeJsonAtomic(join(agentDir, 'settings.json'), settings)
 }
 
-function firstModelId(provider: JsonObject): string | undefined {
-  return asString(asModelList(provider['models'])[0]?.['id'])
+function applyProviderName(provider: JsonObject, value: string): void {
+  const name = value.trim()
+  if (name === '') delete provider.name
+  else provider.name = name
+}
+
+function applyBaseUrl(provider: JsonObject, value: string): void {
+  if (value.trim() === '') delete provider.baseUrl
+  else provider.baseUrl = assertBaseUrl(value)
+}
+
+function applyApi(provider: JsonObject, value: string): void {
+  if (value.trim() === '') delete provider.api
+  else provider.api = assertApi(value)
+}
+
+function applyApiKey(provider: JsonObject, value: string): void {
+  if (value === '') delete provider.apiKey
+  else provider.apiKey = assertApiKey(value)
+}
+
+function applyModelFields(target: JsonObject, patch: ModelConfigPatch): void {
+  if (patch.contextWindow !== undefined) {
+    if (patch.contextWindow === null) delete target.contextWindow
+    else target.contextWindow = assertPositiveInt('contextWindow', patch.contextWindow)
+  }
+  if (patch.maxTokens !== undefined) {
+    if (patch.maxTokens === null) delete target.maxTokens
+    else target.maxTokens = assertPositiveInt('maxTokens', patch.maxTokens)
+  }
+  if (patch.supportsVision !== undefined) {
+    target.input = patch.supportsVision ? ['text', 'image'] : ['text']
+  }
+}
+
+/** 旧 UI 写的 `{ id, contextWindow?, maxTokens?, name? }` 条目，可在写入时迁到 overrides。 */
+function isShadowModelEntry(entry: JsonObject, modelId: string): boolean {
+  const allowed = new Set(['id', 'contextWindow', 'maxTokens', 'name'])
+  for (const key of Object.keys(entry)) {
+    if (!allowed.has(key)) return false
+  }
+  if (entry.id !== modelId) return false
+  const name = asString(entry.name)
+  return name === undefined || name === modelId
 }
 
 function writeJsonAtomic(path: string, value: unknown): void {
@@ -489,8 +616,10 @@ function asModelList(value: unknown): JsonObject[] {
   return Array.isArray(value) ? value.filter(isObject) : []
 }
 
-function firstKey(value: JsonObject): string | undefined {
-  return Object.keys(value)[0]
+function asInputList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const items = value.filter((item): item is string => typeof item === 'string')
+  return items.length === value.length ? items : undefined
 }
 
 function requireString(value: JsonObject, name: string): string {

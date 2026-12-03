@@ -264,6 +264,7 @@ export interface ModelConfigView {
   apiKeyHint?: string
   contextWindow?: number
   maxTokens?: number
+  supportsVision?: boolean
   thinkingLevel?: string
 }
 
@@ -279,8 +280,69 @@ export interface ProviderSummary {
   apiKeyHint?: string
   contextWindow?: number
   maxTokens?: number
+  supportsVision?: boolean
   thinkingLevel?: string
   isDefault: boolean
+}
+
+export interface CatalogModel {
+  id: string
+  name: string
+  supportsVision: boolean
+  contextWindow?: number
+  maxTokens?: number
+  reasoning?: boolean
+}
+
+export interface CatalogProvider {
+  id: string
+  name: string
+  baseUrl?: string
+  envVar?: string
+  envPresent?: boolean
+  source: 'pi-builtin' | 'curated-custom'
+  configured: boolean
+  configuredSource?: 'models_json_key' | 'environment' | 'stored' | 'runtime' | 'command'
+  modelCount: number
+  modelSource: 'pi-catalog' | 'provider-api' | 'curated' | 'models-json'
+  requiresExtraConfig: boolean
+}
+
+export interface CatalogProviderSummary {
+  id: string
+  name: string
+  configured: boolean
+  modelCount: number
+  requiresExtraConfig: boolean
+}
+
+export interface ModelCatalogView {
+  recommended: CatalogProvider[]
+  more: CatalogProviderSummary[]
+  error?: string
+}
+
+export interface ProviderModelsOptions {
+  q?: string
+  offset?: number
+  limit?: number
+  refresh?: boolean
+}
+
+export interface ProviderModelsPreviewInput extends ProviderModelsOptions {
+  apiKey?: string
+  baseUrl?: string
+  api?: string
+}
+
+export interface ProviderModelsResponse {
+  ok?: boolean
+  providerId: string
+  total: number
+  source: 'pi-catalog' | 'provider-api' | 'curated' | 'models-json'
+  fetchedAt?: string
+  error?: string
+  models: CatalogModel[]
 }
 
 export interface ModelConfigPatch {
@@ -293,6 +355,7 @@ export interface ModelConfigPatch {
   apiKey?: string
   contextWindow?: number | null
   maxTokens?: number | null
+  supportsVision?: boolean
   thinkingLevel?: string | null
   makeDefault?: boolean
 }
@@ -300,6 +363,7 @@ export interface ModelConfigPatch {
 export interface ModelSettings {
   model: ModelConfigView
   providers: ProviderSummary[]
+  catalog: ModelCatalogView
 }
 
 export const settingsApi = {
@@ -309,6 +373,22 @@ export const settingsApi = {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),
+  providerModels: (providerId: string, options: ProviderModelsOptions = {}) => {
+    const params = new URLSearchParams()
+    if (options.q !== undefined) params.set('q', options.q)
+    if (options.offset !== undefined) params.set('offset', String(options.offset))
+    if (options.limit !== undefined) params.set('limit', String(options.limit))
+    if (options.refresh === true) params.set('refresh', '1')
+    const suffix = params.size === 0 ? '' : `?${params.toString()}`
+    return request<ProviderModelsResponse>(
+      `/api/v1/settings/model/catalog/${encodeURIComponent(providerId)}/models${suffix}`,
+    )
+  },
+  previewProviderModels: (providerId: string, input: ProviderModelsPreviewInput = {}) =>
+    request<ProviderModelsResponse>(
+      `/api/v1/settings/model/catalog/${encodeURIComponent(providerId)}/models`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
   deleteProvider: (providerId: string) =>
     request<ModelSettings & { ok: boolean }>(
       `/api/v1/settings/model/providers/${encodeURIComponent(providerId)}`,

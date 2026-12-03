@@ -2,7 +2,7 @@
 
 - **状态：** 已接受（Accepted）
 - **日期：** 2026-11-27
-- **相关：** PRD §5（FR-CLI-01）、§9.1、§9.2、§10.1、§2.1-11；ADR 0016 / 0019 / 0020 / 0022 / 0026；`docs/PLAN-CONSOLE-INTERACTION.md`；`docs/UI-SPEC.md`
+- **相关：** PRD §5（FR-CLI-01）、§9.1、§9.2、§10.1、§2.1-11；ADR 0016 / 0019 / 0020 / 0022 / 0026；`docs/UI-SPEC.md`
 - **证据：** `packages/web/src/app/AppLayout.tsx`（5 个平级目的地 + 注意力分散 4 处）、`app/store.tsx`（SSE 不触发重取）、`features/chat/ChatView.tsx`（澄清只在线程内可见）、`shared/api.ts`（`chatApi.create` 仅接受 worktree/title/permissionMode）、`interfaces/cli/cli.ts`（`run` 的 `--agents` / `--verify-command` / `--delivery` / `--detach`）
 
 ---

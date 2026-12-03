@@ -24,6 +24,11 @@ import {
   readModelConfig,
   writeModelConfig,
 } from '../../brain/model-config/model-config'
+import {
+  createModelCatalog,
+  type ModelCatalog,
+  type ProviderModelsPreviewInput,
+} from '../../brain/pi/model-catalog'
 import type { ChatService } from '../../chat/run'
 import { createThreadStream } from '../../chat/stream'
 import { normalizeRunSettings } from '../../chat/types'
@@ -70,6 +75,8 @@ export interface HttpAppOptions {
   jobNotifier?: JobNotifier
   /** Pi profile 目录（models.json / settings.json）；缺省见 resolvePiAgentDir */
   modelDir?: string
+  /** 测试注入的模型目录投影；缺省按 modelDir 创建真实实现 */
+  modelCatalog?: ModelCatalog
   /** 接入/验证需要起进程；缺省时相关端点返回 501 */
   provider?: SandboxProvider
   /** 探测用的运行目录；缺省取 HUBAGENT_HOME */
@@ -87,6 +94,7 @@ export function createHttpApp(options: HttpAppOptions): Hono {
   const app = new Hono()
   const { db, token } = options
   const modelDir = options.modelDir ?? resolvePiAgentDir()
+  const modelCatalog = options.modelCatalog ?? createModelCatalog(modelDir)
 
   app.use('/api/v1/*', async (context, next) => {
     const header = context.req.header('authorization') ?? ''
@@ -104,13 +112,44 @@ export function createHttpApp(options: HttpAppOptions): Hono {
   )
 
   /* 模型设置就是 Pi profile 的 models.json / settings.json；永远不回传明文 key。 */
-  app.get('/api/v1/settings/model', (context) => {
+  app.get('/api/v1/settings/model', async (context) => {
     try {
       return context.json({
         ok: true,
         model: readModelConfig(modelDir),
         providers: listProviders(modelDir),
+        catalog: await modelCatalog.list(),
       })
+    } catch (error) {
+      return errorResponse(context, error)
+    }
+  })
+
+  app.get('/api/v1/settings/model/catalog/:providerId/models', async (context) => {
+    try {
+      const q = context.req.query('q')
+      const offset = queryCount(context.req.query('offset'))
+      const limit = queryCount(context.req.query('limit'))
+      const result = await modelCatalog.listModels(context.req.param('providerId'), {
+        ...(q === undefined ? {} : { q }),
+        ...(offset === undefined ? {} : { offset }),
+        ...(limit === undefined ? {} : { limit }),
+        refresh: context.req.query('refresh') === '1',
+      })
+      return context.json({ ok: true, ...result })
+    } catch (error) {
+      return errorResponse(context, error)
+    }
+  })
+
+  app.post('/api/v1/settings/model/catalog/:providerId/models', async (context) => {
+    const body = await context.req.json<unknown>().catch((): unknown => undefined)
+    try {
+      const result = await modelCatalog.preview(
+        context.req.param('providerId'),
+        parsePreviewInput(body),
+      )
+      return context.json({ ok: true, ...result })
     } catch (error) {
       return errorResponse(context, error)
     }
@@ -119,7 +158,10 @@ export function createHttpApp(options: HttpAppOptions): Hono {
   app.put('/api/v1/settings/model', async (context) => {
     const body = await context.req.json<unknown>().catch((): unknown => undefined)
     try {
-      const model = writeModelConfig(modelDir, parseModelPatch(body))
+      const patch = parseModelPatch(body)
+      const catalog = await modelCatalog.snapshot(patch.providerId)
+      const model = writeModelConfig(modelDir, patch, catalog)
+      modelCatalog.invalidate()
       return context.json({ ok: true, model, providers: listProviders(modelDir) })
     } catch (error) {
       return errorResponse(context, error)
@@ -129,6 +171,7 @@ export function createHttpApp(options: HttpAppOptions): Hono {
   app.delete('/api/v1/settings/model/providers/:providerId', (context) => {
     try {
       const providers = deleteProvider(modelDir, context.req.param('providerId'))
+      modelCatalog.invalidate()
       return context.json({ ok: true, model: readModelConfig(modelDir), providers })
     } catch (error) {
       return errorResponse(context, error)
@@ -859,6 +902,25 @@ export function createHttpApp(options: HttpAppOptions): Hono {
 const ERROR_STATUS: Record<string, number> = {
   CONFIG_INVALID: 400,
   NOT_FOUND: 404,
+}
+
+function queryCount(value: string | undefined): number | undefined {
+  if (value === undefined || value === '') return undefined
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+function parsePreviewInput(value: unknown): ProviderModelsPreviewInput {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+  const raw = value as Record<string, unknown>
+  const input: ProviderModelsPreviewInput = {}
+  if (typeof raw.apiKey === 'string' && raw.apiKey !== '') input.apiKey = raw.apiKey
+  if (typeof raw.baseUrl === 'string' && raw.baseUrl !== '') input.baseUrl = raw.baseUrl
+  if (typeof raw.api === 'string' && raw.api !== '') input.api = raw.api
+  if (typeof raw.q === 'string') input.q = raw.q
+  if (typeof raw.offset === 'number') input.offset = raw.offset
+  if (typeof raw.limit === 'number') input.limit = raw.limit
+  return input
 }
 
 function errorResponse(context: Context, error: unknown): Response {

@@ -2,7 +2,7 @@
 
 - **状态：** 已接受（Accepted）
 - **日期：** 2026-11-24
-- **相关：** PLAN M11；WEB-CONSOLE-PLAN；ADR 0003/0004/0015
+- **相关：** ADR 0003/0004/0015
 - **证据：** `packages/web` build、`preview/web-chat-v2.html`、`theme.test.ts`、`i18n.test.ts`
 
 ---
@@ -19,7 +19,7 @@ M11 首版是单文件 Solid 页面，`color-scheme: dark` 硬编码、文案散
 4. **i18n typed dictionary**：`zh-CN`/`en-US`；组件不硬编码 UI 文案；日期/数字/相对时间用 `Intl`；首版不引入 i18n 库。
 5. **无边框选中**：列表/导航选中用背景、字重、图标；不使用 `outline`/`box-shadow` 作为选中装饰；`focus-visible` 仍保留可访问 outline。
 6. **折叠**：桌面左右 pane 可折叠并持久化；移动端用 dialog/drawer，焦点回退；收起后保留可点击入口。
-7. **长任务性能**：消息/证据 cursor 分页；>100 条或 >50KB 启用窗口化；SSE 按实体合并；流式更新 rAF 合并；日志懒加载。性能预算见 WEB-CONSOLE-PLAN §4.6。
+7. **长任务性能**：消息/证据 cursor 分页；>100 条或 >50KB 启用窗口化；SSE 按实体合并；流式更新 rAF 合并；日志懒加载。
 
 ## 3. 被否方案
 

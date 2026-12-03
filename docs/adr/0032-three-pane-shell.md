@@ -4,7 +4,7 @@
 
 - **状态：** 已接受（Accepted）
 - **日期：** 2026-11-28
-- **相关：** ADR 0029（导航拓扑、注意力口径）、ADR 0019 / 0030（视觉层）、ADR 0022（对话优先）；`docs/UI-SPEC.md` §4；`docs/PLAN-CONSOLE-INTERACTION.md`
+- **相关：** ADR 0029（导航拓扑、注意力口径）、ADR 0019 / 0030（视觉层）、ADR 0022（对话优先）；`docs/UI-SPEC.md` §4
 - **证据：** `packages/web/src/app/AppLayout.tsx`、`Sidebar.tsx`、`InspectorPanel.tsx`、`features/settings/SettingsDialog.tsx`；渲染核对 1440 / 768 / 390（明暗两套），axe 无 critical/serious
 
 ---

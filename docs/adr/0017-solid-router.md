@@ -2,7 +2,7 @@
 
 - **状态：** 已接受（Accepted）
 - **日期：** 2026-11-24
-- **相关：** WEB-CONSOLE-PLAN §7；ADR 0016
+- **相关：** ADR 0016
 - **证据：** `packages/web/src/app/router.tsx`、web typecheck/build、`/tasks` smoke
 
 ---
