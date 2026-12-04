@@ -559,7 +559,8 @@ Runtime 校验（schema → 权限 → 预算 → 幂等）后才落库执行。
 - **模型配置端点**（走统一 Bearer 中间件）：`GET /api/v1/settings/model` 回 `model` / `providers` / `catalog`，只回 `apiKeySet` 与字面量 key 的后 4 位，**永不回传明文**；`PUT /api/v1/settings/model` 为合并写入（省略 `apiKey` 保留旧值，传 `''` 删除），两个文件以 `0600` 落盘。校验失败是 `CONFIG_INVALID`（HTTP 400），损坏的 JSON 不会被覆盖。
 - **模型目录来自 Pi**：`catalog` 列出 12 个推荐内置 provider + Suanli（精选自定义），另附 Pi 其余内置 provider 的简要摘要。完整模型列表走 `GET /api/v1/settings/model/catalog/:providerId/models`（搜索 / 分页 / 刷新）；自定义与精选自定义 provider 用 `POST …/models` 做**保存前预览**（可带尚未落盘的 key）。provider 的 `/models` 接口**只用于列模型，不做健康检查**：拉取失败回退静态或兜底列表，不阻塞配置。
 - **写入语义按 provider 来源区分**：内置 provider 只写 `apiKey`，调参写 `modelOverrides`（合并语义，不覆盖 Pi 的模型元数据）；自定义 / 精选自定义写完整 `models`（含 `input` 等，替换语义）。旧版影子 `models` 条目惰性迁移到 `modelOverrides`，显式自定义条目不动。
-- **不预设默认模型**：`settings.defaultProvider` / `defaultModel` 只表示用户显式选择的**当前模型**。删除当前 provider 会清空它且**不自动补选**；缺少模型的写入被拒绝。配置第二个 provider 不会悄悄切走当前模型（只有 `makeDefault: true` 或当前为空时才切换）。
+- **不预设默认模型、按会话选择**：`settings.defaultProvider` / `defaultModel` / `defaultThinkingLevel` 只作为「会话未选」的兜底；真正生效的模型与思考档存在 `chat_threads.run_settings`，在 composer 里选择，对下一回合生效（`createAgentSession({ model, thinkingLevel })`）。`GET /api/v1/models/available` 只读给出已配置 provider 的模型与思考档。删除当前 provider 会清空兜底且不自动补选。
+- **思考档**：内置 provider 由 Pi 模型目录推导（只读）；自定义 / 精选自定义默认交给 Pi 的 provider 默认值（≈同名，覆盖到 `high`），不额外暴露 `thinkingFormat`。设置页从不展示「当前模型」。
 - **视觉能力**：内置 provider 的视觉能力从 Pi 模型目录推导；自定义 provider 由用户在 model 的 `input` 里勾选「支持图片输入」表达。本轮只建模与展示，不在对话链路启用图片上传（见 [PLAN-MODEL-PROVIDERS](PLAN-MODEL-PROVIDERS.md)）。
 
 ### 5.5 唤醒

@@ -22,6 +22,10 @@ export interface BrainTurnInput {
   cwd?: string
   /** 用户取消：中止 Pi 回合，不再继续调模型/工具。 */
   signal?: AbortSignal
+  /** 本回合使用的模型；缺省交给 Pi 的全局默认。 */
+  model?: { providerId: string; modelId: string }
+  /** 本回合使用的思考档；缺省交给 Pi 的全局默认。 */
+  thinkingLevel?: string
 }
 
 export interface BrainTurnResult {

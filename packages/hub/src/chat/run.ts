@@ -38,7 +38,7 @@ import {
   type ThreadPage,
 } from './threads'
 import { runTurn, type TurnDeps } from './turn'
-import type { ChatMessage, ChatRunSettings, ChatThread, ChatThreadId } from './types'
+import type { ChatMessage, ChatRunSettingsPatch, ChatThread, ChatThreadId } from './types'
 
 const HISTORY_MESSAGES = 40
 const HISTORY_TURNS = 24
@@ -134,7 +134,7 @@ export class ChatService {
     return setWorkspace(this.db, id, worktree)
   }
 
-  setRunSettings(id: string, settings: ChatRunSettings): ChatThread {
+  setRunSettings(id: string, settings: ChatRunSettingsPatch): ChatThread {
     return setRunSettings(this.db, id, settings)
   }
 

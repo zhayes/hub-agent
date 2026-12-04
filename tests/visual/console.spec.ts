@@ -177,6 +177,8 @@ async function mockApi(page: Page): Promise<void> {
           },
         },
       })
+    if (path === '/api/v1/models/available')
+      return route.fulfill({ json: { ok: true, providers: [] } })
     if (path === '/api/v1/chat/threads')
       return route.fulfill({ json: { ok: true, threads: conversations } })
     if (path === '/api/v1/jobs') return route.fulfill({ json: { ok: true, jobs: [] } })

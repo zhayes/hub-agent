@@ -19,7 +19,13 @@ import {
   listChatThreads,
   updateChatThread,
 } from '../storage/queries/chat'
-import type { ChatMessage, ChatRunSettings, ChatThread, ChatThreadId } from './types'
+import type {
+  ChatMessage,
+  ChatRunSettings,
+  ChatRunSettingsPatch,
+  ChatThread,
+  ChatThreadId,
+} from './types'
 
 export type { ChatThreadSummary }
 
@@ -164,9 +170,21 @@ export function setWorkspace(db: Db, id: string, worktree: string): ChatThread {
   return getChatThread(db, thread.id) ?? thread
 }
 
-export function setRunSettings(db: Db, id: string, settings: ChatRunSettings): ChatThread {
+export function setRunSettings(db: Db, id: string, patch: ChatRunSettingsPatch): ChatThread {
   const thread = requireThread(db, id)
-  updateChatThread(db, thread.id, { runSettings: settings })
+  const current = thread.runSettings
+  const next: ChatRunSettings = { agents: patch.agents ?? current.agents }
+  const model =
+    patch.model === undefined ? current.model : patch.model === null ? undefined : patch.model
+  if (model !== undefined) next.model = model
+  const thinkingLevel =
+    patch.thinkingLevel === undefined
+      ? current.thinkingLevel
+      : patch.thinkingLevel === null
+        ? undefined
+        : patch.thinkingLevel
+  if (thinkingLevel !== undefined) next.thinkingLevel = thinkingLevel
+  updateChatThread(db, thread.id, { runSettings: next })
   return getChatThread(db, thread.id) ?? thread
 }
 

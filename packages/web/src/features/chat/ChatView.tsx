@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { AgentAvatar } from '../../components/ui/AgentAvatar'
 import { BrandMark } from '../../components/ui/BrandMark'
 import { Button } from '../../components/ui/Button'
@@ -11,14 +11,21 @@ import { ProcessRow } from '../../components/ui/ProcessRow'
 import { ProcessTrace } from '../../components/ui/ProcessTrace'
 import {
   type AgentRow,
+  type AvailableProvider,
+  type CatalogModel,
   type ChatMessage,
+  type ChatModelSelection,
+  type ChatRunSettings,
+  type ChatRunSettingsPatch,
   type ChatThread,
   chatApi,
   getToken,
   type JobRow,
   jobsApi,
+  modelsApi,
   type PermissionMode,
   type RunRow,
+  type ThinkingLevel,
 } from '../../shared/api'
 import type { Locale, Translator } from '../../shared/i18n'
 import { isImeComposing } from '../../shared/keyboard'
@@ -226,11 +233,138 @@ export function ChatView(props: ChatViewProps) {
   const [processOpen, setProcessOpen] = createSignal<Record<string, boolean>>({})
   const [answerOpen, setAnswerOpen] = createSignal<Record<string, boolean>>({})
   const [agentPicker, setAgentPicker] = createSignal(false)
+  const [available, setAvailable] = createSignal<AvailableProvider[]>([])
+  const [modelOpen, setModelOpen] = createSignal(false)
+  const [modelQuery, setModelQuery] = createSignal('')
   let source: EventSource | undefined
   let listEl: HTMLDivElement | undefined
   let composerEl: HTMLTextAreaElement | undefined
 
   const workspace = (): string => thread()?.worktree ?? draft.workspace() ?? ''
+
+  const loadAvailable = async (): Promise<void> => {
+    try {
+      setAvailable((await modelsApi.available()).providers)
+    } catch {
+      /* 拉不到就保持空列表，面板里给空态 */
+    }
+  }
+  onSettled(() => {
+    void loadAvailable()
+  })
+
+  const currentModel = createMemo<ChatModelSelection | undefined>(
+    () => thread()?.runSettings?.model ?? draft.model(),
+  )
+  const currentThinking = createMemo<ThinkingLevel | undefined>(
+    () => thread()?.runSettings?.thinkingLevel ?? draft.thinkingLevel(),
+  )
+  const currentModelInfo = createMemo<CatalogModel | undefined>(() => {
+    const selected = currentModel()
+    if (selected === undefined) return undefined
+    const provider = available().find((item) => item.id === selected.providerId)
+    return provider?.models.find((entry) => entry.id === selected.modelId)
+  })
+  const currentLevels = createMemo<string[]>(() => {
+    const levels = currentModelInfo()?.thinkingLevels
+    return levels !== undefined && levels.length > 0 ? levels : ['off']
+  })
+  const filteredProviders = createMemo(() => {
+    const query = modelQuery().trim().toLowerCase()
+    return available()
+      .map((provider) => ({
+        id: provider.id,
+        name: provider.name,
+        models:
+          query === ''
+            ? provider.models
+            : provider.models.filter(
+                (entry) =>
+                  entry.id.toLowerCase().includes(query) ||
+                  entry.name.toLowerCase().includes(query),
+              ),
+      }))
+      .filter((provider) => provider.models.length > 0)
+  })
+
+  const thinkingLabel = (level: string): string => {
+    switch (level) {
+      case 'off':
+        return props.t('thinkingOff')
+      case 'minimal':
+        return props.t('thinkingMinimal')
+      case 'low':
+        return props.t('thinkingLow')
+      case 'medium':
+        return props.t('thinkingMedium')
+      case 'high':
+        return props.t('thinkingHigh')
+      case 'xhigh':
+        return props.t('thinkingXhigh')
+      case 'max':
+        return props.t('thinkingMax')
+      default:
+        return level
+    }
+  }
+
+  /* 会话里选模型/思考档：先本地乐观更新，再 PATCH；对下一回合生效。 */
+  const patchRunSettings = (patch: ChatRunSettingsPatch): void => {
+    const active = thread()
+    if (active === undefined) return
+    const base = active.runSettings ?? { agents: [] }
+    const next: ChatRunSettings = { agents: patch.agents ?? base.agents }
+    const model =
+      patch.model === undefined ? base.model : patch.model === null ? undefined : patch.model
+    if (model !== undefined) next.model = model
+    const level =
+      patch.thinkingLevel === undefined
+        ? base.thinkingLevel
+        : patch.thinkingLevel === null
+          ? undefined
+          : patch.thinkingLevel
+    if (level !== undefined) next.thinkingLevel = level
+    setThread({ ...active, runSettings: next })
+    void chatApi
+      .setRunSettings(active.id, patch)
+      .then((result) => setThread(result.thread))
+      .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))
+  }
+
+  const chooseModel = (providerId: string, entry: CatalogModel): void => {
+    const levels =
+      entry.thinkingLevels !== undefined && entry.thinkingLevels.length > 0
+        ? entry.thinkingLevels
+        : ['off']
+    const previous = currentThinking()
+    const next = (
+      previous !== undefined && levels.includes(previous)
+        ? previous
+        : levels.includes('medium')
+          ? 'medium'
+          : levels.includes('off')
+            ? 'off'
+            : levels[0]
+    ) as ThinkingLevel
+    const selection: ChatModelSelection = { providerId, modelId: entry.id }
+    draft.setModel(selection)
+    draft.setThinkingLevel(next)
+    patchRunSettings({ model: selection, thinkingLevel: next })
+  }
+
+  const chooseThinking = (level: ThinkingLevel): void => {
+    draft.setThinkingLevel(level)
+    patchRunSettings({ thinkingLevel: level })
+  }
+
+  const pillLabel = (): string => {
+    const selected = currentModel()
+    if (selected === undefined) return props.t('modelChooseModel')
+    const thinking = currentThinking()
+    return thinking === undefined
+      ? selected.modelId
+      : `${selected.modelId} · ${thinkingLabel(thinking)}`
+  }
 
   const mergeMessage = (message: ChatMessage): void => {
     setMessages((previous) => {
@@ -541,7 +675,13 @@ export function ChatView(props: ChatViewProps) {
           worktree: path,
           title: value.slice(0, 72),
           permissionMode: readPermissionMode(),
-          runSettings: { agents: draft.agents() },
+          runSettings: {
+            agents: draft.agents(),
+            ...(draft.model() === undefined ? {} : { model: draft.model() as ChatModelSelection }),
+            ...(draft.thinkingLevel() === undefined
+              ? {}
+              : { thinkingLevel: draft.thinkingLevel() as ThinkingLevel }),
+          },
         })
         id = created.thread.id
         setThread(created.thread)
@@ -880,6 +1020,107 @@ export function ChatView(props: ChatViewProps) {
                 void send()
               }}
             />
+            <Show when={modelOpen()}>
+              <div
+                class="mt-2 flex max-h-[320px] flex-col overflow-hidden rounded-control border border-line bg-surface"
+                role="listbox"
+                aria-label={props.t('modelPickerTitle')}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') setModelOpen(false)
+                }}
+              >
+                <div class="flex items-center gap-1.5 border-b border-line px-2 py-1.5">
+                  <Icon name="search" size={13} class="shrink-0 text-ink-3" />
+                  <input
+                    class="min-w-0 flex-1 border-0 bg-transparent text-meta text-ink placeholder:text-ink-3 focus-visible:outline-none"
+                    value={modelQuery()}
+                    placeholder={props.t('modelPickerSearch')}
+                    aria-label={props.t('modelPickerSearch')}
+                    onInput={(event) => setModelQuery(event.currentTarget.value)}
+                  />
+                </div>
+                <div class="min-h-0 flex-1 overflow-y-auto p-1">
+                  <Show
+                    when={filteredProviders().length > 0}
+                    fallback={
+                      <div class="flex flex-col items-center gap-2 px-3 py-4 text-center">
+                        <p class="text-badge text-ink-3">
+                          {available().length === 0
+                            ? props.t('modelPickerEmpty')
+                            : props.t('modelNoModelMatch')}
+                        </p>
+                        <a
+                          href="/settings/model"
+                          class="rounded-control px-2 py-1 text-badge font-medium text-accent hover:bg-hover"
+                        >
+                          {props.t('modelPickerGoSettings')}
+                        </a>
+                      </div>
+                    }
+                  >
+                    <For each={filteredProviders()}>
+                      {(provider) => (
+                        <div class="mb-1">
+                          <p class="px-2 py-1 text-badge font-semibold tracking-wide text-ink-3">
+                            {provider.name}
+                          </p>
+                          <For each={provider.models}>
+                            {(entry) => (
+                              <button
+                                type="button"
+                                class="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-meta text-ink-2 hover:bg-hover hover:text-ink"
+                                onClick={() => chooseModel(provider.id, entry)}
+                              >
+                                <span class="min-w-0 flex-1 truncate">
+                                  <span class="text-ink">{entry.name}</span>
+                                  <span class="ml-1.5 font-mono text-badge text-ink-3">
+                                    {entry.id}
+                                  </span>
+                                </span>
+                                <Show when={entry.supportsVision}>
+                                  <span class="shrink-0 text-badge text-ink-3">
+                                    {props.t('modelVision')}
+                                  </span>
+                                </Show>
+                                <Show
+                                  when={
+                                    currentModel()?.providerId === provider.id &&
+                                    currentModel()?.modelId === entry.id
+                                  }
+                                >
+                                  <Icon name="check" size={13} class="shrink-0 text-accent" />
+                                </Show>
+                              </button>
+                            )}
+                          </For>
+                        </div>
+                      )}
+                    </For>
+                  </Show>
+                </div>
+                <Show when={currentModel() !== undefined && currentLevels().length > 1}>
+                  <div class="flex flex-wrap items-center gap-1 border-t border-line px-2 py-1.5">
+                    <span class="mr-1 text-badge text-ink-3">{props.t('modelThinking')}</span>
+                    <For each={currentLevels()}>
+                      {(level) => (
+                        <button
+                          type="button"
+                          class={`rounded-control px-1.5 py-0.5 text-badge ${
+                            currentThinking() === level
+                              ? 'bg-active font-medium text-ink'
+                              : 'text-ink-3 hover:bg-hover hover:text-ink'
+                          }`}
+                          aria-pressed={currentThinking() === level ? 'true' : 'false'}
+                          onClick={() => chooseThinking(level as ThinkingLevel)}
+                        >
+                          {thinkingLabel(level)}
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              </div>
+            </Show>
             <div class="mt-2 flex h-[22px] items-center gap-1">
               {/* 权限：可点触发器（盾 11 + 文案 + chevron），原生 select 透明盖在上面。 */}
               <label
@@ -967,6 +1208,19 @@ export function ChatView(props: ChatViewProps) {
                 </Show>
               </div>
               <span class="flex-1" />
+              <button
+                type="button"
+                class="inline-flex h-[22px] max-w-[240px] items-center gap-1 rounded-control px-1 text-badge font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                title={props.t('modelPickerTitle')}
+                aria-label={props.t('modelPickerTitle')}
+                aria-haspopup="listbox"
+                aria-expanded={modelOpen() ? 'true' : 'false'}
+                onClick={() => setModelOpen((open) => !open)}
+              >
+                <Icon name="brain" size={12} class="shrink-0" />
+                <span class="truncate">{pillLabel()}</span>
+                <Icon name="chevronDown" size={10} class="shrink-0" />
+              </button>
               <Show
                 when={working()}
                 fallback={

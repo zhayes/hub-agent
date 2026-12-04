@@ -292,6 +292,8 @@ export interface CatalogModel {
   contextWindow?: number
   maxTokens?: number
   reasoning?: boolean
+  /** 支持的思考档（off→max）；缺省表示未知。 */
+  thinkingLevels?: string[]
 }
 
 export interface CatalogProvider {
@@ -320,6 +322,13 @@ export interface ModelCatalogView {
   recommended: CatalogProvider[]
   more: CatalogProviderSummary[]
   error?: string
+}
+
+/** composer 选择器数据源：已配置 provider 及其全部模型。 */
+export interface AvailableProvider {
+  id: string
+  name: string
+  models: CatalogModel[]
 }
 
 export interface ProviderModelsOptions {
@@ -412,10 +421,27 @@ export interface ChatThread {
   updatedAt: string
 }
 
-/** 与后端 `domain/chat.ts` 的 ChatRunSettings 同构（ADR 0038：只剩派单范围）。 */
+/** 与后端 `chat/types.ts` 的 ChatRunSettings 同构（派单范围 + 本会话模型/思考档）。 */
+export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number]
+
+export interface ChatModelSelection {
+  providerId: string
+  modelId: string
+}
+
 export interface ChatRunSettings {
   /** 允许参与运行的 Agent 名称；空 = 全部。 */
   agents: string[]
+  model?: ChatModelSelection
+  thinkingLevel?: ThinkingLevel
+}
+
+/** PATCH 语义：只带走传了的字段；`null` = 清空。 */
+export interface ChatRunSettingsPatch {
+  agents?: string[]
+  model?: ChatModelSelection | null
+  thinkingLevel?: ThinkingLevel | null
 }
 
 export const DEFAULT_RUN_SETTINGS: ChatRunSettings = {
@@ -493,6 +519,12 @@ export interface ClarificationView {
   answer?: string
 }
 
+export const modelsApi = {
+  /** 已配置的 provider 及其全部模型（composer 选择器用）。 */
+  available: () =>
+    request<{ ok: boolean; providers: AvailableProvider[] }>('/api/v1/models/available'),
+}
+
 export const chatApi = {
   threads: () => request<{ threads: ChatThreadSummary[] }>('/api/v1/chat/threads'),
   /** 新建会话**必须**带工作区（产品规则）。 */
@@ -528,7 +560,7 @@ export const chatApi = {
       method: 'PATCH',
       body: JSON.stringify({ worktree }),
     }),
-  setRunSettings: (id: string, runSettings: ChatRunSettings) =>
+  setRunSettings: (id: string, runSettings: ChatRunSettingsPatch) =>
     request<{ thread: ChatThread }>(`/api/v1/chat/threads/${id}`, {
       method: 'PATCH',
       body: JSON.stringify({ runSettings }),

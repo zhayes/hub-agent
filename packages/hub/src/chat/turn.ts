@@ -300,6 +300,12 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
         tools,
         cwd: worktree,
         ...(input.signal === undefined ? {} : { signal: input.signal }),
+        ...(input.thread.runSettings.model === undefined
+          ? {}
+          : { model: input.thread.runSettings.model }),
+        ...(input.thread.runSettings.thinkingLevel === undefined
+          ? {}
+          : { thinkingLevel: input.thread.runSettings.thinkingLevel }),
       },
       sink,
     )

@@ -1,4 +1,5 @@
 import { createSignal } from 'solid-js'
+import type { ChatModelSelection, ThinkingLevel } from '../../shared/api'
 
 /**
  * 「创建一个新工作区」的交接单。
@@ -21,11 +22,77 @@ const [active, setActive] = createSignal(false)
  */
 const [agents, setAgents] = createSignal<string[]>([])
 
+const MODEL_KEY = 'hubagent.chat.model'
+const THINKING_KEY = 'hubagent.chat.thinkingLevel'
+
+function readModel(): ChatModelSelection | undefined {
+  try {
+    const raw = localStorage.getItem(MODEL_KEY)
+    if (raw === null || raw === '') return undefined
+    const parsed: unknown = JSON.parse(raw)
+    if (parsed === null || typeof parsed !== 'object') return undefined
+    const record = parsed as Record<string, unknown>
+    const providerId = typeof record['providerId'] === 'string' ? record['providerId'] : ''
+    const modelId = typeof record['modelId'] === 'string' ? record['modelId'] : ''
+    return providerId === '' || modelId === '' ? undefined : { providerId, modelId }
+  } catch {
+    return undefined
+  }
+}
+
+function readThinking(): ThinkingLevel | undefined {
+  try {
+    const raw = localStorage.getItem(THINKING_KEY)
+    return raw === 'off' ||
+      raw === 'minimal' ||
+      raw === 'low' ||
+      raw === 'medium' ||
+      raw === 'high' ||
+      raw === 'xhigh' ||
+      raw === 'max'
+      ? raw
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 上次用过的模型/思考档：仅作为新会话的初值，不作为「设置项」暴露。
+ * 不随 `end()` 清空——下一个新会话默认沿用上次的选择。
+ */
+const [model, setModelSignal] = createSignal<ChatModelSelection | undefined>(readModel())
+const [thinkingLevel, setThinkingSignal] = createSignal<ThinkingLevel | undefined>(readThinking())
+
+function setModel(next: ChatModelSelection | undefined): void {
+  setModelSignal(next)
+  try {
+    if (next === undefined) localStorage.removeItem(MODEL_KEY)
+    else localStorage.setItem(MODEL_KEY, JSON.stringify(next))
+  } catch {
+    // localStorage 不可用时只存在内存
+  }
+}
+
+function setThinkingLevel(next: ThinkingLevel | undefined): void {
+  setThinkingSignal(next)
+  try {
+    if (next === undefined) localStorage.removeItem(THINKING_KEY)
+    else localStorage.setItem(THINKING_KEY, next)
+  } catch {
+    // localStorage 不可用时只存在内存
+  }
+}
+
 export const draft = {
   workspace,
   active,
   agents,
   setAgents,
+  model,
+  setModel,
+  thinkingLevel,
+  setThinkingLevel,
   begin: (path: string): void => {
     setWorkspace(path)
     setActive(true)

@@ -29,6 +29,8 @@ export class PiBrain implements OrchestratorBrain {
       systemPrompt: input.systemPrompt,
       tools: input.tools,
       ...(this.agentDir === undefined ? {} : { agentDir: this.agentDir }),
+      ...(input.model === undefined ? {} : { model: input.model }),
+      ...(input.thinkingLevel === undefined ? {} : { thinkingLevel: input.thinkingLevel }),
     })
     const unsubscribe = sink === undefined ? undefined : session.subscribe?.(sink)
     /* 用户取消：signal 一响就中止 Pi 回合，避免它继续调模型/工具。 */

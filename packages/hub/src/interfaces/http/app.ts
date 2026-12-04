@@ -31,7 +31,7 @@ import {
 } from '../../brain/pi/model-catalog'
 import type { ChatService } from '../../chat/run'
 import { createThreadStream } from '../../chat/stream'
-import { normalizeRunSettings } from '../../chat/types'
+import { normalizeRunSettings, parseRunSettingsPatch } from '../../chat/types'
 import type { JobNotifier } from '../../jobs/notify'
 import {
   addJobBudget,
@@ -178,6 +178,15 @@ export function createHttpApp(options: HttpAppOptions): Hono {
     }
   })
 
+  /* composer 用：已配置 provider 及其全部模型（含思考档）；不拉网络、不回传 key。 */
+  app.get('/api/v1/models/available', async (context) => {
+    try {
+      return context.json({ ok: true, providers: await modelCatalog.available() })
+    } catch (error) {
+      return errorResponse(context, error)
+    }
+  })
+
   /* ---------- 会话 ---------- */
 
   app.post('/api/v1/chat/threads', async (context) => {
@@ -308,7 +317,7 @@ export function createHttpApp(options: HttpAppOptions): Hono {
       if (body.runSettings !== undefined) {
         thread = options.chat.setRunSettings(
           context.req.param('id'),
-          normalizeRunSettings(body.runSettings),
+          parseRunSettingsPatch(body.runSettings),
         )
       }
       return context.json({ ok: true, thread })

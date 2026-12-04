@@ -18,6 +18,7 @@
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 分层、进程模型、数据与接口的落地方式 | 跨层接口/进程模型变化时 |
 | [REFACTOR-RUNS.md](REFACTOR-RUNS.md) | **runs-first 重构**：从「任务状态机」到「runs + tools」的分步实施、验收门禁与删除清单 | 重构分步/顺序/删除清单变化时 |
 | [PLAN-MODEL-PROVIDERS.md](PLAN-MODEL-PROVIDERS.md) | **内置模型提供商**：12 个 Pi 内置 + Suanli 精选自定义、完整模型列表、用户选择当前模型、视觉能力与分阶段实施 | 模型设置 / Provider 目录 / 视觉能力变化时 |
+| [PLAN-MODEL-UX.md](PLAN-MODEL-UX.md) | **模型选择进 Composer、设置只做配置**：当前模型与思考档、设置页去弹框平铺与搜索、自定义 provider 获取可用模型 | 模型选择位置 / 设置页模型交互变化时 |
 | [UI-SPEC.md](UI-SPEC.md) | 视觉令牌、布局、组件与可访问性规范 | 设计系统或页面规范变化时 |
 | [adr/](adr/) | 每个重要决定的背景、备选与被否方案 | 做新决定或推翻旧决定时 |
 | [THIRD-PARTY.md](../THIRD-PARTY.md) | 第三方依赖与许可 | 依赖变化时 |

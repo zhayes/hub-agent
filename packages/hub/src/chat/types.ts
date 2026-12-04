@@ -33,9 +33,25 @@ export type ChatMessageKind = 'text' | 'thought' | 'tool' | 'ask_user' | 'notice
 /** 工具卡状态。 */
 export type ChatToolStatus = 'pending' | 'running' | 'ok' | 'error'
 
-/** 会话级运行设置：只保留「允许参与本次运行的 Agent」。 */
+/** 会话级运行设置：允许参与的 Agent + 本会话「接下来这一轮」用的模型/思考档。 */
+export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number]
+
+export function isThinkingLevel(value: unknown): value is ThinkingLevel {
+  return typeof value === 'string' && (THINKING_LEVELS as readonly string[]).includes(value)
+}
+
+export interface ChatModelSelection {
+  providerId: string
+  modelId: string
+}
+
 export interface ChatRunSettings {
   agents: string[]
+  /** 本会话的模型；缺省 = 交给 Pi 的全局默认。 */
+  model?: ChatModelSelection
+  /** 本会话的思考档；缺省 = 交给 Pi 的全局默认。 */
+  thinkingLevel?: ThinkingLevel
 }
 
 export const DEFAULT_RUN_SETTINGS: ChatRunSettings = {
@@ -53,10 +69,49 @@ function readAgents(value: unknown): string[] {
   return [...new Set(names)].slice(0, MAX_AGENTS)
 }
 
+function readModel(value: unknown): ChatModelSelection | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const record = value as Record<string, unknown>
+  const providerId = typeof record['providerId'] === 'string' ? record['providerId'].trim() : ''
+  const modelId = typeof record['modelId'] === 'string' ? record['modelId'].trim() : ''
+  if (providerId === '' || modelId === '') return undefined
+  return { providerId, modelId }
+}
+
 export function normalizeRunSettings(value: unknown): ChatRunSettings {
   if (value === null || typeof value !== 'object') return DEFAULT_RUN_SETTINGS
   const record = value as Record<string, unknown>
-  return { agents: readAgents(record['agents']) }
+  const model = readModel(record['model'])
+  const thinkingLevel = isThinkingLevel(record['thinkingLevel'])
+    ? record['thinkingLevel']
+    : undefined
+  return {
+    agents: readAgents(record['agents']),
+    ...(model === undefined ? {} : { model }),
+    ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
+  }
+}
+
+/** PATCH 语义：只带走传了的字段；`null` = 清空。 */
+export interface ChatRunSettingsPatch {
+  agents?: string[]
+  model?: ChatModelSelection | null
+  thinkingLevel?: ThinkingLevel | null
+}
+
+export function parseRunSettingsPatch(value: unknown): ChatRunSettingsPatch {
+  if (value === null || typeof value !== 'object') return {}
+  const record = value as Record<string, unknown>
+  const patch: ChatRunSettingsPatch = {}
+  if (Array.isArray(record['agents'])) patch.agents = readAgents(record['agents'])
+  if ('model' in record) {
+    patch.model = record['model'] === null ? null : (readModel(record['model']) ?? null)
+  }
+  if ('thinkingLevel' in record) {
+    const level = record['thinkingLevel']
+    patch.thinkingLevel = level === null ? null : isThinkingLevel(level) ? level : null
+  }
+  return patch
 }
 
 export function parseRunSettings(raw: string | null | undefined): ChatRunSettings {

@@ -25,6 +25,8 @@ export interface CatalogModel {
   contextWindow?: number
   maxTokens?: number
   reasoning?: boolean
+  /** 支持的思考档（按 off→max 排序）；缺省表示未知。 */
+  thinkingLevels?: string[]
 }
 
 export type ConfiguredSource = 'models_json_key' | 'environment' | 'stored' | 'runtime' | 'command'
@@ -81,10 +83,19 @@ export interface ProviderModelsResult {
   models: CatalogModel[]
 }
 
+/** composer 选择器用：已配置的 provider 及其全部模型。 */
+export interface AvailableProvider {
+  id: string
+  name: string
+  models: CatalogModel[]
+}
+
 export interface ModelCatalog {
   list(): Promise<ModelCatalogView>
   listModels(providerId: string, options?: ProviderModelsOptions): Promise<ProviderModelsResult>
   preview(providerId: string, input?: ProviderModelsPreviewInput): Promise<ProviderModelsResult>
+  /** 已配置 provider 及其全部模型（不拉网络）。 */
+  available(): Promise<AvailableProvider[]>
   snapshot(providerId: string): Promise<ModelCatalogQuery | undefined>
   invalidate(): void
 }
@@ -98,6 +109,7 @@ interface PiModel {
   contextWindow?: number
   maxTokens?: number
   reasoning?: boolean
+  thinkingLevelMap?: Record<string, string | null>
 }
 
 interface PiProvider {
@@ -190,6 +202,8 @@ const SUANLI_FALLBACK: readonly CatalogModel[] = [
     supportsVision: false,
     contextWindow: 1_000_000,
     maxTokens: 393_000,
+    reasoning: true,
+    thinkingLevels: ['off', 'low', 'medium', 'high'],
   },
   {
     id: 'deepseek-v4.1-flash-1017',
@@ -197,6 +211,8 @@ const SUANLI_FALLBACK: readonly CatalogModel[] = [
     supportsVision: false,
     contextWindow: 1_000_000,
     maxTokens: 384_000,
+    reasoning: true,
+    thinkingLevels: ['off', 'low', 'medium', 'high'],
   },
   {
     id: 'deepseek-v4-pro',
@@ -204,6 +220,8 @@ const SUANLI_FALLBACK: readonly CatalogModel[] = [
     supportsVision: false,
     contextWindow: 1_000_000,
     maxTokens: 384_000,
+    reasoning: true,
+    thinkingLevels: ['off', 'low', 'medium', 'high'],
   },
 ]
 
@@ -551,6 +569,23 @@ export function createModelCatalog(agentDir: string, deps: ModelCatalogDeps = {}
     return paginate(providerId, definition?.fallbackModels ?? [], 'curated', input, fetched.error)
   }
 
+  const available = async (): Promise<AvailableProvider[]> => {
+    const runtime = await getRuntime()
+    const seen = new Set<string>()
+    const result: AvailableProvider[] = []
+    for (const provider of runtime.getProviders()) {
+      if (seen.has(provider.id)) continue
+      seen.add(provider.id)
+      if (!runtime.getProviderAuthStatus(provider.id).configured) continue
+      result.push({
+        id: provider.id,
+        name: provider.name,
+        models: provider.getModels().map(toCatalogModel),
+      })
+    }
+    return result.sort((a, b) => a.name.localeCompare(b.name))
+  }
+
   const snapshot = async (providerId: string): Promise<ModelCatalogQuery | undefined> => {
     const definition = RECOMMENDED.find((item) => item.id === providerId)
     if (definition?.source === 'curated-custom') {
@@ -587,7 +622,7 @@ export function createModelCatalog(agentDir: string, deps: ModelCatalogDeps = {}
     }
   }
 
-  return { list, listModels, preview, snapshot, invalidate }
+  return { list, listModels, preview, available, snapshot, invalidate }
 }
 
 /* ---------- 目录摘要 ---------- */
@@ -812,7 +847,34 @@ function toCatalogModel(model: PiModel): CatalogModel {
   if (model.contextWindow !== undefined) result.contextWindow = model.contextWindow
   if (model.maxTokens !== undefined) result.maxTokens = model.maxTokens
   if (model.reasoning !== undefined) result.reasoning = model.reasoning
+  const levels = supportedThinkingLevels(model)
+  if (levels.length > 0) result.thinkingLevels = levels
   return result
+}
+
+const THINKING_ORDER = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+
+/**
+ * 推导模型支持的思考档（不需要额外依赖）：
+ * - 不支持思考 → 仅 `off`；
+ * - `off..high` 默认可用（未映射时用 provider 默认值），显式 `null` 则不支持；
+ * - `xhigh` / `max` 只有显式映射（非 null）才支持。
+ */
+function supportedThinkingLevels(model: PiModel): string[] {
+  if (model.reasoning !== true) return ['off']
+  const map = model.thinkingLevelMap
+  const supported: string[] = []
+  for (const level of THINKING_ORDER) {
+    if (level === 'xhigh' || level === 'max') {
+      if (map !== undefined && map[level] !== undefined && map[level] !== null) {
+        supported.push(level)
+      }
+      continue
+    }
+    if (map !== undefined && map[level] === null) continue
+    supported.push(level)
+  }
+  return supported
 }
 
 /* ---------- 凭据解析（只读；不执行 !command） ---------- */
